@@ -85,6 +85,12 @@ const DEFAULTS = {
     hwdec: 'vaapi',
     extraArgs: [],
   },
+  // Musik-Jam: Gäste im Heimnetz/Tailnet bestimmen die Musik (siehe docs/musik-jam.md)
+  jam: {
+    port: 8765,
+    volumeLimit: 70, // Gäste dürfen höchstens so laut stellen (Prozent)
+    libraries: [], // durchsuchbare Jellyfin-Musikbibliotheken (leer = alle)
+  },
   ui: {
     screensaverMin: 5, // Bildschirmschoner nach X Minuten ohne Eingabe (0 = aus)
     accent: 'violett',

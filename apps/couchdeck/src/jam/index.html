@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d12">
+  <title>Musik-Jam</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">couch<span>deck</span> <em>Jam</em></div>
+    <div id="me" class="me" hidden></div>
+  </header>
+
+  <main id="app">
+    <section id="screen-loading" class="screen center"><div class="spinner" aria-label="Lädt"></div></section>
+
+    <section id="screen-name" class="screen center" hidden>
+      <h1>Willkommen im Jam</h1>
+      <p class="muted">Such dir Songs aus und häng sie an die Warteschlange im Wohnzimmer.</p>
+      <form id="name-form" class="name-form" autocomplete="off">
+        <label for="name-input">Wie heißt du?</label>
+        <input id="name-input" name="name" maxlength="24" required placeholder="Dein Name" autocomplete="nickname" enterkeyhint="go">
+        <button type="submit" class="btn primary">Los geht's</button>
+      </form>
+      <p class="fine">Kein Konto, keine App. Dein Name ist nur für die anderen im Jam sichtbar.</p>
+    </section>
+
+    <section id="screen-gone" class="screen center" hidden>
+      <h1 id="gone-title">Der Jam ist vorbei</h1>
+      <p id="gone-text" class="muted">Danke fürs Mitmachen!</p>
+    </section>
+
+    <section id="screen-jam" class="screen" hidden>
+      <div id="now" class="now card"></div>
+
+      <div class="volume card">
+        <span class="vol-icon" aria-hidden="true">🔈</span>
+        <input id="volume" type="range" min="0" max="70" step="1" aria-label="Lautstärke">
+        <span id="volume-value" class="vol-value"></span>
+      </div>
+
+      <form id="search-form" class="search" role="search" autocomplete="off">
+        <input id="search" type="search" placeholder="Song, Album oder Künstler suchen" enterkeyhint="search" aria-label="Suchen">
+      </form>
+      <div id="results" class="results" hidden></div>
+
+      <h2 class="section">Warteschlange <span id="queue-count" class="count"></span></h2>
+      <ol id="queue" class="queue"></ol>
+      <p id="queue-empty" class="muted center-text" hidden>Noch nichts in der Warteschlange – such oben einen Song aus.</p>
+
+      <details class="history">
+        <summary>Was zuletzt passiert ist</summary>
+        <ul id="history"></ul>
+      </details>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

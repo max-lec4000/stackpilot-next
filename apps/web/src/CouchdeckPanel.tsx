@@ -9,7 +9,7 @@ type Status = {
   outdated?: boolean;
   updateVersion?: string | null;
   controllable: boolean;
-  state: "missing" | "running" | "off" | "no-display" | "unknown";
+  state: "missing" | "running" | "off" | "no-display" | "jam" | "unknown";
   since: string | null;
   linked: { at: string | null; user: string | null; seerr: boolean } | null;
   helper: { available: boolean; running: string | null; failed: string | null };
@@ -19,6 +19,7 @@ const stateText: Record<Status["state"], [string, StatusTone]> = {
   running: ["Läuft auf dem Bildschirm", "success"],
   off: ["Geschlossen", "neutral"],
   "no-display": ["Wartet auf einen Bildschirm", "warning"],
+  jam: ["Spielt den Musik-Jam ohne Bild (Fernseher aus)", "info"],
   unknown: ["Zustand noch nicht gemeldet", "neutral"],
 };
 const jobText: Record<string, string> = {

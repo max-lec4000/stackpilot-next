@@ -46,6 +46,8 @@ class Mpv extends EventEmitter {
       '--osd-font-size=42', '--osd-duration=2500', '--sub-font-size=46',
       ...(this.extra || []), // z. B. yt-dlp-Einstellungen für YouTube
       ...(p.extraArgs || []),
+      // Ohne Bild (Fernseher aus, nur Musik-Jam): kein Videoausgang
+      ...(this.headless ? ['--vo=null', '--force-window=no', '--no-fullscreen'] : []),
     ];
     // YouTube läuft je Datei über den Couchdeck-Weiterleiter (http-proxy); lokale Adressen nie.
     const env = { ...process.env, no_proxy: '127.0.0.1,localhost,::1', NO_PROXY: '127.0.0.1,localhost,::1' };
@@ -569,6 +571,7 @@ class Player extends EventEmitter {
   }
 
   async next() {
+    if (this.nextHook?.()) return; // Musik-Jam: „Nächster“ = im Jam überspringen
     if (this.index + 1 < this.queue.length) {
       await this.finishForSwitch();
       this.index++;
@@ -705,9 +708,16 @@ class Player extends EventEmitter {
         clearInterval(this.progressTimer);
         this.progressTimer = setInterval(() => this.report('progress'), 10000);
       }
+    } else if (e.event === 'start-file') {
+      // mpv-Eintragsnummer der aktuellen Datei merken (siehe end-file)
+      if (this.current && e.playlist_entry_id != null) this.current.mpvEntry = e.playlist_entry_id;
     } else if (e.event === 'end-file') {
       const c = this.current;
       if (!c) return;
+      // Bei „loadfile replace“ meldet mpv das Ende der alten Datei erst, wenn die neue Wiedergabe
+      // schon eingetragen ist. Ohne diese Prüfung galt das als Stopp der neuen (Überspringen im
+      // Jam, nächste Folge per RB).
+      if (e.playlist_entry_id != null && c.mpvEntry !== e.playlist_entry_id) return;
       // YouTube: Laden/Neuladen (Fortsetzen, Spulen) gescheitert → mpv neu + frische Adressen.
       // Früher wurde ein Fehler beim Neuladen ignoriert und der Player hing für immer.
       if (c.yt && e.reason === 'error' && !c.recovering && (c.endReason === 'switch' ? c.reloading : true)) {

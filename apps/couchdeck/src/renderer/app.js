@@ -1813,7 +1813,7 @@ function resetIdle() {
 }
 
 async function startSaver() {
-  if (S.player?.active || !S.auth.loggedIn || saver.el) return;
+  if (S.player?.active || !S.auth.loggedIn || saver.el || S.jam?.active) return;
   try {
     const res = await cd.call('jf:items', { recursive: true, includeItemTypes: 'Movie,Series', imageTypes: 'Backdrop', sortBy: 'Random', limit: 30 });
     saver.items = (res.Items || []).filter((i) => i.BackdropImageTags?.length);
@@ -2440,7 +2440,7 @@ function musicHomeScreen() {
     async render() {
       const views = ((await call('jf:home').catch(() => ({ views: [] }))).views || []).filter((v) => v.CollectionType === 'music');
       content.textContent = '';
-      const nav = h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: openMenu }, '☰ Menü'));
+      const nav = h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: openMenu }, '☰ Menü'), jamChip());
       if (!views.length) {
         content.append(nav, h('div', { class: 'empty music-empty' },
           h('div', { class: 'eq' }, [1, 2, 3, 4, 5, 6, 7].map(() => h('i'))),
@@ -2457,6 +2457,135 @@ function musicHomeScreen() {
       }
       focusFirst(screen);
     },
+  };
+  return screen;
+}
+
+// ---------- Musik-Jam (Gastgeber am Fernseher) ----------
+// Gäste scannen den QR-Code und bestimmen über eine Webseite die Musik (siehe docs/musik-jam.md).
+
+const jamWatchers = new Set();
+cd.on('jam', (st) => { S.jam = st; for (const fn of jamWatchers) fn(st); });
+
+function jamChip() {
+  const b = h('button', { class: 'chip focusable jam-chip', oncdselect: () => push(jamScreen()) }, '🎉 Musik-Jam');
+  const mark = (st) => {
+    if (!b.isConnected && b.dataset.shown) { jamWatchers.delete(mark); return; } // Seite neu aufgebaut
+    if (b.isConnected) b.dataset.shown = '1';
+    b.classList.toggle('active', !!st?.active);
+    b.textContent = st?.active ? '🎉 Musik-Jam läuft' : '🎉 Musik-Jam';
+  };
+  mark(S.jam);
+  cd.call('jam:status').then((st) => { S.jam = st; mark(st); }).catch(() => {});
+  jamWatchers.add(mark);
+  return b;
+}
+
+const JAM_MODE = { playing: 'Läuft gerade', stopped: 'Angehalten', interrupted: 'Wartet – gerade läuft etwas anderes', idle: 'Gerade läuft nichts' };
+
+function jamScreen() {
+  const node = h('div', { class: 'screen jam-screen' });
+  const body = h('div', { class: 'jam-body' }, h('div', { class: 'spinner' }));
+  node.append(h('div', { class: 'scroll' }, sectionHead('🎉', 'Musik-Jam', 'Gäste wählen per Handy die Musik – über den Wohnzimmer-Lautsprecher'), body));
+  let lastKey = null;
+  const hostAct = async (a, done) => {
+    try { const st = await cd.call('jam:action', a); S.jam = st; draw(st); if (done) toast(done); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+
+  function startPanel(st) {
+    return h('div', { class: 'jam-start' },
+      h('h2', {}, 'Gemeinsam Musik hören'),
+      h('p', {}, 'Am Fernseher erscheint ein QR-Code. Wer im WLAN oder Tailnet ist, öffnet damit eine Webseite – ohne App und ohne Konto – sucht Songs aus deiner Musik und hängt sie an die gemeinsame Warteschlange.'),
+      h('p', { class: 'muted' }, 'Alle dürfen die Reihenfolge ändern, Songs löschen, überspringen und die Lautstärke bis zu deiner Grenze regeln. Du kannst Gäste sperren und den Jam jederzeit beenden.'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: async (ev) => {
+          const btn = ev.currentTarget; btn.disabled = true;
+          try { const r = await call('jam:start'); S.jam = r; draw(r); toast('Jam gestartet'); } catch { btn.disabled = false; }
+        } }, '🎉 Jam starten')),
+      h('p', { class: 'muted small' }, `Gäste erreichen den Jam über Port ${st?.port || 8765} – nur im Heimnetz und Tailnet, nie aus dem Internet.`));
+  }
+
+  function row(e, i) {
+    const r = h('div', { class: 'list-item jam-row focusable', data: { key: 'q:' + e.id }, oncdselect: () => hostAct({ type: 'play-now', entryId: e.id }) },
+      h('span', { class: 'jam-pos' }, String(i + 1)),
+      e.cover ? h('img', { class: 'jam-cov', src: img(e.cover, 'Primary', e.coverTag, 120), alt: '' }) : h('span', { class: 'jam-cov none' }, '♪'),
+      h('div', { class: 'jam-ri' }, h('div', { class: 'jam-rt' }, e.title), h('div', { class: 'jam-rs' }, [e.artist, 'von ' + e.by].filter(Boolean).join(' · '))));
+    r.jamEntry = e;
+    return r;
+  }
+
+  function draw(st) {
+    if (!node.isConnected && body.childElementCount) return;
+    const keyOf = (n) => n?.dataset?.key;
+    if (focused && node.contains(focused)) lastKey = keyOf(focused) || lastKey;
+    body.textContent = '';
+    if (!st?.active) { body.append(startPanel(st)); restore(); return; }
+    const s = st.state; const c = s.current;
+    const left = h('div', { class: 'jam-qr' },
+      st.qr ? h('img', { class: 'jam-code', src: st.qr, alt: 'QR-Code zum Jam' }) : h('div', { class: 'jam-code none' }, 'QR-Code nicht verfügbar'),
+      h('div', { class: 'jam-scan' }, 'Mit der Handykamera scannen'),
+      st.qrUrl ? h('code', { class: 'jam-url' }, st.qrUrl.replace(/^http:\/\//, '')) : null,
+      st.urls?.tailnet && st.urls.tailnet !== st.qrUrl ? h('div', { class: 'jam-alt' }, 'Tailnet: ', h('code', {}, st.urls.tailnet.replace(/^http:\/\//, ''))) : null,
+      h('div', { class: 'jam-guests' }, s.guests === 1 ? '1 Gast dabei' : `${s.guests} Gäste dabei`));
+    const now = h('div', { class: 'jam-now' },
+      c?.cover ? h('img', { class: 'jam-art', src: img(c.cover, 'Primary', c.coverTag, 400), alt: '' }) : h('div', { class: 'jam-art none' }, '♪'),
+      h('div', { class: 'jam-ni' },
+        h('div', { class: 'jam-mode' + (s.mode === 'playing' ? ' live' : '') }, JAM_MODE[s.mode] || ''),
+        h('div', { class: 'jam-title' }, c ? c.title : 'Noch kein Song'),
+        h('div', { class: 'jam-sub' }, c ? [c.artist, c.album].filter(Boolean).join(' · ') : 'Gäste hängen über den QR-Code Songs an.'),
+        c ? h('div', { class: 'jam-by' }, 'von ' + c.by) : null,
+        h('div', { class: 'actions' },
+          c && s.mode === 'playing' ? h('button', { class: 'action focusable', data: { key: 'skip' }, oncdselect: () => hostAct({ type: 'skip' }) }, '⏭ Überspringen') : null,
+          (s.mode === 'stopped' || s.mode === 'interrupted' || (!c && s.queue.length)) ? h('button', { class: 'action primary focusable', data: { key: 'resume' }, oncdselect: () => hostAct({ type: 'resume' }) }, '▶ Weiter') : null,
+          h('button', { class: 'action focusable', data: { key: 'rotate' }, oncdselect: () => confirmDialog('Neuer Link?', 'Alle Gäste müssen den QR-Code neu scannen. Die Warteschlange bleibt.', 'Neuer Link', async () => { try { const r = await call('jam:rotate'); S.jam = r; draw(r); } catch { /* Meldung kam schon */ } }) }, '🔗 Neuer Link'),
+          h('button', { class: 'action danger focusable', data: { key: 'stop' }, oncdselect: () => confirmDialog('Jam beenden?', 'Der Link wird ungültig und die Musik stoppt.', 'Beenden', async () => { try { const r = await call('jam:stop'); S.jam = r; draw(r); } catch { /* Meldung kam schon */ } }) }, '■ Jam beenden'))));
+    const queue = h('div', { class: 'jam-queue' }, h('h3', {}, `Warteschlange (${s.queue.length})`),
+      s.queue.length ? s.queue.map(row) : h('p', { class: 'muted' }, 'Leer – Gäste hängen über ihr Handy Songs an.'));
+    const blocked = (s.guestList || []).filter((g) => g.blocked);
+    const extra = blocked.length ? h('div', { class: 'jam-blocked' }, h('h3', {}, 'Gesperrt'),
+      blocked.map((g) => h('button', { class: 'chip focusable', data: { key: 'g:' + g.id }, oncdselect: () => hostAct({ type: 'unblock', guestId: g.id }, `${g.name} darf wieder mitmachen`) }, `${g.name} · Sperre aufheben`))) : null;
+    body.append(h('div', { class: 'jam-grid' }, left, h('div', { class: 'jam-main' }, now, queue, extra)));
+    restore();
+  }
+
+  function restore() {
+    if (S.stack.at(-1)?.node !== node || S.overlay) return;
+    const want = lastKey && body.querySelector(`[data-key="${CSS.escape(lastKey)}"]`);
+    if (want) setFocus(want, { scroll: false });
+    else if (!focused || !node.contains(focused) || !focused.isConnected) focusFirst(screen);
+    updateHints();
+  }
+
+  const screen = {
+    node,
+    hints() {
+      if (focused?.jamEntry) return [['A', 'a', 'Jetzt spielen'], ['X', 'x', 'Löschen'], ['Y', 'y', 'Gast sperren'], ['LT RT', 'dir', 'Verschieben'], ['B', 'b', 'Zurück']];
+      return [['A', 'a', 'Auswählen'], ['B', 'b', 'Zurück']];
+    },
+    onAction(a) {
+      const e = focused?.jamEntry;
+      if (!e) return a === 'north'; // Y: keine Suche auf dieser Seite
+      const st = S.jam?.state;
+      const i = st ? st.queue.findIndex((q) => q.id === e.id) : -1;
+      if (a === 'west') { hostAct({ type: 'remove', entryId: e.id }, `„${e.title}“ gelöscht`); return true; }
+      if (a === 'lt' || a === 'rt') {
+        if (i >= 0) { lastKey = 'q:' + e.id; hostAct({ type: 'move', entryId: e.id, to: Math.max(0, i + (a === 'rt' ? 1 : -1)) }); }
+        return true;
+      }
+      if (a === 'north') {
+        if (!e.guestId || e.guestId === 'host') { toast('Diesen Song hat der Gastgeber angehängt.'); return true; }
+        confirmDialog(`${e.by} sperren?`, `${e.by} kann in diesem Jam nichts mehr tun. Die Songs bleiben in der Warteschlange.`, 'Sperren',
+          () => hostAct({ type: 'block', guestId: e.guestId }, `${e.by} ist gesperrt`));
+        return true;
+      }
+      return false;
+    },
+    async render() {
+      jamWatchers.add(draw);
+      try { const st = await cd.call('jam:status'); S.jam = st; draw(st); } catch { draw(null); }
+    },
+    destroy() { jamWatchers.delete(draw); },
   };
   return screen;
 }

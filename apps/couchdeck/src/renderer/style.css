@@ -710,3 +710,37 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
 .yt-login-kb .keys { grid-template-columns: repeat(16, 3.6rem); }
 .yt-login-kb .key { height: 2.8rem; }
 .yt-login-kb .osk .field { margin-bottom: 0.5rem; }
+
+/* ---------- Musik-Jam (Gastgeber-Ansicht) ---------- */
+.jam-body { padding: 0 3.2rem 2rem; }
+.jam-start { max-width: 56rem; }
+.jam-start h2 { font-size: 2rem; margin: 0.4rem 0 0.6rem; }
+.jam-start p { font-size: 1.2rem; line-height: 1.5; }
+.jam-start .small { font-size: 1rem; }
+.jam-grid { display: grid; grid-template-columns: minmax(18rem, 26rem) 1fr; gap: 2.4rem; align-items: start; }
+.jam-qr { background: var(--panel); border-radius: 1rem; padding: 1.4rem; text-align: center; box-shadow: inset 0 0.25rem 0 var(--accent); }
+.jam-code { width: 100%; max-width: 22rem; aspect-ratio: 1; image-rendering: pixelated; background: #fff; border-radius: 0.6rem; display: block; margin: 0 auto; }
+.jam-code.none { display: flex; align-items: center; justify-content: center; color: #333; }
+.jam-scan { font-size: 1.3rem; font-weight: 700; margin-top: 0.9rem; }
+.jam-url { display: block; margin-top: 0.4rem; font-size: 1rem; color: var(--muted); word-break: break-all; }
+.jam-alt { margin-top: 0.4rem; font-size: 0.95rem; color: var(--muted); word-break: break-all; }
+.jam-guests { margin-top: 0.9rem; font-size: 1.1rem; color: var(--accent); font-weight: 700; }
+.jam-now { display: flex; gap: 1.6rem; align-items: center; }
+.jam-art { width: 13rem; height: 13rem; border-radius: 0.8rem; object-fit: cover; background: var(--panel); flex: none; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.45); }
+.jam-art.none, .jam-cov.none { display: flex; align-items: center; justify-content: center; font-size: 3rem; color: var(--muted); }
+.jam-ni { min-width: 0; }
+.jam-mode { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.jam-mode.live { color: var(--accent); }
+.jam-title { font-size: 2.3rem; font-weight: 800; line-height: 1.15; margin: 0.2rem 0; }
+.jam-sub, .jam-by { font-size: 1.2rem; color: var(--muted); }
+.jam-queue { margin-top: 1.6rem; }
+.jam-queue h3, .jam-blocked h3 { font-size: 1.1rem; color: var(--muted); margin: 0 0 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.jam-row { display: flex; align-items: center; gap: 1rem; padding: 0.55rem 0.9rem; margin-bottom: 0.4rem; border-radius: 0.6rem; background: var(--panel); }
+.jam-pos { width: 2rem; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.jam-cov { width: 3.2rem; height: 3.2rem; border-radius: 0.4rem; object-fit: cover; flex: none; background: var(--panel); }
+.jam-cov.none { font-size: 1.4rem; }
+.jam-ri { min-width: 0; }
+.jam-rt { font-size: 1.15rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jam-rs { font-size: 0.95rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jam-blocked { margin-top: 1.4rem; display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+.jam-chip.active { box-shadow: inset 0 0 0 0.12rem var(--accent); }

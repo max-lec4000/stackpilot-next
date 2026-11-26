@@ -19,6 +19,9 @@ const helperJobs = {
   remove: "couchdeck-remove",
 };
 const userFacing = (message) => Object.assign(Error(message), { userFacing: true });
+// Musik-Jam (Couchdeck ab 0.3.1): Befehle über den Steuerordner
+const JAM_ACTIONS = ["jam-start", "jam-stop", "jam-rotate", "jam-action", "jam-libraries"];
+export const JAM_TYPES = ["skip", "remove", "block", "unblock", "limit", "resume"];
 const stableVersion = (version) => /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(version || "");
 
 function newerStableVersion(version, bundled) {
@@ -105,7 +108,7 @@ export class Couchdeck {
       const [word, time] = (await readFile(path.join(this.controlDir, "state"), "utf8"))
         .trim()
         .split(/\s+/);
-      if (["running", "off", "no-display"].includes(word)) state = word;
+      if (["running", "off", "no-display", "jam"].includes(word)) state = word;
       since = time || null;
     } catch {}
     const off = await this.exists(this.offFlag);
@@ -162,10 +165,34 @@ export class Couchdeck {
     const age = report?.at ? Date.now() - Date.parse(report.at) : null;
     const text = (v, n = 160) => (typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, n) : null);
     const conn = (c) => (c && typeof c === "object" ? { ok: c.ok === true, error: text(c.error), user: text(c.user, 80), ms: Number.isFinite(c.ms) ? c.ms : null, signedIn: c.signedIn === true } : null);
+    const id = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : null);
+    const j = report?.jam && typeof report.jam === "object" ? report.jam : null;
+    const entry = (e) => (e && typeof e === "object" ? { id: id(e.id), title: text(e.title, 200), artist: text(e.artist, 200), by: text(e.by, 40), guestId: id(e.guestId) || (e.guestId === "host" ? "host" : null) } : null);
+    const guestUrl = (u) => (typeof u === "string" && /^http:\/\/[\w.:\[\]-]+\/j\/[A-Za-z0-9_-]{8,64}\/$/.test(u) ? u : null);
+    const jam = !j ? null : {
+      active: j.active === true,
+      port: Number.isInteger(j.port) ? j.port : null,
+      libraries: (Array.isArray(j.libraries) ? j.libraries : []).slice(0, 20)
+        .map((l) => ({ id: id(l?.id), name: text(l?.name, 80), selected: l?.selected === true })).filter((l) => l.id),
+      ...(j.active === true ? {
+        urls: { lan: guestUrl(j.urls?.lan), tailnet: guestUrl(j.urls?.tailnet) },
+        qr: typeof j.qr === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(j.qr) && j.qr.length < 200000 ? j.qr : null,
+        mode: ["playing", "stopped", "interrupted", "idle"].includes(j.mode) ? j.mode : "idle",
+        volumeLimit: Number.isInteger(j.volumeLimit) ? j.volumeLimit : null,
+        volume: Number.isFinite(j.volume) ? j.volume : null,
+        current: entry(j.current),
+        queue: (Array.isArray(j.queue) ? j.queue : []).slice(0, 50).map(entry).filter((e) => e?.id),
+        queueLength: Number.isInteger(j.queueLength) ? j.queueLength : 0,
+        guests: (Array.isArray(j.guests) ? j.guests : []).slice(0, 100)
+          .map((g) => ({ id: id(g?.id), name: text(g?.name, 40), blocked: g?.blocked === true })).filter((g) => g.id),
+      } : {}),
+    };
     return {
       live: age !== null && age >= -5000 && age < 60000,
       at: report?.at || null,
       version: text(report?.version, 20),
+      mode: report?.mode === "headless" ? "headless" : "ui",
+      jam,
       uptimeSeconds: Number.isFinite(report?.uptimeSeconds) ? report.uptimeSeconds : null,
       audio: report?.audio ? {
         default: text(report.audio.default, 200),
@@ -183,9 +210,12 @@ export class Couchdeck {
   }
   /** Befehl an Couchdeck: Anfrage-Datei ablegen und auf die Antwort warten. */
   async remoteCommand(action, args = {}, { timeoutMs = 20000, pollMs = 500 } = {}) {
-    if (!["set-sink", "tone", "volume", "restart", "check"].includes(action)) throw userFacing("Unbekannter Befehl.");
+    if (!["set-sink", "tone", "volume", "restart", "check", ...JAM_ACTIONS].includes(action)) throw userFacing("Unbekannter Befehl.");
     await this.requireControl();
     const status = await this.remoteStatus();
+    // Musik-Jam starten, während Couchdeck nicht läuft (Fernseher aus): Merker für die
+    // Startschleife – sie startet Couchdeck ohne Bild bzw. die Oberfläche übernimmt ihn.
+    if (action === "jam-start" && !status.live) return this.requestJamStart();
     if (!status.live)
       throw userFacing("Couchdeck läuft gerade nicht (oder ist eine ältere Fassung). Zuerst starten bzw. aktualisieren.");
     const id = randomUUID();
@@ -204,6 +234,13 @@ export class Couchdeck {
     }
     await unlink(request).catch(() => {});
     throw userFacing("Couchdeck hat nicht geantwortet.");
+  }
+  async requestJamStart() {
+    await writeFile(path.join(this.controlDir, "jam-start"), new Date().toISOString() + "\n", { mode: 0o660 });
+    await chmod(path.join(this.controlDir, "jam-start"), 0o660).catch(() => {});
+    // Bewusst geschlossenes Couchdeck: der Jam-Start öffnet es wieder (wie „Starten“)
+    await unlink(this.offFlag).catch((e) => { if (e.code !== "ENOENT") throw e; });
+    return { ok: true, message: "Jam wird gestartet – Couchdeck meldet sich in ein paar Sekunden (auch ohne Fernseher)." };
   }
   /** Neu starten, damit Couchdeck eine geänderte Übergabe einliest. */
   async restart() {

@@ -223,3 +223,14 @@
 .public-access-dialog h2 { margin-top: 0; }
 .public-access-dialog .row { display: flex; gap: 0.6rem; justify-content: flex-end; }
 .public-access-switch input:checked + .switch-track .switch-thumb { transform: translateX(0.9rem); }
+/* Musik-Jam (Couchdeck) */
+.couchdeck-jam-grid { display: grid; grid-template-columns: minmax(180px, 220px) 1fr; gap: 1.2rem; align-items: start; }
+.couchdeck-jam-qr { text-align: center; }
+.couchdeck-jam-qr img { display: block; margin: 0 auto; image-rendering: pixelated; background: #fff; border-radius: 8px; }
+.couchdeck-jam-qr p { margin: 0.3rem 0 0; overflow-wrap: anywhere; font-size: 0.9rem; }
+.couchdeck-jam-queue { padding-left: 1.4rem; display: grid; gap: 0.3rem; margin: 0.2rem 0; }
+.couchdeck-jam-queue li > span:first-child { overflow-wrap: anywhere; }
+.couchdeck-jam-queue li { display: list-item; }
+.couchdeck-jam-queue .couchdeck-actions { display: inline-flex; margin: 0 0 0 0.5rem; }
+.couchdeck-jam-libs { border: 1px solid var(--border); border-radius: 10px; padding: 0.5rem 0.75rem; display: grid; gap: 0.3rem; margin-top: 0.6rem; }
+@media (max-width: 640px) { .couchdeck-jam-grid { grid-template-columns: 1fr; } }

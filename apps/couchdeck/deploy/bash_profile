@@ -33,6 +33,14 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
   # Zustand für StackPilot: running | off | no-display, jeweils mit Zeitpunkt
   state() { [ -n "$CTL" ] && echo "$1 $(date -Is)" > "$CTL/state" 2>/dev/null; return 0; }
   pads() { ls /dev/input/js* 2>/dev/null | wc -l; }
+
+  # Musik-Jam ohne Bild: Läuft ein Jam (Couchdeck sichert ihn mit keepAlive) oder hat StackPilot
+  # „Jam starten“ angefordert, spielt Couchdeck ohne Fernseher weiter (couchdeck-headless).
+  JAM_STATE="$HOME/.config/couchdeck/jam-state.json"
+  jam_wanted() {
+    grep -qs '"keepAlive":true' "$JAM_STATE" && return 0
+    [ -n "$CTL" ] && [ -f "$CTL/jam-start" ]
+  }
   pad_base=""
 
   waiting_logged=0
@@ -51,11 +59,48 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
     fi
     pad_base=""   # Merker wurde (auch von StackPilot) entfernt: beim nächsten Ausschalten neu zählen
     if ! has_display; then
+      if [ ! -f "$OFF_FLAG" ] && [ "${hl_fails:-0}" -lt 3 ] && jam_wanted; then
+        state jam
+        log "Kein Bildschirm – Musik-Jam läuft ohne Bild weiter"
+        hl_start=$(date +%s)
+        /opt/couchdeck/couchdeck-headless >> "$LOG" 2>&1 &
+        HL=$!
+        seen=0
+        while kill -0 "$HL" 2>/dev/null; do
+          sleep 2
+          why=""
+          if [ -f "$OFF_FLAG" ]; then
+            why="Ausgeschaltet"
+          elif has_display; then
+            seen=$((seen + 1))
+            [ "$seen" -ge 2 ] && why="Bildschirm wieder da"   # zweimal hintereinander: stabil
+          else
+            seen=0
+          fi
+          [ -n "$why" ] || continue
+          log "$why – Jam wechselt zur Oberfläche"
+          kill -TERM "$HL" 2>/dev/null   # Couchdeck sichert den Jam, die Oberfläche setzt ihn fort
+          for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$HL" 2>/dev/null || break; sleep 1; done
+          break
+        done
+        wait "$HL"
+        code=$?
+        log "Ohne Bild beendet (Code $code)"
+        # Stürzt es sofort wieder ab, nicht endlos neu versuchen – bis der Bildschirm wieder da ist
+        if [ "$code" -ne 0 ] && [ $(( $(date +%s) - hl_start )) -lt 20 ]; then
+          hl_fails=$(( ${hl_fails:-0} + 1 ))
+          [ "$hl_fails" -ge 3 ] && log "Jam ohne Bild startet nicht – erst wieder mit Bildschirm"
+        fi
+        waiting_logged=0
+        sleep 1
+        continue
+      fi
       [ "$waiting_logged" = 1 ] || { state no-display; log "Kein Bildschirm – warte"; waiting_logged=1; }
       sleep 3
       continue
     fi
     waiting_logged=0
+    hl_fails=0
     sleep 2   # Bildschirm kurz stabil werden lassen
 
     state running

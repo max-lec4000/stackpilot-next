@@ -88,6 +88,25 @@
       if (ch === 'sound:create') { const p = { ...window.snd.profiles[0], id: 'e1', name: 'Eigenes 1', builtin: false }; window.snd.profiles.push(p); return p; }
       if (ch === 'sound:remove') { window.snd.profiles = window.snd.profiles.filter((x) => x.id !== arg); return window.snd; }
       if (ch === 'sound:reset') return {};
+      // Musik-Jam (nur Anzeige; echte Logik in src/main/jam.js)
+      if (ch.startsWith('jam:')) {
+        const song = (n, by, guestId) => ({ id: 'e' + n, title: 'Song ' + n, artist: 'Band ' + n, album: 'Album', duration: 200, cover: null, by, guestId, mine: false });
+        const qr = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><path d="M1 1h3v3H1zM6 1h3v3H6zM1 6h3v3H1zM6 6h1v1H6zM8 8h1v1H8z"/></svg>');
+        const J = window.mockJam ||= { active: false, port: 8765 };
+        const status = () => (J.active ? { active: true, port: 8765, qr, qrUrl: 'http://192.168.1.20:8765/j/BEISPIEL/', urls: { lan: 'http://192.168.1.20:8765/j/BEISPIEL/', tailnet: 'http://100.64.0.2:8765/j/BEISPIEL/' }, state: J.state } : { active: false, port: 8765 });
+        if (ch === 'jam:start') { J.active = true; J.state = { version: 1, mode: 'playing', guests: 2, volumeLimit: 70, current: song(1, 'Anna', 'g1'), queue: [song(2, 'Ben', 'g2'), song(3, 'Anna', 'g1'), song(4, 'Gastgeber', 'host')], history: [], guestList: [{ id: 'g1', name: 'Anna', blocked: false }, { id: 'g2', name: 'Ben', blocked: false }] }; }
+        if (ch === 'jam:stop') J.active = false;
+        if (ch === 'jam:action') {
+          window.lastJamAction = arg;
+          const q = J.state.queue; const i = q.findIndex((e) => e.id === arg.entryId);
+          if (arg.type === 'remove' && i >= 0) q.splice(i, 1);
+          if (arg.type === 'move' && i >= 0) { const [e] = q.splice(i, 1); q.splice(Math.min(arg.to, q.length), 0, e); }
+          if (arg.type === 'skip' || arg.type === 'play-now') { if (i > 0) q.unshift(q.splice(i, 1)[0]); J.state.current = q.shift() || null; }
+          if (arg.type === 'block') J.state.guestList.find((g) => g.id === arg.guestId).blocked = true;
+          if (arg.type === 'unblock') J.state.guestList.find((g) => g.id === arg.guestId).blocked = false;
+        }
+        return status();
+      }
       if (ch in data) return data[ch];
       return null;
     },

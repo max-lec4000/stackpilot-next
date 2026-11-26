@@ -1,3 +1,4 @@
+import { JAM_TYPES } from "../../couchdeck.js";
 // Couchdeck: Zustand, Starten/Schließen, Verbindung erneuern, Installieren, Aktualisieren,
 // Entfernen. (Der lokale Medienzugang /api/couchdeck/media bleibt in der Middleware, weil er
 // eine eigene Anmeldung über das Wohnzimmer-Konto hat.)
@@ -9,7 +10,13 @@ export function couchdeckRoutes({ couchdeck }) {
     { method: "POST", path: "/api/couchdeck/remote", guard: "session", handler: ({ body }) => {
       if (body.action === "restart" && body.confirmation !== "OK")
         throw Object.assign(new Error("Neustart mit OK bestätigen."), { userFacing: true });
-      const args = body.action === "volume" ? { percent: body.percent } : ["set-sink", "tone"].includes(body.action) ? { name: body.name } : {};
+      const short = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : undefined);
+      const args = body.action === "volume" ? { percent: body.percent }
+        : ["set-sink", "tone"].includes(body.action) ? { name: body.name }
+        // Musik-Jam: nur bekannte Aktionen und kurze Kennungen weiterreichen
+        : body.action === "jam-action" ? { type: JAM_TYPES.includes(body.type) ? body.type : "", entryId: short(body.entryId), guestId: short(body.guestId), value: Number.isFinite(body.value) ? body.value : undefined }
+        : body.action === "jam-libraries" ? { ids: (Array.isArray(body.ids) ? body.ids : []).map(short).filter(Boolean).slice(0, 20) }
+        : {};
       return couchdeck.remoteCommand(body.action, args);
     } },
     { method: "POST", path: "/api/couchdeck/action", guard: "session", handler: async ({ body }) => {

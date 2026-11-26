@@ -77,6 +77,20 @@ Konten, die mit Werkzeugen wie yt-dlp genutzt werden, einschränken. Die Anmelde
 darf nur Google/YouTube-Adressen öffnen und hat keinen Zugriff auf Couchdeck. Der
 QR-Code zum Ansehen auf dem Handy bleibt als Ausweichweg.
 
+## Musik-Jam
+
+Gäste bestimmen gemeinsam die Musik: **♪ Musik → 🎉 Musik-Jam → Jam starten**. Am Fernseher
+erscheint ein QR-Code; wer im Heimnetz oder Tailnet ist, öffnet damit eine Webseite (ohne App,
+ohne Konto), sucht in der Jellyfin-Musik und hängt Songs an die gemeinsame Warteschlange.
+Alle dürfen verschieben, löschen (mit Rückgängig), überspringen und die Lautstärke bis zur
+Grenze (Vorgabe 70 %) ändern. Am Fernseher: A = jetzt spielen, X = löschen, Y = Gast sperren,
+LT/RT = verschieben; „Neuer Link“ wirft alle Gäste raus, die Warteschlange bleibt.
+Der Gastdienst läuft nur während eines Jams (Port 8765, `jam.port` in `config.json`) und
+nimmt nur Anfragen aus privaten Netzen und dem Tailnet an. Geht der Fernseher aus, spielt der
+Jam ohne Bild weiter (`couchdeck-headless`); beim Einschalten übernimmt wieder die Oberfläche –
+Link, Gäste und Warteschlange bleiben. In StackPilot steuert die Kachel „Musik-Jam“ (Couchdeck-
+Seite) den Jam, auch bei ausgeschaltetem Fernseher. Details: `docs/musik-jam.md`.
+
 ## Anfragen über Seerr
 
 Unter **＋ Anfragen** auf der Startseite: Trends, Suche und „Meine Anfragen“. Filme oder
@@ -134,6 +148,8 @@ src/main/jellyfin.js  REST, Quick Connect, WebSocket-Sitzung
 src/main/player.js    mpv über JSON-IPC, Warteschlange, Fortschrittsmeldungen, Segmente
 src/main/gamepad.js   evdev-Leser für Gamepads/Fernbedienungen
 src/main/system.js    PipeWire-Ausgänge, Server-Status, Dienst-Pings, Ein/Aus
+src/main/jam*.js      Musik-Jam: Warteschlange, Gastserver, Anbindung an den Player
+src/jam/              Gastseite des Musik-Jams (Handy)
 src/renderer/         Oberfläche (HTML/CSS/JS, räumliche Navigation)
 deploy/               Installation auf dem Server
 ```

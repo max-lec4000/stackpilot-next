@@ -2,6 +2,32 @@
 
 ## 0.5.0 – November 2026
 
+### Musik-Jam ohne Fernseher und in StackPilot (Couchdeck 0.3.1)
+
+- Ein laufender Jam spielt weiter, wenn der Fernseher ausgeht: Couchdeck
+  läuft dann ohne Bild weiter und wechselt beim Einschalten zurück zur
+  Oberfläche. Link, Gäste, Sperren, Warteschlange und die Stelle im Song
+  bleiben erhalten – auch über einen Neustart von Couchdeck hinweg.
+- Unter Couchdeck gibt es die Kachel „Musik-Jam“: Jam starten (auch bei
+  ausgeschaltetem Fernseher), QR-Code und Link, Songs löschen, Gäste
+  sperren, Lautstärkegrenze und durchsuchbare Musikbibliotheken.
+- Beim Beenden (z. B. Fernseher aus) meldet Couchdeck eine laufende
+  Wiedergabe mit genauer Position an Jellyfin ab, statt dass Jellyfin sie
+  erst beim Verbindungsabbruch mit bis zu 10 s alter Position beendet.
+
+### Musik-Jam (Couchdeck 0.3.0)
+
+- Gäste im Heimnetz oder Tailnet bestimmen gemeinsam die Musik:
+  Couchdeck zeigt im Musikbereich unter „Musik-Jam“ einen QR-Code,
+  Gäste öffnen eine Webseite ohne App und Konto, suchen in der
+  Jellyfin-Musik und hängen Songs an eine gemeinsame Warteschlange.
+- Alle dürfen verschieben, löschen (mit Rückgängig), überspringen und
+  die Lautstärke bis zu einer Grenze ändern. Der Gastgeber sperrt
+  Gäste, erneuert den Link oder beendet den Jam.
+- Behoben: Beim Wechsel auf den nächsten Titel (Überspringen, nächste
+  Folge per RB) konnte das Ende der alten Datei die neue Wiedergabe
+  sofort wieder stoppen.
+
 ### Prowlarr-, Seerr- und Jellyfin-Dienstzugänge
 
 - StackPilot erneuert Prowlarrs API-Schlüssel und aktualisiert seine

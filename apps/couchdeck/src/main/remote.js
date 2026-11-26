@@ -9,13 +9,16 @@
 const fs = require('fs');
 const path = require('path');
 
-const ACTIONS = new Set(['set-sink', 'tone', 'volume', 'restart', 'check']);
+const ACTIONS = new Set(['set-sink', 'tone', 'volume', 'restart', 'check',
+  // Musik-Jam (J2): starten/beenden, neuer Link, Gastgeber-Aktionen, Bibliotheken
+  'jam-start', 'jam-stop', 'jam-rotate', 'jam-action', 'jam-libraries']);
+const JAM_TYPES = new Set(['skip', 'remove', 'block', 'unblock', 'limit', 'resume']);
 const ID = /^[a-f0-9-]{36}$/;
 const MAX_AGE_MS = 2 * 60 * 1000;
 
 class Remote {
-  constructor({ dir, system, checks, restart, log = () => {}, version = null, onSinkChosen = () => {}, now = () => Date.now() }) {
-    Object.assign(this, { dir, system, checks, restart, log, version, onSinkChosen, now });
+  constructor({ dir, system, checks, restart, log = () => {}, version = null, onSinkChosen = () => {}, now = () => Date.now(), jam = null, mode = 'ui' }) {
+    Object.assign(this, { dir, system, checks, restart, log, version, onSinkChosen, now, jam, mode });
     this.startedAt = now();
     this.lastStatus = 0;
     this.checkCache = null;
@@ -27,6 +30,8 @@ class Remote {
     this.tick().catch(() => {});
   }
   stop() { clearInterval(this.timer); }
+  /** Zustand bald neu schreiben (z. B. nach einer Jam-Änderung). */
+  poke() { this.lastStatus = 0; }
 
   async tick() {
     if (this.busy) return;
@@ -46,17 +51,37 @@ class Remote {
   }
 
   async snapshot(force = false) {
-    const [audio, volume, connections] = await Promise.all([
+    const [audio, volume, connections, jam] = await Promise.all([
       this.system.listSinks().catch(() => ({ sinks: [], default: null })),
       this.system.getVolume().catch(() => null),
       this.connectionChecks(force),
+      this.jamSnapshot(),
     ]);
     return {
       at: new Date(this.now()).toISOString(),
       version: this.version,
+      mode: this.mode, // ui = am Fernseher, headless = ohne Bild (nur Jam)
+      jam,
       uptimeSeconds: Math.round((this.now() - this.startedAt) / 1000),
       audio: { default: audio.default, sinks: (audio.sinks || []).slice(0, 30), volume },
       connections,
+    };
+  }
+
+  /** Jam-Zusammenfassung für StackPilot: Link, QR-Code, Warteschlange, Gäste, Bibliotheken. */
+  async jamSnapshot() {
+    if (!this.jam) return null;
+    const st = this.jam.status();
+    const libraries = this.libCache && this.now() - this.libCache.at < 300_000 ? this.libCache.value
+      : await this.jam.libraries().then((value) => { this.libCache = { at: this.now(), value }; return value; }).catch(() => []);
+    if (!st.active) return { active: false, port: st.port, libraries };
+    const e = (x) => x && { id: x.id, title: x.title, artist: x.artist, by: x.by, guestId: x.guestId || null };
+    return {
+      active: true, port: st.port, urls: st.urls, qr: st.qr, qrUrl: st.qrUrl, libraries,
+      mode: st.state.mode, volumeLimit: st.state.volumeLimit, current: e(st.state.current),
+      queue: st.state.queue.slice(0, 50).map(e), queueLength: st.state.queue.length,
+      guests: (st.state.guestList || []).slice(0, 100).map((g) => ({ id: g.id, name: g.name, blocked: g.blocked })),
+      volume: st.volume?.volume ?? null,
     };
   }
 
@@ -126,9 +151,30 @@ class Remote {
       return { message: `Lautstärke ${r?.volume ?? v} %.` };
     }
     if (action === 'restart') return { message: 'Couchdeck startet neu.' };
+    if (action.startsWith('jam-')) return this.handleJam(action, args);
     // check: Verbindungen sofort neu prüfen
     return { message: 'Geprüft.', data: await this.snapshot(true) };
   }
 }
+
+Remote.prototype.handleJam = async function handleJam(action, args) {
+  if (!this.jam) throw new Error('Musik-Jam gibt es in dieser Couchdeck-Fassung nicht.');
+  this.poke();
+  if (action === 'jam-start') { await this.jam.start(); return { message: 'Jam läuft – der QR-Code steht am Fernseher und hier.' }; }
+  if (action === 'jam-stop') { await this.jam.stop(); return { message: 'Jam beendet.' }; }
+  if (action === 'jam-rotate') { await this.jam.rotate(); return { message: 'Neuer Link – alle Gäste müssen neu scannen.' }; }
+  if (action === 'jam-libraries') {
+    await this.jam.setLibraries(args.ids);
+    this.libCache = null;
+    return { message: 'Bibliotheken für den Jam gespeichert.' };
+  }
+  // jam-action: nur ausgewählte Gastgeber-Aktionen, Kennungen als kurze Texte
+  const type = String(args.type || '');
+  if (!JAM_TYPES.has(type)) throw new Error('Unbekannte Jam-Aktion.');
+  const id = (v) => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : '');
+  await this.jam.hostAction({ type, entryId: id(args.entryId), guestId: id(args.guestId), value: Number(args.value) });
+  const done = { skip: 'Übersprungen.', remove: 'Gelöscht.', block: 'Gast gesperrt.', unblock: 'Sperre aufgehoben.', limit: 'Grenze gespeichert.', resume: 'Geht weiter.' };
+  return { message: done[type] };
+};
 
 module.exports = { Remote, ACTIONS };

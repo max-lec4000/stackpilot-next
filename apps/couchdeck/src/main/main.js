@@ -13,8 +13,12 @@ const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
 const { Remote } = require('./remote');
+const { JamHost } = require('./jam-host');
 
 const windowed = process.argv.includes('--windowed');
+// Ohne Bild (Fernseher aus): nur Musik-Jam, Fernsteuerung und Jellyfin – kein Fenster, kein Controller.
+// Startet die Startschleife (bash_profile) über /opt/couchdeck/couchdeck-headless.
+const headless = process.argv.includes('--headless-jam');
 // Wayland-Backend wird im Startskript per --ozone-platform=wayland gesetzt
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -25,6 +29,28 @@ const player = new Player(jf, yt);
 const pads = new Gamepads();
 const seerr = new Seerr(jf);
 let win = null;
+// Musik-Jam: Gäste hängen über eine Webseite Songs an (läuft nur, solange ein Jam aktiv ist)
+const jam = new JamHost({ jf, player, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json') });
+if (headless) player.mpv.headless = true;
+
+/** Merker „Couchdeck ausschalten“ (gleiche Regel wie in bash_profile). */
+function offFlagPath() {
+  const fs = require('fs');
+  try { fs.accessSync(config.CONTROL_DIR, fs.constants.W_OK); return path.join(config.CONTROL_DIR, 'off'); } catch {
+    return path.join(require('os').homedir(), '.local', 'state', 'couchdeck', 'off');
+  }
+}
+
+/** StackPilot hat „Jam starten“ angefordert, während Couchdeck nicht lief (Merker control/jam-start). */
+function takeJamStartFlag() {
+  const fs = require('fs');
+  const file = path.join(config.CONTROL_DIR, 'jam-start');
+  try {
+    const age = Date.now() - fs.statSync(file).mtimeMs;
+    fs.unlinkSync(file);
+    return age < 10 * 60000;
+  } catch { return false; }
+}
 const ytLogin = new YouTubeLogin(() => win);
 // Video, das zuletzt an der Bot-Bestätigung scheiterte: nach der Anmeldung weiter abspielen
 let ytBlocked = null;
@@ -319,6 +345,15 @@ ytLogin.on('done', ({ loggedIn }) => {
   if (pending) player.playYouTube([pending], 0).catch((e) => toast('YouTube: ' + e.message, 'error'));
 });
 player.on('loading', (l) => send('player-loading', l));
+jam.on('changed', () => {
+  send('jam', jam.status());
+  remote.poke();
+  // Ohne Bild gibt es nur den Jam: ist er vorbei, beendet sich Couchdeck (die Startschleife wartet)
+  if (headless && !jam.active && !jam.frozen) { clearTimeout(headlessQuit); headlessQuit = setTimeout(() => { if (!jam.active) { log('Jam vorbei – Couchdeck ohne Bild beendet sich'); app.quit(); } }, 1500); }
+});
+let headlessQuit = null;
+jam.on('volume', (v) => publishVolume(v));
+jam.on('notice', (msg) => toast(msg));
 player.on('notice', (msg) => { toast(msg); player.osd(msg, 4000); });
 player.on('log', (l) => { if (l) log('mpv:', l); });
 
@@ -446,6 +481,11 @@ const handlers = {
   'jf:setFavorite': ({ id, fav }) => jf.setFavorite(id, fav),
   'jf:delete': async (id) => { const r = await jf.deleteItem(id); log('Gelöscht:', r.name, id); return r; },
   'jf:imageBase': () => jf.base,
+  'jam:status': () => jam.status(),
+  'jam:start': () => jam.start(),
+  'jam:stop': () => jam.stop(),
+  'jam:rotate': () => jam.rotate(),
+  'jam:action': (a) => jam.hostAction(a),
   'player:play': ({ ids, startIndex, startTicks, audioIndex, subtitleIndex }) =>
     player.playItems(ids, { startIndex, startTicks, audioIndex, subtitleIndex }),
   'player:stop': () => player.stop(),
@@ -553,7 +593,7 @@ const handlers = {
     config.update({ [section]: { [key]: value } });
     return config.get()[section];
   },
-  'app:restart': () => { app.relaunch(); app.exit(0); },
+  'app:restart': async () => { await jam.suspend(); await stopPlaybackForQuit(2000); app.relaunch(); app.exit(0); },
   'app:heartbeat': (hb) => { watchdog.beat(hb); },
   // Couchdeck ausschalten: Merker setzen, den die Startschleife (bash_profile) auswertet
   'app:off': async () => {
@@ -566,6 +606,7 @@ const handlers = {
     }
     fs.writeFileSync(require('path').join(dir, 'off'), new Date().toISOString() + '\n');
     log('Ausgeschaltet über das Menü');
+    if (jam.active) await jam.stop(); // „Ausschalten“ beendet auch einen laufenden Jam
     if (player.active) await Promise.race([player.stop(), new Promise((r) => setTimeout(r, 3000))]);
     setTimeout(() => app.quit(), 200);
   },
@@ -634,9 +675,24 @@ setInterval(() => checkNewEpisodes().catch(() => {}), 15 * 60_000);
 /** Sauber beenden (mpv + Controller-Leser mit), die Startschleife startet alles neu. */
 function restartSession(reason) {
   log('Selbstheilung: ' + reason);
-  try { player.shutdown(); } catch { /* egal */ }
-  try { pads.stop(); } catch { /* egal */ }
-  setTimeout(() => app.exit(75), 300);
+  jam.suspend().catch(() => {}); // sichert sofort; der Jam geht nach dem Neustart weiter
+  // app.exit() läuft nicht über before-quit: Wiedergabe hier an Jellyfin abmelden
+  stopPlaybackForQuit(2000).finally(() => {
+    try { player.shutdown(); } catch { /* egal */ }
+    try { pads.stop(); } catch { /* egal */ }
+    setTimeout(() => app.exit(75), 300);
+  });
+}
+
+/**
+ * Laufende Wiedergabe vor dem Beenden an Jellyfin als „gestoppt“ melden (mit Position), damit
+ * „Weiterschauen“ stimmt und die Sitzung nicht als „spielt noch“ hängen bleibt. Höchstens `ms`.
+ */
+async function stopPlaybackForQuit(ms = 3000) {
+  if (!player.active) return false;
+  const done = await Promise.race([player.stop().then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
+  log(done ? 'Wiedergabe beim Beenden an Jellyfin abgemeldet' : 'Abmelden der Wiedergabe beim Beenden dauerte zu lange');
+  return done;
 }
 
 const watchdog = {
@@ -692,24 +748,32 @@ async function connectionChecks() {
   return out;
 }
 const remote = new Remote({
-  dir: config.CONTROL_DIR, system, log, version: app.getVersion(), checks: connectionChecks,
+  dir: config.CONTROL_DIR, system, log, version: app.getVersion(), checks: connectionChecks, jam, mode: headless ? 'headless' : 'ui',
   restart: () => restartSession('Neustart über StackPilot'),
   // Wahl merken, damit sie nach einem Neustart wieder greift (wie in der Oberfläche)
   onSinkChosen: (s) => config.update({ audio: { preferredSink: s.description } }),
 });
 
 app.whenReady().then(async () => {
-  createWindow();
+  if (!headless) createWindow();
+  else log('Ohne Bild gestartet (nur Musik-Jam)');
   // StackPilot-Steuerordner vorhanden und beschreibbar? Dann Zustand melden und Befehle annehmen.
   if (!windowed) {
     try { require('fs').accessSync(config.CONTROL_DIR, require('fs').constants.W_OK); remote.start(); log('StackPilot-Fernsteuerung aktiv'); } catch { /* ohne StackPilot */ }
   }
-  pads.start();
+  if (!headless) pads.start();
   if (jf.loggedIn) jf.connectSocket();
-  player.ensureMpv().catch((e) => toast('mpv konnte nicht gestartet werden: ' + e.message, 'error'));
+  await player.ensureMpv().catch((e) => toast('mpv konnte nicht gestartet werden: ' + e.message, 'error'));
+  // Laufender Jam von vorhin (Fernseher aus/an, Neustart) oder Startwunsch von StackPilot
+  if (!windowed) {
+    await jam.restore().catch((e) => log('Jam-Wiederherstellung: ' + e.message));
+    if (takeJamStartFlag() && !jam.active) await jam.start().catch((e) => log('Jam-Start: ' + e.message));
+  }
+  if (headless && !jam.active) { log('Kein Jam aktiv – Couchdeck ohne Bild beendet sich'); app.quit(); return; }
   // Im Fenster-/Entwicklungsmodus den Standard-Audioausgang des Rechners nicht anfassen
   if (!windowed) {
-    const startVolume = config.get().audio.startVolume;
+    // Läuft ein Jam weiter, bleibt seine Lautstärke (keine Startlautstärke)
+    const startVolume = jam.active ? null : config.get().audio.startVolume;
     const setStartVolume = () => (startVolume != null
       ? system.setVolume(startVolume).then((v) => log('Startlautstärke:', v.volume)).catch(() => {}) : null);
     setStartVolume();
@@ -725,13 +789,34 @@ app.whenReady().then(async () => {
       if (process.env.COUCHDECK_SCREENSHOT_QUIT) app.quit();
     }, Number(process.env.COUCHDECK_SCREENSHOT_DELAY) || 5000);
   }
-  win.webContents.on('console-message', (e) => {
+  win?.webContents.on('console-message', (e) => {
     if (e.level === 'error' || e.level === 3) log('UI-Fehler:', e.message);
   });
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => {
+let playbackReleased = false;
+app.on('before-quit', (event) => {
+  // Jam sichern (synchron), bevor irgendetwas endet. Electron beendet sich bei SIGTERM selbst
+  // über diesen Weg (der SIGTERM-Handler unten kommt dann nicht zum Zug). Läuft ein Jam, geht er
+  // danach weiter (ohne Bild bzw. nach dem nächsten Start) – außer Couchdeck wurde bewusst
+  // ausgeschaltet; „Jam beenden“ und „Ausschalten“ haben ihn vorher schon beendet.
+  if (jam.active && !jam.frozen) {
+    let off = false;
+    try { off = require('fs').existsSync(offFlagPath()); } catch { /* egal */ }
+    jam.suspend({ keepAlive: !off }).catch(() => {});
+  }
+  // Läuft noch etwas (Film, Folge, Song): erst an Jellyfin abmelden, dann wirklich beenden.
+  // Vorher beendete Jellyfin die Wiedergabe erst beim Verbindungsabbruch, mit der letzten
+  // Fortschrittsmeldung (bis zu 10 s alt).
+  if (!playbackReleased && player.active) {
+    event.preventDefault();
+    playbackReleased = true;
+    stopPlaybackForQuit(3000).finally(() => app.quit());
+    return;
+  }
+  playbackReleased = true;
+  jam.shutdown().catch(() => {});
   player.shutdown();
   pads.stop();
   jf.disconnectSocket();
@@ -745,6 +830,10 @@ process.on('SIGTERM', async () => {
   quitting = true;
   log('SIGTERM – beende');
   try {
+    // Jam sichern, bevor die Wiedergabe endet – außer Couchdeck wurde bewusst ausgeschaltet
+    let off = false;
+    try { off = require('fs').existsSync(offFlagPath()); } catch { /* egal */ }
+    await jam.suspend({ keepAlive: !off }).catch(() => {});
     if (player.active) await Promise.race([player.stop(), new Promise((r) => setTimeout(r, 3000))]);
   } finally { app.quit(); }
 });

@@ -28,6 +28,7 @@ import { PlaybackView } from "./PlaybackView";
 import { TitleIdentify } from "./TitleIdentify";
 import { Duplicates, RecycleBin, RetentionHints } from "./StorageCare";
 import { CouchdeckRemote } from "./CouchdeckRemote";
+import { CouchdeckJam } from "./CouchdeckJam";
 const areas = [
   { id: "media-files", group: "Betrieb", icon: "▤", title: "Medienbestand", description: "Bibliotheksdateien prüfen und gezielt löschen.", color: "sage" },
   {
@@ -122,7 +123,7 @@ const areas = [
 /** Couchdeck als eigener Bereich (bisher nur in der App-Liste). */
 function CouchdeckView() {
   const controller = useCouchdeck();
-  return <><CouchdeckPanel controller={controller} /><CouchdeckRemote /></>;
+  return <><CouchdeckPanel controller={controller} /><CouchdeckJam /><CouchdeckRemote /></>;
 }
 
 /** Anstehende Netztrennung (früher auf der Verwaltungs-Startseite). */

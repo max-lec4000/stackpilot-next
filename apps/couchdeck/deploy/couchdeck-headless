@@ -1,0 +1,11 @@
+#!/bin/sh
+# Couchdeck ohne Bild (Fernseher aus): läuft ohne cage und ohne Fenster, nur damit ein
+# Musik-Jam weiterspielt. Die Startschleife (bash_profile) startet es und beendet es wieder,
+# sobald ein Bildschirm da ist; ohne aktiven Jam beendet es sich selbst.
+export UV_THREADPOOL_SIZE=16
+export TZ="${TZ:-Europe/Vienna}"
+exec /opt/couchdeck/electron/electron /opt/couchdeck/app \
+  --ozone-platform=headless \
+  --disable-gpu \
+  --headless-jam \
+  "$@"

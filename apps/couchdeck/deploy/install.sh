@@ -100,6 +100,7 @@ mv "$PREFIX/electron.new" "$PREFIX/electron"
 chown -R root:root "$PREFIX"
 chmod 4755 "$PREFIX/electron/chrome-sandbox"   # Chromium-Sandbox braucht setuid
 install -m 755 "$SRC/deploy/couchdeck-session" "$PREFIX/couchdeck-session"
+install -m 755 "$SRC/deploy/couchdeck-headless" "$PREFIX/couchdeck-headless"
 
 echo "==> 4/5 Autologin auf tty1"
 mkdir -p /etc/systemd/system/getty@tty1.service.d

@@ -1,0 +1,28 @@
+# Vorlage: StackPilot als TrueNAS-Custom-App (Apps → Discover → ⋮ → Install via YAML, App-Name „sp-stackpilot“).
+# Platzhalter <POOL> durch den Pool der App-Daten ersetzen (z. B. fast), <MEDIEN> durch die Medienordner.
+# Vorher anlegen (Besitzer 568:568): <POOL>/Applications/stackpilot/{state,secrets,tailscale-run}
+# In secrets/truenas_api_key (0400, 568) liegt ein TrueNAS-API-Schlüssel eines eigenen Benutzers, dessen
+# Gruppe ein Privileg mit genau den Rollen APPS_READ und APPS_WRITE hat. Achtung: APPS_WRITE erlaubt auf
+# TrueNAS beliebige App-Beschreibungen (= Root). StackPilot prüft jede eigene Beschreibung vorher selbst.
+services:
+  stackpilot:
+    image: stackpilot:local
+    pull_policy: never
+    restart: unless-stopped
+    user: "568:568"
+    read_only: true
+    network_mode: host
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      STACKPILOT_PLATFORM: truenas
+      STACKPILOT_DATA_ROOTS: /mnt/<POOL>/Applications/stackpilot,<MEDIEN>
+      STACKPILOT_TAILSCALE_SOCKET: /run/tailscale-sp/tailscaled.sock
+    volumes:
+      - /mnt/<POOL>/Applications/stackpilot/state:/state
+      - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro
+      - /mnt/<POOL>/Applications/stackpilot/tailscale-run:/run/tailscale-sp:ro

@@ -24,8 +24,32 @@ PREFIX=/opt/couchdeck
 
 echo "==> 1/5 Pakete installieren"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y --no-install-recommends \
+# Pakete sicherstellen (Anfang). Ein gestörter Paketspiegel – „apt-get update“ schlägt fehl, z. B.
+# 404 eines Länder-Spiegels – soll ein Update nicht blockieren: Ist schon alles installiert, geht es
+# ohne Paketaktualisierung weiter; fehlt etwas, wird es mit den erreichbaren Quellen versucht.
+# Läuft „apt-get update“ normal durch, ist alles wie bisher.
+ensure_packages() {
+  local missing=() p
+  for p in "$@"; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p")
+  done
+  if apt-get update -q; then
+    apt-get install -y --no-install-recommends "$@"
+    return
+  fi
+  echo "Warnung: Die Paketlisten ließen sich nicht vollständig aktualisieren (oft ein gestörter Ubuntu-Spiegel, siehe oben)."
+  if [ "${#missing[@]}" -eq 0 ]; then
+    echo "Alle benötigten Pakete sind schon installiert – es geht ohne Paketaktualisierung weiter."
+    return 0
+  fi
+  if apt-get install -y --no-install-recommends "${missing[@]}"; then return 0; fi
+  echo "Abbruch: Es fehlen Pakete (${missing[*]}), und die Paketquellen sind gestört."
+  echo "Prüfen mit: sudo apt-get update – liefert ein Spiegel 404, in /etc/apt/sources.list.d/ auf"
+  echo "http://archive.ubuntu.com/ubuntu/ umstellen. Es wurde nichts ersetzt."
+  return 1
+}
+# Pakete sicherstellen (Ende)
+ensure_packages \
   cage mpv \
   pipewire pipewire-audio pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-modules libpipewire-0.3-modules \
   avahi-daemon libnss-mdns \

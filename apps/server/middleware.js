@@ -47,6 +47,8 @@ import { Notifications } from "./notifications.js";
 import { ServiceUpdates } from "./service-updates.js";
 import { DockerGuardStatus, writeGuardRoots } from "./docker-guard-client.js";
 import { dockerGuardRoutes } from "./domains/system/docker-guard.routes.js";
+import { truenasRoutes } from "./domains/system/truenas.routes.js";
+import { TrueNasPlatform } from "./truenas/platform.js";
 import { AppUpdates } from "./app-updates.js";
 import { ContainerMaintenance } from "./container-maintenance.js";
 import { JellyfinMaintenance } from "./identity/jellyfin-maintenance.js";
@@ -128,6 +130,9 @@ export function inventoryMiddleware(options = {}) {
   const operations = new Operations(hub, activity);
   const serviceUpdates = new ServiceUpdates(state);
   const dockerGuard = new DockerGuardStatus(state);
+  // Betriebsart „truenas“ (Phase A2): nur aktiv mit STACKPILOT_PLATFORM=truenas
+  const truenas = options.truenas || new TrueNasPlatform();
+  if (options.background !== false) truenas.start();
   operations.downloadIssues = downloadIssues;
   operations.dockerGuard = dockerGuard;
   operations.sourceHealth = new SourceHealth(hub);
@@ -256,6 +261,7 @@ export function inventoryMiddleware(options = {}) {
   const routes = new RouteRegistry()
     .add(updateRoutes({ serviceUpdates, containerMaintenance, couchdeck, updateWindow }))
     .add(dockerGuardRoutes({ dockerGuard }))
+    .add(truenasRoutes({ truenas }))
     .add(storageRoutes({ storageOverview: new StorageOverview(hub), libraryCare: new LibraryCare(hub) }))
     .add(stackBackupRoutes({ stackBackup, stackRestore }))
     .add(vpnRoutes({ vault: () => installer().vault, youtubeVpn, vpnSwitch, completedPlan }))

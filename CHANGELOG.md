@@ -2,6 +2,26 @@
 
 ## 0.5.0 – November 2026
 
+### Vorschau: StackPilot auf TrueNAS/HexOS (Grundlage)
+
+- Neue Betriebsart „truenas“ (nur mit `STACKPILOT_PLATFORM=truenas`): StackPilot
+  läuft als TrueNAS-App ohne Docker-Socket und steuert eigene Apps über die
+  TrueNAS-Schnittstelle. Bestehende Installationen ändern sich nicht.
+- Jede eigene App-Beschreibung wird vor dem Anlegen geprüft: keine
+  privilegierten Container, keine Host-Wurzel, kein Docker-Socket, nur
+  freigegebene Datenordner. Fremde Apps werden nur gelesen.
+- VPN-App mit doppelter Absicherung: qBittorrent wartet auf den Tunnel und
+  ist fest an ihn gebunden; wird Gluetun allein neu erstellt, startet
+  StackPilot die App neu. Eigenes Tailscale-Gerät mit Serve-Steuerung.
+- Details: `deploy/truenas/README.md`.
+
+### Updates trotz gestörtem Ubuntu-Spiegel
+
+- Liefert ein Paketspiegel Fehler (z. B. 404), bricht das Update von
+  StackPilot bzw. Couchdeck nicht mehr ab, solange alle benötigten Pakete
+  schon installiert sind. Fehlt etwas, nennt der Abbruch die Pakete und
+  den Weg zur Lösung.
+
 ### Musik-Jam ohne Fernseher und in StackPilot (Couchdeck 0.3.1)
 
 - Ein laufender Jam spielt weiter, wenn der Fernseher ausgeht: Couchdeck

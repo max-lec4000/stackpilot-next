@@ -151,6 +151,18 @@ bisherigen Server – Profile, Überwachung, Verlauf, Indexer und die IDs, auf d
 - Einrichten (einmal, als root): Skript und `update.conf` (`APP`, `STATE`, `REPO`, `PORT`, `WORK`) an einen Ort, der nur root
   gehört, dann `midclt call cronjob.create '{"command":"/root/stackpilot-update/update-stackpilot.sh /root/stackpilot-update/update.conf","user":"root","schedule":{"minute":"*","hour":"*","dom":"*","month":"*","dow":"*"},"description":"StackPilot-Update","stdout":false,"stderr":false}'`.
 
+## YouTube-Ausweg für Couchdeck
+
+Sperrt YouTube die Adresse des NAS, schickt Couchdeck YouTube auf Wunsch über StackPilots Weiterleiter (127.0.0.1:4417,
+Host-Netz, mit Schlüssel, nur YouTube-/Google-Ziele auf 443). StackPilot legt Adresse und Schlüssel als `youtube-vpn.json` in den
+gemeinsamen Übergabeordner (`/var/lib/couchdeck`, Vorlage: `…/stackpilot/couchdeck-link`, in beiden Apps eingebunden).
+- **Eigener YouTube-Tunnel:** gibt es ein VPN-Profil mit anderem Schlüssel als qBittorrent, startet StackPilot wireproxy (im Abbild,
+  WireGuard im Benutzerraum, keine Rechte) und wechselt bei einer Sperre zum nächsten Profil.
+- **Sonst über den qBittorrent-Tunnel:** der Prüfdienst der VPN-App (`vpn-probe`, Netz von Gluetun, 127.0.0.1:<Prüfport>, Schlüssel)
+  nimmt die Verbindung per CONNECT an – durch den Tunnel samt Ausfallsperre. Ersetzt `docker exec` vom bisherigen Server.
+  Nach einem StackPilot-Update bringt StackPilot den Prüfdienst selbst auf den neuen Stand (VPN-App kurz neu gestartet).
+- Integrationstest: `node scripts/truenas/integration-youtube.mjs` (siehe Kopf des Skripts).
+
 ## Rückkanal-Zertifikat und Sicherung der Anmeldung
 
 - Das Zertifikat des Rückkanals (Jellyfin → Anmeldung) prüft StackPilot täglich und erneuert es 30 Tage vor Ablauf über die

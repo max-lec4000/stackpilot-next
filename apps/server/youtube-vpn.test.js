@@ -144,3 +144,41 @@ test("Schlüsselvergleich lehnt Sonderzeichen sauber ab", () => {
   assert.equal(proxyToken(b("x:" + "ä".repeat(24)), "a".repeat(48)), false);
   assert.equal(proxyToken(b("x:" + "a".repeat(48)), "a".repeat(48)), true);
 });
+
+test("TrueNAS: YouTube-Ausweg über den Prüfdienst der VPN-App statt docker exec", async () => {
+  const KEY = "k".repeat(48);
+  const seen = [];
+  // nachgebauter Prüfdienst: CONNECT nur mit Schlüssel, danach Echo
+  const probe = http.createServer();
+  probe.on("connect", (req, sock) => {
+    seen.push([req.url, req.headers["x-stackpilot-key"] === KEY]);
+    if (req.headers["x-stackpilot-key"] !== KEY) return sock.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    sock.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    sock.pipe(sock);
+  });
+  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+  const store = new Map([["truenas:vpn-settings", { profileId: "p1", probePort: probe.address().port }], ["vpn-profile:p1", { controlKey: KEY }]]);
+  const h = { engine: {
+    vault: { get: (k) => store.get(k), ensure: (k, f) => (store.has(k) ? store.get(k) : (store.set(k, f()), store.get(k))) },
+    current: () => ({ job: { status: "completed" }, plan: { platform: "truenas", spec: { vpn: true } } }),
+    validate: async () => { throw Error("kein Docker auf TrueNAS"); },
+  } };
+  const linkDir = await mkdtemp(path.join(tmpdir(), "sp-ytvpn-nas-"));
+  const relay = new YouTubeVpnRelay(h, { linkDir, port: 0, tunnel: null, exec: () => { throw Error("kein exec erwartet"); } });
+  relay.start();
+  await new Promise((r) => setTimeout(r, 100));
+  try {
+    const port = relay.server.address().port;
+    assert.equal(await relay.publish(), true, "Übergabe an Couchdeck auch ohne Docker");
+    assert.equal(JSON.parse(await readFile(path.join(linkDir, "youtube-vpn.json"), "utf8")).proxy, `http://127.0.0.1:${relay.port}`);
+    const ok = await connect(port, "rr1---sn-x.googlevideo.com:443", relay.token());
+    assert.equal(ok.status, 200);
+    const echo = await new Promise((r) => { ok.sock.once("data", (d) => r(d.toString())); ok.sock.write("hallo"); });
+    assert.equal(echo, "hallo");
+    ok.sock.destroy();
+    assert.deepEqual(seen[0], ["rr1---sn-x.googlevideo.com:443", true]);
+    assert.equal((await connect(port, "evil.com:443", relay.token())).status, 403, "fremde Ziele lehnt schon StackPilot ab");
+    store.set("vpn-profile:p1", { controlKey: "falsch".repeat(8) });
+    assert.equal((await connect(port, "www.youtube.com:443", relay.token())).status, 502, "Prüfdienst lehnt ab → 502");
+  } finally { relay.stop(); probe.close(); }
+});

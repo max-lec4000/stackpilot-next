@@ -32,6 +32,8 @@ services:
       - /mnt/<POOL>/Applications/stackpilot/state:/state
       - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro
       - /mnt/<POOL>/Applications/stackpilot:/mnt/<POOL>/Applications/stackpilot
+      # Übergabe an Couchdeck (integration.json, Steuerordner, youtube-vpn.json) – dieselbe Einbindung in der Couchdeck-App
+      - /mnt/<POOL>/Applications/stackpilot/couchdeck-link:/var/lib/couchdeck
       - /mnt/<POOL2>/Downloads:/mnt/<POOL2>/Downloads
       # Bibliotheken (HexOS-Locations) unter demselben Pfad – für Papierkorb, Doppelte, Ersetzen/Löschen und Belegung
       - /mnt/<POOL2>/Movies:/mnt/<POOL2>/Movies

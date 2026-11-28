@@ -115,6 +115,21 @@ export class TrueNasSetup {
     return app;
   }
 
+  /**
+   * Nach einem StackPilot-Update: Prüfdienst der VPN-App auf den Stand dieser Fassung bringen (z. B. YouTube-Weiterleitung).
+   * Nur wenn sich die Datei unterscheidet; dann wird die VPN-App neu gestartet (Downloads kurz unterbrochen).
+   */
+  async refreshVpnProbe() {
+    const s = this.vault().get("truenas:vpn-settings");
+    if (!s?.downloads) return { changed: false };
+    const file = this.local(path.join(this.vpnDirs(s.downloads).probe, "vpn-probe.mjs"));
+    if ((await readFile(file, "utf8").catch(() => null)) === VPN_PROBE_SERVER) return { changed: false };
+    if (!(await this.platform.apps().get(VPN_APP))) return { changed: false };
+    await atomic(file, VPN_PROBE_SERVER, 0o644);
+    await this.platform.apps().restart(VPN_APP);
+    return { changed: true };
+  }
+
   /** Mullvad-Ausgang und Ausfallsperre über den Prüfdienst im Tunnelnetz. */
   async checkVpn(action) {
     if (!["identity", "isolation"].includes(action)) throw userFacing("Unbekannte Prüfung.");
@@ -293,7 +308,13 @@ export class TrueNasSetup {
     const tick = () => { try { if (this.engine?.()?.current()?.plan?.platform === "truenas") void run(); } catch {} };
     this.renewalTimer = setInterval(tick, interval);
     this.renewalTimer.unref?.();
-    this.renewalStart = setTimeout(tick, 60000);
+    this.renewalStart = setTimeout(() => {
+      tick();
+      try {
+        if (this.engine?.()?.current()?.plan?.platform === "truenas")
+          void this.refreshVpnProbe().then((r) => r.changed && console.log("VPN-Prüfdienst aktualisiert, VPN-App neu gestartet."), () => {});
+      } catch {}
+    }, 60000);
     this.renewalStart.unref?.();
   }
   stopRenewal() { clearInterval(this.renewalTimer); clearTimeout(this.renewalStart); }

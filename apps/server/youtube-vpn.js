@@ -7,7 +7,10 @@
 // Profil, läuft jede Verbindung als `docker exec -i <vpn-probe> node -e …` im Netz des
 // qBittorrent-Tunnels; Gluetun, seine Firewall und qBittorrent bleiben unverändert. Den
 // Schlüssel und die Adresse legt StackPilot in den Übergabeordner von Couchdeck.
+// TrueNAS/HexOS (kein docker exec): statt vpn-probe per exec nimmt der Prüfdienst der VPN-App
+// (127.0.0.1:<Prüfport>, mit Schlüssel) die Verbindung per CONNECT an – ebenfalls im Netz von Gluetun.
 import { createServer } from "node:http";
+import net from "node:net";
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { writeFile, rename, unlink, access, chmod, constants } from "node:fs/promises";
@@ -69,8 +72,18 @@ export class YouTubeVpnRelay {
     const vault = this.hub.engine.vault;
     return vault.ensure("couchdeck:youtube-vpn", () => ({ token: randomBytes(24).toString("hex") })).token;
   }
+  /** TrueNAS: Prüfdienst der VPN-App (Port + Schlüssel) oder null. */
+  truenasProbe() {
+    const current = this.hub.engine.current();
+    if (current?.job?.status !== "completed" || current.plan.platform !== "truenas" || !current.plan.spec.vpn) return null;
+    const vault = this.hub.engine.vault;
+    const s = vault.get?.("truenas:vpn-settings");
+    const key = s?.profileId ? vault.get(`vpn-profile:${s.profileId}`)?.controlKey : null;
+    return Number.isInteger(s?.probePort) && key ? { port: s.probePort, key } : null;
+  }
   /** Container-ID von vpn-probe, wenn der aktuelle Stack ein VPN hat (1 min zwischengespeichert). */
   async container() {
+    if (this.hub.engine.current()?.plan?.platform === "truenas") return this.truenasProbe() ? "truenas-probe" : null;
     if (this.probe && Date.now() - this.probe.at < 60000) return this.probe.id;
     const current = this.hub.engine.current();
     let id = null;
@@ -175,6 +188,38 @@ export class YouTubeVpnRelay {
     socket.pipe(upstream);
     upstream.pipe(socket);
   }
+  /** TrueNAS: CONNECT über den Prüfdienst im Netz von Gluetun. */
+  viaProbe(probe, host, socket) {
+    this.tunnels++;
+    let released = false, established = false, head = Buffer.alloc(0);
+    const up = net.connect({ host: "127.0.0.1", port: probe.port });
+    const release = (keepClient = false) => {
+      if (released) return;
+      released = true;
+      this.tunnels--;
+      up.destroy();
+      if (!keepClient) socket.destroy();
+    };
+    const fail = () => { if (!released && !socket.destroyed) socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"); release(true); };
+    socket.on("close", () => release());
+    up.on("error", () => (established ? release() : fail()));
+    up.on("close", () => (established ? release() : fail()));
+    up.on("connect", () => up.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\nX-StackPilot-Key: ${probe.key}\r\n\r\n`));
+    const onData = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) return head.length > 8192 ? fail() : undefined;
+      up.removeListener("data", onData);
+      if (!/^HTTP\/1\.[01] 200 /.test(head.subarray(0, end).toString("latin1"))) return fail();
+      established = true;
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      const rest = head.subarray(end + 4);
+      if (rest.length) socket.write(rest);
+      socket.pipe(up);
+      up.pipe(socket);
+    };
+    up.on("data", onData);
+  }
   async handle(req, socket) {
     socket.on("error", () => {});
     if (!proxyToken(req.headers["proxy-authorization"], this.token()))
@@ -185,7 +230,9 @@ export class YouTubeVpnRelay {
     // 1. Eigener YouTube-Tunnel (wireproxy), falls ein eigenes Profil vorhanden ist
     const run = this.tunnel ? await this.tunnel.ensure().catch(() => null) : null;
     if (run) return this.pipeTunnel(run, host, socket);
-    // 2. Sonst über den qBittorrent-Tunnel (vpn-probe)
+    // 2. Sonst über den qBittorrent-Tunnel: TrueNAS über den Prüfdienst, sonst vpn-probe per docker exec
+    const probe = this.truenasProbe();
+    if (probe) return this.viaProbe(probe, host, socket);
     const id = await this.container().catch(() => null);
     if (!id) return socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
     this.tunnels++;

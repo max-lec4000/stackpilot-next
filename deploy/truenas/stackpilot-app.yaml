@@ -44,3 +44,4 @@ services:
       - /mnt/<POOL>/Applications/sonarr/config:/mnt/<POOL>/Applications/sonarr/config:ro
       - /mnt/<POOL>/Applications/prowlarr/config:/mnt/<POOL>/Applications/prowlarr/config:ro
       - /mnt/<POOL>/Applications/seerr/config:/mnt/<POOL>/Applications/seerr/config:ro
+      - /mnt/<POOL>/Applications/bazarr/config:/mnt/<POOL>/Applications/bazarr/config:ro

@@ -23,5 +23,7 @@ export function truenasRoutes({ truenas, setup }) {
       handler: () => setup.ensureIdentity() },
     { method: "POST", path: "/api/truenas/media", guard: "ok", confirm: "Jellyfin-Schutz mit OK starten.",
       handler: async () => ({ media: await setup.ensureMedia(), backchannel: await setup.ensureBackchannel() }) },
+    { method: "POST", path: "/api/truenas/rename", guard: "ok", confirm: "Anmeldung mit OK auf den Namen des eigenen Tailscale-Geräts umstellen.",
+      handler: () => setup.renameHost() },
   ];
 }

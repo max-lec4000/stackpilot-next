@@ -12,12 +12,13 @@ import { baseViewerClaims, viewerClaims } from "./viewer-library-roles.js";
 const ignored = (key, value) =>
   key === "CanonicalLinks" ||
   (key === "FolderRoleMapping" && Array.isArray(value) && value.length === 0);
-const staticConfig = (value) =>
+export const staticConfig = (value) =>
   Object.fromEntries(
     Object.entries(value || {}).filter(([key, v]) => !ignored(key, v)),
   );
-const hash = (v) =>
+export const ssoHash = (v) =>
   createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const hash = ssoHash;
 function pendingMatches(current, expected) {
   if (!expected) return false;
   return (

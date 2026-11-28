@@ -21,6 +21,13 @@ import { MEDIA_APP, BACKCHANNEL_APP, IDENTITY_INGRESS } from "./platform.js";
 import { protectionCompose } from "../identity/jellyfin-protection.js";
 import { backchannelCompose, backchannelConfig } from "../identity/oidc-backchannel.js";
 import { createHash } from "node:crypto";
+import { renameIdentityFiles, writeBackchannelFiles, renameServeRoutes } from "./rename.js";
+import { serveConfig } from "./tailscale.js";
+import { runAuthentikScript } from "../adapters/authentik.js";
+import { authentikRunner } from "./authentik-runner.js";
+import { staticConfig, ssoHash } from "../identity/sso-connection.js";
+import { protectedMediaPort } from "../identity/jellyfin-protection.js";
+import { Services } from "../service-api.js";
 
 const userFacing = (m) => Object.assign(Error(m), { userFacing: true });
 
@@ -254,5 +261,76 @@ export class TrueNasSetup {
     const reasons = await apps.validate(name, compose);
     if (reasons.length) throw userFacing(`${name} abgelehnt: ${reasons.join("; ")}`);
     return (await apps.get(name)) ? apps.update(name, compose) : apps.create(name, compose);
+  }
+
+  /**
+   * Anmeldung auf den Namen des eigenen Tailscale-Geräts umstellen (z. B. „hexmedia“).
+   * Reihenfolge: Dateien + Einträge → Blueprint/Basis-Adresse in Authentik → Apps neu → Jellyfin-SSO → Serve.
+   */
+  async renameHost() {
+    const c = this.#stackContext();
+    const ts = await this.platform.tailscale.status();
+    const newName = ts.dnsName;
+    if (!newName || !ts.online) throw userFacing("Eigenes Tailscale-Gerät ist nicht angemeldet/online.");
+    const keys = { identity: `identity-preparation:${c.rootId}`, protection: `jellyfin-protection:${c.rootId}`, backchannel: `oidc-backchannel:${c.rootId}` };
+    const identity = this.vault().get(keys.identity);
+    if (!identity?.directory) throw userFacing("Keine Anmeldung (Authentik) vorhanden.");
+    const r = await renameIdentityFiles({ identity, protection: this.vault().get(keys.protection), backchannel: this.vault().get(keys.backchannel), newName });
+    const steps = [];
+    if (r.changed) {
+      this.vault().set(keys.identity, r.identity);
+      if (r.protection) this.vault().set(keys.protection, r.protection);
+      steps.push(`Dateien ${r.oldName} → ${newName}`);
+    }
+    const record = this.vault().get(keys.identity);
+    // Authentik: Blueprint (Redirect-URIs) und Basis-Adresse
+    await this.ensureIdentity();
+    const runner = authentikRunner(this.platform.env);
+    for (let i = 0; i < 40; i++) {
+      try { const b = await runner.blueprint(record); if (b.code === 0) break; } catch {}
+      if (i === 39) throw userFacing("Authentik hat den Blueprint nicht übernommen.");
+      await new Promise((res) => setTimeout(res, 5000));
+    }
+    steps.push("Blueprint angewendet");
+    const settings = await runAuthentikScript({ record, script: new URL("../identity/settings.py", import.meta.url),
+      request: { expected: `https://${newName}:8443`, apply: true, replace: true }, marker: "STACKPILOT_SETTINGS=",
+      notReady: "Authentik nicht bereit.", unconfirmed: "Authentik-Einstellungen nicht bestätigt.", runner });
+    steps.push(`Basis-Adresse ${settings.baseUrl}${settings.changed ? " (geändert)" : ""}`);
+    // Rückkanal: Konfiguration + Zertifikat für den neuen Namen
+    const bc = this.vault().get(keys.backchannel);
+    if (bc?.directory) {
+      const pair = await this.platform.tailscale.certPair(newName);
+      const next = await writeBackchannelFiles({ ...bc, hostname: newName }, { conf: backchannelConfig(newName, "ix-sp-identity-gateway-1"), ...pair });
+      this.vault().set(keys.backchannel, next);
+      steps.push("Rückkanal-Zertifikat erneuert");
+    }
+    await this.ensureMedia();
+    await this.ensureBackchannel();
+    await this.platform.apps().restart("sp-media");
+    // Jellyfin-SSO-Plugin auf den neuen Namen
+    const services = new Services(c.plan, this.vault(), null);
+    const auth = 'MediaBrowser Client="StackPilot", Device="Server", DeviceId="stackpilot", Version="0.1.0"';
+    const cred = services.credentials("Jellyfin");
+    const login = await services.request("Jellyfin", "/Users/AuthenticateByName", { method: "POST", headers: { Authorization: auth }, body: { Username: cred.username, Pw: cred.password } });
+    const headers = { Authorization: `${auth}, Token="${login.AccessToken}"` };
+    const current = (await services.request("Jellyfin", "/sso/OID/Get", { headers }))?.stackpilot;
+    if (current) {
+      const endpoint = `https://${newName}:8443/application/o/stackpilot-jellyfin/`;
+      if (current.OidEndpoint !== endpoint) {
+        await services.request("Jellyfin", "/sso/OID/Add/stackpilot", { method: "POST", headers, body: { ...current, OidEndpoint: endpoint } });
+        const after = (await services.request("Jellyfin", "/sso/OID/Get", { headers }))?.stackpilot;
+        if (after?.OidEndpoint !== endpoint) throw userFacing("Jellyfin hat die neue Anmeldeadresse nicht bestätigt.");
+        const ssoKey = `identity-sso:${record.id}`;
+        const stored = this.vault().get(ssoKey);
+        if (stored) this.vault().set(ssoKey, { ...stored, configurationHash: ssoHash(staticConfig(after)) });
+      }
+      steps.push("Jellyfin-SSO umgestellt");
+    }
+    // Serve des eigenen Geräts (nur Tailnet)
+    const serve = await this.platform.tailscale.serve();
+    const routes = renameServeRoutes(record.input.gatewayPort || 19080, protectedMediaPort);
+    await this.platform.tailscale.setServe(serveConfig(newName, routes), serve.etag);
+    steps.push("Serve 443/8443 gesetzt");
+    return { hostname: newName, steps };
   }
 }

@@ -30,6 +30,8 @@ export function tailscaleCompose({ hostname, dirs, image = TAILSCALE_IMAGE }) {
           TS_ACCEPT_DNS: "false",
           TS_TAILSCALED_EXTRA_ARGS: "--port=0",
           TS_EXTRA_ARGS: `--operator=${OPERATOR}`,
+          // StackPilot (568) darf Zertifikate für dieses Gerät abrufen (Rückkanal mit gültigem Zertifikat)
+          TS_PERMIT_CERT_UID: "568",
           TZ: "Europe/Vienna",
         },
         volumes: [
@@ -74,6 +76,17 @@ export class TailscaleLocalApi {
       req.end();
     });
   }
+  /** Zertifikat + Schlüssel für den eigenen Tailnet-Namen (TS_PERMIT_CERT_UID erlaubt das StackPilot). */
+  async certPair(domain) {
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+\.ts\.net$/.test(domain)) throw Error("Ungültiger Tailnet-Name.");
+    const r = await this.#send("GET", `/localapi/v0/cert/${domain}?type=pair`);
+    if (r.status !== 200) throw Error(r.status === 403 ? "Tailscale verweigert den Zertifikatsabruf (TS_PERMIT_CERT_UID)." : `Zertifikat: ${r.status}`);
+    const key = r.text.match(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----\n?/)?.[0];
+    const cert = r.text.replace(key || "", "").trim() + "\n";
+    if (!key || !/BEGIN CERTIFICATE/.test(cert)) throw Error("Zertifikat unvollständig.");
+    return { cert, key };
+  }
+
   async status() {
     const r = await this.#send("GET", "/localapi/v0/status");
     if (r.status !== 200) throw Error(`Tailscale-Status: ${r.status}`);

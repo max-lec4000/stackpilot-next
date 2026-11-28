@@ -28,6 +28,9 @@
   einen abgesicherten Ausführungsdienst in der Authentik-App (nur bekannte
   StackPilot-Programme); Jellyfin-Schutz und Rückkanal laufen als eigene Apps
   im Netz der HexOS-Jellyfin-App.
+- Anmeldung auf einen neuen Tailnet-Namen umstellen (z. B. das eigene
+  Tailscale-Gerät auf dem NAS): Authentik, Jellyfin-Schutz, Rückkanal mit neuem
+  Zertifikat, Jellyfin-SSO und Serve in einem Schritt.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

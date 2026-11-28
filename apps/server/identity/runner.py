@@ -16,6 +16,21 @@ def key():
         return f.read().strip()
 
 
+def child_env():
+    # wie start.py: Geheimnisse aus /run/secrets in die Umgebung (Blueprint braucht z. B. STACKPILOT_OIDC_SECRET)
+    env = dict(os.environ)
+    for var, name in (("AUTHENTIK_BOOTSTRAP_PASSWORD", "admin_password"), ("STACKPILOT_OIDC_SECRET", "oidc_secret")):
+        try:
+            with open("/run/secrets/" + name, encoding="utf-8") as f:
+                value = f.read().strip()
+            if len(value) >= 32:
+                env[var] = value
+        except OSError:
+            pass
+    env["AUTHENTIK_BOOTSTRAP_EMAIL"] = "admin@localhost.invalid"
+    return env
+
+
 def allowed():
     with open(ALLOWED_FILE, encoding="utf-8") as f:
         return set(json.load(f))
@@ -51,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
             cmd = ["/lifecycle/ak", "shell", "-c", WRAPPER]
             stdin = json.dumps({"program": program, "request": body.get("request", {})}).encode()
         try:
-            p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=int(body.get("timeout", 60)))
+            p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=int(body.get("timeout", 60)), env=child_env())
         except subprocess.TimeoutExpired:
             return self.send(504, {"error": "timeout"})
         self.send(200, {"code": p.returncode, "stdout": p.stdout.decode(errors="replace")[-LIMIT:],

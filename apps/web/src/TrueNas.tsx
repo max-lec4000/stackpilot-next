@@ -41,7 +41,7 @@ export function TrueNas() {
     [setup, setSetup] = useState<Setup | null>(null),
     [form, setForm] = useState({ profileId: "", bind: "", webPort: "18180", downloads: "" }),
     [hostname, setHostname] = useState(""),
-    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt" | "import" | "identity" | "media">(""),
+    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt" | "import" | "identity" | "media" | "rename">(""),
     [importForm, setImportForm] = useState({ archive: "", passphrase: "" }),
     [adoption, setAdoption] = useState<Adoption | null>(null),
     [checks, setChecks] = useState<Check[]>([]);
@@ -229,8 +229,25 @@ export function TrueNas() {
           <button disabled={!!busy} onClick={() => setConfirm("identity")}>Anmeldung (Authentik) starten</button>{" "}
           {adoption.current.platform === "truenas" && (
             <button disabled={!!busy} onClick={() => setConfirm("media")}>Jellyfin-Schutz starten</button>
+          )}{" "}
+          {adoption.current.platform === "truenas" && status.tailscale?.dnsName && (
+            <button disabled={!!busy} onClick={() => setConfirm("rename")}>Anmeldung auf {status.tailscale.dnsName.split(".")[0]} umstellen</button>
           )}
         </p>
+      )}
+      {confirm === "rename" && (
+        <ConfirmBar label="Anmeldung umstellen" busy={busy === "rename"} busyLabel="Wird umgestellt …" onCancel={() => setConfirm("")}
+          onOk={() => run("rename", async () => {
+            const r = await action<{ hostname: string; steps: string[] }>("/api/truenas/rename", { confirmation: "OK" });
+            setConfirm("");
+            await load();
+            return `Umgestellt auf ${r.hostname}: ${r.steps.join(", ")}. Zuschauergeräte jetzt auf die neue Adresse umstellen.`;
+          })}>
+          <p>
+            Authentik, Jellyfin-Schutz, Rückkanal (neues Zertifikat), Jellyfin-SSO und Serve werden auf den Namen von StackPilots
+            Tailscale-Gerät umgestellt. Danach erreichen Zuschauer Jellyfin nur noch unter der neuen Adresse.
+          </p>
+        </ConfirmBar>
       )}
       {confirm === "media" && (
         <ConfirmBar label="Jellyfin-Schutz starten" busy={busy === "media"} busyLabel="Wird gestartet …" onCancel={() => setConfirm("")}

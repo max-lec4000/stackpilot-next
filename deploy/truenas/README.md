@@ -1,4 +1,4 @@
-# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 5)
+# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 6)
 
 Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (`install.sh`, nativ oder
 `--container`) bleibt unverändert; diese Betriebsart ist nur aktiv mit `STACKPILOT_PLATFORM=truenas`.
@@ -69,6 +69,14 @@ Nur für einen frischen StackPilot (ohne abgeschlossenen Plan):
 Bekannte Grenze: Authentik-Sicherung per Datenbank-Export und das Ausstellen neuer Rückkanal-Zertifikate laufen noch über
 Container-Befehle; auf TrueNAS sichern die ZFS-Schnappschüsse/Spiegel die Identitätsdaten mit.
 
+## Neuer Tailnet-Name (Etappe 6)
+
+**Anmeldung umbenennen** stellt alles auf den Namen von StackPilots eigenem Tailscale-Gerät um (z. B. `hexmedia`):
+Gateway und Blueprint von Authentik (Redirect-URIs, per Ausführungsdienst angewendet), Jellyfin-Schutz, Rückkanal
+(Konfiguration, Netz-Alias, neues Tailscale-Zertifikat über die LocalAPI – `TS_PERMIT_CERT_UID=568` in der Tailscale-App),
+Jellyfin-SSO-Plugin (`OidEndpoint`) und Serve (443 → Jellyfin-Schutz, 8443 → Anmeldung, nur Tailnet). Funnel bleibt, wie er ist.
+Danach müssen Zuschauergeräte die neue Serveradresse eintragen; Tailnet-Freigaben (Grants) auf das neue Gerät zeigen.
+
 ## Abbild und App
 
 ```bash
@@ -84,11 +92,12 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
   , `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
   , `integration-adopt.mjs` (Übernahme mit temporärem Zustand, Radarr direkt ansprechen)
   , `integration-import.mjs` (Gesamtsicherung einspielen → Neustart → Authentik starten → HexOS-Übernahme)
-  und `integration-stacks.mjs` (Ausführungsdienst, Zuschauerliste, Jellyfin-Schutz, Rückkanal)
+  , `integration-stacks.mjs` (Ausführungsdienst, Zuschauerliste, Jellyfin-Schutz, Rückkanal)
+  und `integration-rename.mjs` (Umbenennung auf das eigene Tailscale-Gerät)
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
 ## Noch offen (nächste Etappen)
 
-Umbenennen auf einen neuen Tailnet-Namen, Seerr-Verbindungen auf HexOS-Adressen, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
+Verbindungen zwischen den Apps (Downloadclient, Prowlarr, Seerr, Streamystats) auf HexOS-Adressen, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
 Updates von StackPilot als neues Abbild.

@@ -15,8 +15,9 @@ case "$DST" in /mnt/*) ;; *) echo "Ziel muss unter /mnt liegen."; exit 1 ;; esac
 STAMP=$(date +%Y%m%d-%H%M)
 state() { midclt call app.query "[[\"name\",\"=\",\"$APP\"]]" | python3 -c 'import json,sys;a=json.load(sys.stdin);print(a[0]["state"] if a else "FEHLT")'; }
 [ "$(state)" != FEHLT ] || { echo "App $APP gibt es nicht."; exit 1; }
-echo "Stoppe $APP …"; midclt call -j app.stop "$APP" >/dev/null
-DS=$(zfs list -H -o name "$DST" 2>/dev/null || true)
+echo "Stoppe $APP …"; midclt call -j app.stop "$APP" >/dev/null 2>&1
+# Schnappschuss nur, wenn das Ziel selbst ein Dataset ist (nicht den ganzen Pool)
+DS=$(zfs list -H -o name,mountpoint 2>/dev/null | awk -v d="$DST" '$2==d{print $1}')
 if [ -n "$DS" ]; then zfs snapshot "$DS@vor-umzug-$STAMP" && echo "Schnappschuss $DS@vor-umzug-$STAMP"; fi
 mv "$DST" "$DST.vorher-umzug-$STAMP" 2>/dev/null && mkdir "$DST" || {
   # Ziel ist selbst ein Dataset (nicht umbenennbar): Inhalt zur Seite legen
@@ -30,5 +31,5 @@ if [ "$APP" = jellyfin ]; then
     echo "Bibliothek $(basename "$(dirname "$f")"): $(cat "$f")"
   done
 fi
-echo "Starte $APP …"; midclt call -j app.start "$APP" >/dev/null
+echo "Starte $APP …"; midclt call -j app.start "$APP" >/dev/null 2>&1
 echo "Fertig. Zustand: $(state). Bisheriger Inhalt: $DST.vorher-umzug-$STAMP"

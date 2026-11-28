@@ -4,7 +4,7 @@
 // startet StackPilot neu. Mediencontainer werden nicht angefasst.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -29,9 +29,29 @@ async function readEnv(file) {
   }
 }
 
+/** Neuester Commit eines Zweigs über HTTPS (ohne git im Abbild): Ref-Liste des Smart-HTTP-Protokolls. */
+export async function remoteHead(repo, branch, fetcher = fetch) {
+  if (!/^https:\/\//.test(repo || "") || !/^[A-Za-z0-9._/-]{1,100}$/.test(branch)) throw Error("Ungültige Update-Quelle.");
+  const base = repo.replace(/\/+$/, "").replace(/\.git$/, "") + ".git";
+  const r = await fetcher(base + "/info/refs?service=git-upload-pack", { redirect: "follow", signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw Error("Update-Quelle nicht erreichbar.");
+  const text = (await r.text()).slice(0, 2 * 1024 * 1024);
+  const m = text.match(new RegExp(`([a-f0-9]{40}) refs/heads/${branch.replace(/[.]/g, "\\.")}(?:\\0|\\n|$)`));
+  if (!m) throw Error("Zweig nicht gefunden.");
+  return m[1];
+}
+
+const REQUEST_TIMEOUT = 3 * 60 * 1000;
+
 export class ServiceUpdates {
   constructor(state, options = {}) {
     this.state = state;
+    // TrueNAS: keine Root-Hilfe – Anfrage als Datei im Zustandsordner, ein Root-Skript auf dem NAS baut und stellt um
+    this.truenas = (options.platform ?? process.env.STACKPILOT_PLATFORM) === "truenas";
+    this.env = options.env || process.env;
+    this.updateDir = options.updateDir || path.join(this.env.STACKPILOT_STATE_DIR || "/state", "update");
+    this.fetch = options.fetch || fetch;
+    this.now = options.now || Date.now;
     this.directory = options.directory || updateRoot;
     this.envFile = options.envFile || "/etc/stackpilot/install.env";
     this.statusFile = options.statusFile || statusFile;
@@ -52,6 +72,7 @@ export class ServiceUpdates {
     return { version, commit: sha(commit) ? commit : null };
   }
   async preview() {
+    if (this.truenas) return this.previewTrueNas();
     const env = await readEnv(this.envFile);
     const repo = env.STACKPILOT_REPO,
       branch = env.STACKPILOT_BRANCH || "main";
@@ -88,11 +109,41 @@ export class ServiceUpdates {
       review: checksum([commit, target, blockers]),
     };
   }
+  async previewTrueNas() {
+    const repo = this.env.STACKPILOT_UPDATE_REPO, branch = this.env.STACKPILOT_UPDATE_BRANCH || "main";
+    const { version, commit } = await this.installed();
+    const blockers = [];
+    let target = null;
+    if (!repo) blockers.push("Keine Update-Quelle: in der StackPilot-App STACKPILOT_UPDATE_REPO eintragen (siehe deploy/truenas/README.md).");
+    else
+      try { target = await remoteHead(repo, branch, this.fetch); }
+      catch { blockers.push("GitHub ist nicht erreichbar oder das Repository ist privat."); }
+    if (this.state.activeLease()) blockers.push("Ein Serverauftrag läuft. Vor dem Update dessen Abschluss abwarten.");
+    const job = await this.job();
+    if (job.state === "running") blockers.push("Ein Update läuft bereits.");
+    const current = !!target && target === commit;
+    return {
+      ready: blockers.length === 0 && !current, current,
+      currentVersion: version + (commit ? " · " + commit.slice(0, 7) : ""),
+      nextVersion: target ? target.slice(0, 7) : null,
+      from: commit, target, blockers, review: checksum([commit, target, blockers]), platform: "truenas",
+    };
+  }
+  async writeAtomic(name, value) {
+    await mkdir(this.updateDir, { recursive: true, mode: 0o750 });
+    const tmp = path.join(this.updateDir, `.${name}.${process.pid}.tmp`);
+    await writeFile(tmp, JSON.stringify(value), { mode: 0o640, flag: "wx" });
+    await rename(tmp, path.join(this.updateDir, name));
+  }
   async start(body) {
     if (body.confirmation !== "OK") throw Error("Update mit OK bestätigen.");
     const preview = await this.preview();
     if (!preview.ready || body.review !== preview.review)
       throw Error("Updatevorschau ist nicht mehr gültig. Zustand erneut prüfen.");
+    if (this.truenas) {
+      await this.writeAtomic("request.json", { target: preview.target, requestedAt: new Date(this.now()).toISOString() });
+      return { id: "stackpilot-update", state: "running", phase: "Update angefordert – das NAS übernimmt", target: preview.target };
+    }
     try {
       await this.run("systemctl", ["reset-failed", "stackpilot-root@stackpilot-update.service"]).catch(() => {});
       await this.run("systemctl", ["start", "--no-block", "stackpilot-root@stackpilot-update.service"]);
@@ -103,6 +154,7 @@ export class ServiceUpdates {
   }
   /** Zustand des laufenden oder letzten Updates (schreibt die Root-Hilfe). */
   async job() {
+    if (this.truenas) return this.jobTrueNas();
     try {
       const value = JSON.parse(await readFile(this.statusFile, "utf8"));
       return {
@@ -114,6 +166,25 @@ export class ServiceUpdates {
       };
     } catch {
       return { id: "stackpilot-update", state: "running", phase: "Update wird vorbereitet" };
+    }
+  }
+  async jobTrueNas() {
+    const request = await stat(path.join(this.updateDir, "request.json")).catch(() => null);
+    if (request) {
+      if (this.now() - request.mtimeMs > REQUEST_TIMEOUT)
+        return { id: "stackpilot-update", state: "failed", phase: "Nicht abgeholt",
+          message: "Das Update-Skript auf dem NAS hat die Anfrage nicht übernommen. Läuft der Cronjob (siehe deploy/truenas/README.md)?" };
+      return { id: "stackpilot-update", state: "running", phase: "Update angefordert – wartet auf das NAS" };
+    }
+    try {
+      const value = JSON.parse(await readFile(path.join(this.updateDir, "status.json"), "utf8"));
+      return {
+        id: "stackpilot-update", state: String(value.state || "unknown"), phase: String(value.phase || ""),
+        message: value.message ? String(value.message).slice(0, 400) : undefined,
+        target: value.target ? String(value.target).slice(0, 40) : undefined,
+      };
+    } catch {
+      return { id: "stackpilot-update", state: "idle", phase: "" };
     }
   }
 }

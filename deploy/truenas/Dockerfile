@@ -11,6 +11,9 @@ COPY apps/web apps/web
 COPY apps/docker-guard apps/docker-guard
 COPY packages packages
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund && rm -rf apps/web/src apps/web/testing
+# Gebauter Commit (vom Update-Skript gesetzt) – StackPilot zeigt ihn an und vergleicht ihn mit GitHub
+ARG STACKPILOT_COMMIT=""
+RUN case "$STACKPILOT_COMMIT" in "") ;; *[!a-f0-9]*) echo "Ungültiger Commit"; exit 1 ;; *) printf '%s\n' "$STACKPILOT_COMMIT" > .stackpilot-commit ;; esac
 ENV NODE_ENV=production STACKPILOT_STATE_DIR=/state STACKPILOT_BIND=0.0.0.0 STACKPILOT_PLATFORM=truenas
 USER 568:568
 EXPOSE 5173

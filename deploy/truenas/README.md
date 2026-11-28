@@ -112,7 +112,21 @@ Der Import **kopiert** deshalb (keine Hardlinks über Datasets). StackPilot rich
 - Belegung je Pool: frei = frei im Pool, belegt = Summe der StackPilot-Ordner.
 - Integrationstest: `SP_IT_DOWNLOADS=… node scripts/truenas/integration-media.mjs` (Katalog-Radarr mit /movies und /downloads).
 
+## StackPilot aktualisieren
+
+StackPilot hat auf TrueNAS keine Root-Rechte und keinen Docker-Zugriff. Darum wie auf dem bisherigen Server zweigeteilt:
+- In StackPilot (System → StackPilot aktualisieren) prüft „Neue Version prüfen“ den Zweig in `STACKPILOT_UPDATE_REPO`;
+  „installieren“ legt nur `state/update/request.json` mit dem Ziel-Commit ab.
+- Auf dem NAS holt `scripts/truenas/update-stackpilot.sh` (als root, TrueNAS-Cronjob jede Minute) die Anfrage ab, holt genau
+  diesen Commit, prüft das Zustandsformat, baut `stackpilot:<commit>`, macht einen Schnappschuss des Zustands-Datasets,
+  stellt die App um und prüft, ob StackPilot antwortet – sonst zurück zum bisherigen Abbild. Fortschritt in
+  `state/update/status.json`. Das bisherige Abbild bleibt als Rückweg, ältere werden entfernt.
+- Einrichten (einmal, als root): Skript und `update.conf` an einen Ort, der nur root gehört (z. B.
+  `/root/stackpilot-update/`), `update.conf` mit `APP`, `STATE`, `REPO`, `PORT`, `WORK` (siehe Kopf des Skripts), dann
+  `midclt call cronjob.create '{"command":"/root/stackpilot-update/update-stackpilot.sh /root/stackpilot-update/update.conf","user":"root","schedule":{"minute":"*","hour":"*","dom":"*","month":"*","dow":"*"},"description":"StackPilot-Update","stdout":false,"stderr":false}'`.
+  Holt das Skript eine Anfrage nicht innerhalb von 3 Minuten ab, meldet StackPilot das.
+
 ## Noch offen (nächste Etappen)
 
-Couchdeck-App, Updates von StackPilot als neues Abbild, Authentik-Datenbank-Export ohne Container-Befehle,
+Couchdeck-App, Authentik-Datenbank-Export ohne Container-Befehle,
 Musikbestand (Musik-Ansicht nutzt noch den Docker-Datenordner).

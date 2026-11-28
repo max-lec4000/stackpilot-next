@@ -25,6 +25,8 @@ services:
       STACKPILOT_DATA_ROOTS: /mnt/<POOL>/Applications/stackpilot,/mnt/<POOL2>/Downloads
       STACKPILOT_STATE_HOST_DIR: /mnt/<POOL>/Applications/stackpilot/state
       STACKPILOT_TAILSCALE_SOCKET: /mnt/<POOL>/Applications/stackpilot/tailscale/run/tailscaled.sock
+      # Update-Quelle (öffentliches Repository); gebaut und umgestellt wird vom Root-Skript scripts/truenas/update-stackpilot.sh
+      STACKPILOT_UPDATE_REPO: https://github.com/<BESITZER>/<REPOSITORY>.git
     volumes:
       - /mnt/<POOL>/Applications/stackpilot/state:/state
       - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro

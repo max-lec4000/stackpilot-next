@@ -156,7 +156,8 @@ export class TrueNasSetup {
     const apps = await this.platform.apps().list();
     const found = await discoverAdoption(apps, { readText: (p) => readFile(this.local(p), "utf8"), vpnSettings: this.vault().get("truenas:vpn-settings") });
     const current = this.engine?.().current();
-    const previous = current?.job.status === "completed" ? current.plan : null;
+    const latest = current?.job.status === "completed" ? current.plan : null;
+    const previous = latest?.platform === "truenas" && latest.adoptedFrom ? (this.engine().store.plan(latest.adoptedFrom) || latest) : latest;
     return {
       services: found.services,
       problems: found.problems,
@@ -174,7 +175,9 @@ export class TrueNasSetup {
     const apps = await this.platform.apps().list();
     const found = await discoverAdoption(apps, { readText: (p) => readFile(this.local(p), "utf8"), vpnSettings: this.vault().get("truenas:vpn-settings") });
     if (found.problems.length) throw userFacing(`Übernahme nicht vollständig möglich: ${found.problems.join("; ")}`);
-    const { plan, missing } = adoptedPlan(current.plan, found, { hostAddress });
+    // Erneute Übernahme (z. B. nachdem HexOS weitere Apps installiert hat): vom ursprünglichen Plan ausgehen
+    const base = current.plan.platform === "truenas" && current.plan.adoptedFrom ? (engine.store.plan(current.plan.adoptedFrom) || current.plan) : current.plan;
+    const { plan, missing } = adoptedPlan(base, found, { hostAddress });
     if (!plan.spec.selected.length) throw userFacing("Keine passende HexOS-App gefunden.");
     const changed = applyAdoptionKeys(this.vault(), plan, found.keys);
     saveAdoptedPlan(engine.store, plan);

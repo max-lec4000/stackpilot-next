@@ -1,3 +1,6 @@
+import { catalog } from "./catalog.js";
+import { randomBytes } from "node:crypto";
+import { JellyfinAdapter } from "./adapters/jellyfin.js";
 export const additionalNames = ["Bazarr", "Seerr", "Streamystats"];
 const jfHeader = (device) =>
   `MediaBrowser Client="StackPilot", Device="${device}", DeviceId="stackpilot-${device}", Version="0.1.0"`;
@@ -13,6 +16,18 @@ export class AdditionalServices {
       body: { Username: c.username, Pw: c.password },
     });
   }
+  /** Adresse einer Partner-App (siehe Services.endpoint); ohne TrueNAS wie bisher der Docker-Name. */
+  endpoint(name) {
+    if (typeof this.s.endpoint === "function") return this.s.endpoint(name);
+    return { host: catalog.services[name].slug, port: catalog.services[name].port };
+  }
+  dockerUrl(name) {
+    return `http://${catalog.services[name].slug}:${catalog.services[name].port}`;
+  }
+  url(name) {
+    const e = this.endpoint(name);
+    return `http://${e.host}:${e.port}`;
+  }
   bazarr(route, options = {}) {
     return this.s.request("Bazarr", "/api" + route, {
       ...options,
@@ -24,6 +39,10 @@ export class AdditionalServices {
   }
   async seerrLogin() {
     if (this.s.cookies.seerr) return;
+    // TrueNAS: Seerrs eigener API-Schlüssel (aus dessen Konfig-Ordner übernommen) – funktioniert auch,
+    // solange Seerr Jellyfin noch unter der alten Adresse sucht (Anmeldung über Jellyfin ginge dann nicht).
+    const apiKey = this.s.plan.platform === "truenas" ? this.s.vault?.get?.("truenas:seerr-api-key") : null;
+    if (apiKey) { this.s.cookies.seerr = null; this.seerrApiKey = apiKey; return; }
     const settings = await this.s.request("Seerr", "/api/v1/settings/public");
     const c = this.s.credentials("Jellyfin");
     const response = await this.s.request("Seerr", "/api/v1/auth/jellyfin", {
@@ -34,8 +53,8 @@ export class AdditionalServices {
         password: c.password,
         ...(!settings.mediaServerType || settings.mediaServerType === 4
           ? {
-              hostname: "jellyfin",
-              port: 8096,
+              hostname: this.endpoint("Jellyfin").host,
+              port: this.endpoint("Jellyfin").port,
               useSsl: false,
               urlBase: "",
               serverType: 2,
@@ -54,12 +73,12 @@ export class AdditionalServices {
     const send = () =>
       this.s.request("Seerr", "/api/v1" + route, {
         ...options,
-        headers: { Cookie: this.s.cookies.seerr, ...options.headers },
+        headers: { ...(this.seerrApiKey ? { "X-Api-Key": this.seerrApiKey } : { Cookie: this.s.cookies.seerr }), ...options.headers },
       });
     try {
       return await send();
     } catch (error) {
-      if (!/HTTP 401/.test(error.message)) throw error;
+      if (!/HTTP 401/.test(error.message) || this.seerrApiKey) throw error;
       delete this.s.cookies.seerr;
       await this.seerrLogin();
       return send();
@@ -88,20 +107,22 @@ export class AdditionalServices {
       const section = name.toLowerCase(),
         before = current[section] || {};
       const enabled = current.general?.["use_" + section];
+      const target = this.endpoint(name);
       if (enabled) {
-        if (
-          before.ip !== section ||
-          before.apikey !== this.s.credentials(name).apiKey
-        )
+        const ours = before.ip === section || before.ip === target.host;
+        if (!ours || (before.apikey !== this.s.credentials(name).apiKey && this.s.plan.platform !== "truenas"))
           throw new Error(
             `Bazarr: vorhandene ${name}-Verbindung wird nicht überschrieben.`,
           );
-        continue;
+        // Umzug auf TrueNAS: eigene Verbindung auf NAS-Adresse und neuen Schlüssel nachziehen
+        if (this.s.plan.platform !== "truenas" ||
+            (before.ip === target.host && Number(before.port) === target.port && before.apikey === this.s.credentials(name).apiKey))
+          continue;
       }
       Object.assign(values, {
         [`settings-general-use_${section}`]: "true",
-        [`settings-${section}-ip`]: section,
-        [`settings-${section}-port`]: String(name === "Sonarr" ? 8989 : 7878),
+        [`settings-${section}-ip`]: target.host,
+        [`settings-${section}-port`]: String(target.port),
         [`settings-${section}-base_url`]: "/",
         [`settings-${section}-ssl`]: "false",
         [`settings-${section}-apikey`]: this.s.credentials(name).apiKey,
@@ -118,8 +139,50 @@ export class AdditionalServices {
       });
     }
   }
+  async jellyfinKeyWorks(token) {
+    if (!/^[a-f0-9]{32}$/i.test(token || "")) return false;
+    try {
+      await this.s.request("Jellyfin", "/System/Info", { headers: { Authorization: `MediaBrowser Token="${token}"` } });
+      return true;
+    } catch (error) {
+      if ([401, 403].includes(error.status)) return false;
+      throw error;
+    }
+  }
+  /** Neuer Jellyfin-Anwendungsschlüssel für Seerr (nur wenn er zum selben Jellyfin-Server gehört). */
+  async issueSeerrJellyfinKey(serverId) {
+    const admin = await this.jellyfinLogin("seerr-umzug");
+    const jellyfin = new JellyfinAdapter(this.s, { Authorization: `MediaBrowser Token="${admin.AccessToken}"` });
+    try {
+      const rows = await jellyfin.createApiKey("StackPilot Seerr " + randomBytes(12).toString("hex"));
+      const token = rows[0]?.AccessToken;
+      if (rows.length !== 1 || !/^[a-f0-9]{32}$/i.test(token || ""))
+        throw Error("Jellyfin hat keinen eindeutigen Seerr-Anwendungsschlüssel ausgegeben.");
+      const info = await jellyfin.systemInfoAs({ Authorization: `MediaBrowser Token="${token}"` });
+      const norm = (id) => String(id || "").replaceAll("-", "").toLowerCase();
+      if (serverId && norm(info?.Id) !== norm(serverId)) {
+        await jellyfin.revokeApiKey(token);
+        throw Error("Seerr war mit einem anderen Jellyfin-Server verbunden – Jellyfin-Daten zuerst übernehmen.");
+      }
+      return token;
+    } finally {
+      await jellyfin.logout();
+    }
+  }
   async connectSeerr() {
     await this.seerrLogin();
+    if (this.s.plan.platform === "truenas") {
+      // Umzug: Seerrs Jellyfin-Adresse auf die NAS-Adresse nachziehen (Rest der Einstellungen bleibt).
+      // Seerr prüft beim Speichern die Verbindung mit seinem Jellyfin-Schlüssel; ist der ungültig, gibt
+      // StackPilot einen neuen Anwendungsschlüssel aus. Nur beschreibbare Felder senden (name, serverId,
+      // libraries … sind schreibgeschützt).
+      const jf = await this.seerr("/settings/jellyfin");
+      const t = this.endpoint("Jellyfin");
+      const apiKey = (await this.jellyfinKeyWorks(jf?.apiKey)) ? null : await this.issueSeerrJellyfinKey(jf?.serverId);
+      if (jf && (jf.ip !== t.host || Number(jf.port) !== t.port || apiKey))
+        await this.seerr("/settings/jellyfin", { method: "POST", body: {
+          ip: t.host, port: t.port, useSsl: false, urlBase: jf.urlBase || "", ...(apiKey ? { apiKey } : {}) } });
+    }
     if (!this.s.plan.existing?.includes("Seerr")) {
       await this.seerr("/settings/jellyfin/library/sync", { method: "POST" });
       const libraries = await this.seerr("/settings/jellyfin/library");
@@ -138,15 +201,27 @@ export class AdditionalServices {
         `snapshot:${this.s.plan.id}:seerr:${name.toLowerCase()}`,
         () => before,
       );
-      if (before.some((c) => c.name === "StackPilot " + name)) continue;
+      const mine = before.find((c) => c.name === "StackPilot " + name);
+      if (mine && this.s.plan.platform === "truenas") {
+        // Umzug: Adresse und Schlüssel der ARR-App in Seerr nachziehen
+        const t = this.endpoint(name);
+        const apiKey = this.s.credentials(name).apiKey;
+        if (mine.hostname !== t.host || mine.port !== t.port || mine.apiKey !== apiKey) {
+          const { id: _id, ...fields } = mine; // id ist in Seerr schreibgeschützt
+          const body = { ...fields, hostname: t.host, port: t.port, apiKey };
+          await this.seerr(route + "/test", { method: "POST", body });
+          await this.seerr(route + "/" + mine.id, { method: "PUT", body });
+        }
+      }
+      if (mine) continue;
       const profiles = await this.s.arr(name, "/qualityprofile");
       const profile =
         profiles.find((p) => /1080p/i.test(p.name)) || profiles[0];
       if (!profile) throw new Error(`Seerr: ${name}-Qualitätsprofil fehlt.`);
       const body = {
         name: "StackPilot " + name,
-        hostname: name.toLowerCase(),
-        port: name === "Sonarr" ? 8989 : 7878,
+        hostname: this.endpoint(name).host,
+        port: this.endpoint(name).port,
         apiKey: this.s.credentials(name).apiKey,
         useSsl: false,
         baseUrl: "",
@@ -176,8 +251,8 @@ export class AdditionalServices {
     if (
       servers.some(
         (server) =>
-          server.url === "http://jellyfin:8096" ||
-          server.internalUrl === "http://jellyfin:8096",
+          [this.url("Jellyfin"), this.dockerUrl("Jellyfin")].includes(server.url) ||
+          [this.url("Jellyfin"), this.dockerUrl("Jellyfin")].includes(server.internalUrl),
       )
     )
       return;
@@ -196,7 +271,7 @@ export class AdditionalServices {
       method: "POST",
       body: {
         name: "StackPilot Jellyfin",
-        url: "http://jellyfin:8096",
+        url: this.url("Jellyfin"),
         apiKey: token.accessToken,
         autoGenerateEmbeddings: false,
       },
@@ -257,8 +332,8 @@ export class AdditionalServices {
       const servers = await this.s.request(name, "/api/servers");
       const server = servers.find(
         (v) =>
-          v.url === "http://jellyfin:8096" ||
-          v.internalUrl === "http://jellyfin:8096",
+          [this.url("Jellyfin"), this.dockerUrl("Jellyfin")].includes(v.url) ||
+          [this.url("Jellyfin"), this.dockerUrl("Jellyfin")].includes(v.internalUrl),
       );
       if (!server) throw new Error("Streamystats: Jellyfin-Verbindung fehlt.");
       const background = this.s.vault.get(

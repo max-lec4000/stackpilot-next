@@ -13,6 +13,21 @@ import { catalog } from "./catalog.js";
 const masked = (v) => typeof v === "string" && /^\*+$/.test(v);
 const keyOf = (s, name) => { try { const k = s.credentials(name)?.apiKey; return /^[a-f0-9]{32}$/i.test(k || "") ? k : null; } catch { return null; } };
 const url = (slug, port) => [`http://${slug}:${port}`, `http://${slug}:${port}/`];
+// Adressen einer App, wie andere Apps sie kennen: bisher Docker-Name, auf TrueNAS NAS-Adresse:Port
+const addresses = (s, name) => {
+  const list = [...url(catalog.services[name].slug, catalog.services[name].port)];
+  if (typeof s?.appUrl === "function") list.push(s.appUrl(name), s.appUrl(name) + "/");
+  return list;
+};
+// Host/Port, unter denen StackPilot die App selbst eingetragen hat (Docker-Name bzw. NAS-Adresse auf TrueNAS)
+const knownHost = (s, name, host, port) => {
+  const { slug, port: p } = catalog.services[name];
+  if (host === slug && Number(port) === p) return true;
+  const e = typeof s?.endpoint === "function" ? s.endpoint(name) : null;
+  return !!e && host === e.host && Number(port) === e.port;
+};
+const escape = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const prowlarrSource = (s) => new RegExp(`^(${addresses(s, "Prowlarr").filter((u) => !u.endsWith("/")).map(escape).join("|")})/\\d+/?$`);
 
 export async function reconcileKeys(s) {
   const selected = (n) => !!s?.plan?.spec?.selected?.includes(n);
@@ -30,7 +45,7 @@ export async function reconcileKeys(s) {
       const rows = (await s.additional.seerr(route)).filter((r) => r.name === "StackPilot " + name);
       if (!rows.length) return;
       const [row] = rows;
-      if (rows.length !== 1 || row.hostname !== slug || Number(row.port) !== port || row.useSsl !== false || !Number.isSafeInteger(row.id))
+      if (rows.length !== 1 || !knownHost(s, name, row.hostname, row.port) || row.useSsl !== false || !Number.isSafeInteger(row.id))
         throw Error("Verbindung nicht eindeutig verwaltet – unverändert.");
       out.checked++;
       if (row.apiKey !== key) {
@@ -48,7 +63,7 @@ export async function reconcileKeys(s) {
       const config = await s.additional.bazarr("/system/settings");
       if (config.general?.["use_" + slug] !== true) return;
       const section = config[slug];
-      if (section?.ip !== slug || Number(section.port) !== port || section.ssl !== false || !["", "/"].includes(section.base_url ?? ""))
+      if (!knownHost(s, name, section?.ip, section?.port) || section.ssl !== false || !["", "/"].includes(section.base_url ?? ""))
         throw Error("Verbindung nicht eindeutig verwaltet – unverändert.");
       out.checked++;
       if (section.apikey !== key) {
@@ -65,7 +80,7 @@ export async function reconcileKeys(s) {
       const [app] = apps;
       const base = app.fields?.find((f) => f.name === "baseUrl")?.value;
       const fields = app.fields?.filter((f) => f.name === "apiKey") || [];
-      if (apps.length !== 1 || app.implementation !== name || !url(slug, port).includes(base) || fields.length !== 1 || !Number.isSafeInteger(app.id))
+      if (apps.length !== 1 || app.implementation !== name || !addresses(s, name).includes(base) || fields.length !== 1 || !Number.isSafeInteger(app.id))
         throw Error("Verbindung nicht eindeutig verwaltet – unverändert.");
       out.checked++;
       const current = fields[0].value;
@@ -82,7 +97,7 @@ export async function reconcileKeys(s) {
   // Quellen in Sonarr/Radarr/Lidarr, die Prowlarr synchronisiert hat, tragen Prowlarrs Schlüssel
   const pKey = selected("Prowlarr") ? keyOf(s, "Prowlarr") : null;
   if (pKey) for (const name of targets) await note(`${name} → Prowlarr-Quellen`, async () => {
-    const rows = (await s.arr(name, "/indexer")).filter((r) => (r.fields || []).some((f) => /^(baseUrl|url)$/i.test(f.name) && /^http:\/\/prowlarr:9696\/\d+\/?$/.test(f.value || "")));
+    const rows = (await s.arr(name, "/indexer")).filter((r) => (r.fields || []).some((f) => /^(baseUrl|url)$/i.test(f.name) && prowlarrSource(s).test(f.value || "")));
     let fixed = 0;
     for (const row of rows) {
       const fields = (row.fields || []).filter((f) => f.name === "apiKey");

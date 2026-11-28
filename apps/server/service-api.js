@@ -30,12 +30,8 @@ export class Services {
         .filter((target) => this.plan.spec.selected.includes(target))
         .map((target) => {
           const entry = catalog.services[target];
-          const host = target === "qBittorrent" && this.plan.spec.vpn ? "gluetun" : entry.slug;
           const c = this.credentials(target);
-          // TrueNAS/HexOS: jede App hat ihr eigenes Netz – Partner über die NAS-Adresse und den Host-Port
-          const url = this.plan.platform === "truenas"
-            ? `http://${this.plan.hostAddress}:${this.plan.ports[target]}`
-            : `http://${host}:${entry.port}`;
+          const url = this.appUrl(target);
           return [
             target,
             {
@@ -50,6 +46,25 @@ export class Services {
   }
   base(name) {
     return `http://127.0.0.1:${this.plan.ports[name]}`;
+  }
+  /**
+   * Adresse, unter der ANDERE Apps diese App erreichen. Bisher: Docker-Name im gemeinsamen Netz
+   * (qBittorrent hinter VPN: „gluetun“). TrueNAS/HexOS: jede App hat ihr eigenes Netz – dort über die
+   * Heimnetz-Adresse des NAS und den Host-Port.
+   */
+  endpoint(name) {
+    const entry = catalog.services[name];
+    if (this.plan.platform === "truenas") return { host: this.plan.hostAddress, port: this.plan.ports[name] };
+    return { host: name === "qBittorrent" && this.plan.spec.vpn ? "gluetun" : entry.slug, port: entry.port };
+  }
+  appUrl(name) {
+    const e = this.endpoint(name);
+    return `http://${e.host}:${e.port}`;
+  }
+  /** Alte Docker-Adresse (zum Erkennen von Verbindungen, die noch aus der Zeit vor dem Umzug stammen). */
+  dockerUrl(name) {
+    const entry = catalog.services[name];
+    return `http://${name === "qBittorrent" && this.plan.spec.vpn ? "gluetun" : entry.slug}:${entry.port}`;
   }
   async request(
     name,
@@ -399,16 +414,20 @@ export class Services {
           () => existing,
         );
         const client = existing.find((c) => c.name === nameLabel);
-        if (client && this.plan.vpnTransition) {
-          const field = client.fields.find((f) => f.name === "host");
-          if (!["qbittorrent", "gluetun"].includes(field?.value))
+        const target = this.endpoint("qBittorrent");
+        const field = client?.fields.find((f) => f.name === "host");
+        const portField = client?.fields.find((f) => f.name === "port");
+        // VPN-Umstellung oder Umzug auf TrueNAS: eigenen Downloadclient auf die neue Adresse setzen
+        if (client && (this.plan.vpnTransition || this.plan.platform === "truenas") &&
+            (field?.value !== target.host || portField?.value !== target.port)) {
+          if (!["qbittorrent", "gluetun", target.host].includes(field?.value))
             throw new Error(
               `${name}: manueller Downloadclient-Host wird nicht überschrieben.`,
             );
           const updated = {
             ...client,
             fields: client.fields.map((f) =>
-              f.name === "host" ? { ...f, value: "gluetun" } : f,
+              f.name === "host" ? { ...f, value: target.host } : f.name === "port" ? { ...f, value: target.port } : f,
             ),
           };
           await this.arr(name, "/downloadclient/test", {
@@ -428,8 +447,8 @@ export class Services {
             throw new Error(`${name}: qBittorrent-Adapter nicht angeboten.`);
           const c = this.credentials("qBittorrent");
           const fields = {
-            host: this.plan.spec.vpn ? "gluetun" : "qbittorrent",
-            port: 8080,
+            host: this.endpoint("qBittorrent").host,
+            port: this.endpoint("qBittorrent").port,
             useSsl: false,
             urlBase: "",
             username: c.username,
@@ -471,14 +490,26 @@ export class Services {
           `snapshot:${this.plan.id}:prowlarr:applications`,
           () => existing,
         );
-        if (!existing.some((a) => a.name === label)) {
+        const app = existing.find((a) => a.name === label);
+        const urls = { prowlarrUrl: this.appUrl("Prowlarr"), baseUrl: this.appUrl(name) };
+        if (app && this.plan.platform === "truenas") {
+          // Umzug: Adressen der Anwendung in Prowlarr nachziehen (Schlüssel/Einstellungen bleiben)
+          const val = (n) => app.fields.find((f) => f.name === n)?.value;
+          if (val("prowlarrUrl") !== urls.prowlarrUrl || val("baseUrl") !== urls.baseUrl || val("apiKey") !== this.credentials(name).apiKey) {
+            const updated = { ...app, fields: app.fields.map((f) =>
+              f.name in urls ? { ...f, value: urls[f.name] } : f.name === "apiKey" ? { ...f, value: this.credentials(name).apiKey } : f) };
+            await this.arr("Prowlarr", "/applications/test", { method: "POST", body: updated });
+            await this.arr("Prowlarr", "/applications/" + app.id, { method: "PUT", body: updated });
+          }
+        }
+        if (!app) {
           const schema = (
             await this.arr("Prowlarr", "/applications/schema")
           ).find((s) => s.implementation === name);
           if (!schema) throw new Error(`Prowlarr: ${name}-Adapter fehlt.`);
           const values = {
-            prowlarrUrl: "http://prowlarr:9696",
-            baseUrl: `http://${name === "qBittorrent" && this.plan.spec.vpn ? "gluetun" : catalog.services[name].slug}:${catalog.services[name].port}`,
+            prowlarrUrl: urls.prowlarrUrl,
+            baseUrl: urls.baseUrl,
             apiKey: this.credentials(name).apiKey,
             syncLevel: "fullSync",
           };

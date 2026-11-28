@@ -20,6 +20,7 @@ export const HEXOS_TO_CATALOG = {
   lidarr: "Lidarr", bazarr: "Bazarr", seerr: "Seerr",
 };
 const ARR = new Set(["Radarr", "Sonarr", "Prowlarr", "Lidarr"]);
+const catalogNames = new Set(Object.keys(catalog.services));
 
 /**
  * Was ist übernehmbar? readText(hostPfad) liest Dateien aus lesend eingebundenen App-Ordnern.
@@ -47,6 +48,17 @@ export async function discoverAdoption(appSummaries, { readText = (p) => readFil
       }
       if (!entry.keyFound) problems.push(`${hexName}: config.xml nicht lesbar – App-Ordner lesend in StackPilot einbinden`);
     }
+    if (name === "Seerr") {
+      // Seerrs API-Schlüssel (settings.json) – für die Anmeldung von StackPilot nach dem Umzug
+      entry.keyFound = false;
+      for (const dir of m.configDirs) {
+        try {
+          const k = JSON.parse(await readText(path.join(dir, "settings.json")))?.main?.apiKey;
+          if (typeof k === "string" && k.length >= 20) { keys.SeerrApi = k; entry.keyFound = true; break; }
+        } catch {}
+      }
+      if (!entry.keyFound) problems.push(`${hexName}: settings.json nicht lesbar – App-Ordner lesend in StackPilot einbinden`);
+    }
     services[name] = entry;
   }
   const vpn = appSummaries.find((a) => a.name === VPN_APP);
@@ -68,7 +80,7 @@ export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().
     ...previous,
     id,
     rootId: previous.rootId || previous.id,
-    adoptedFrom: previous.id,
+    adoptedFrom: previous.adoptedFrom || previous.id,
     adoptedAt: now,
     platform: "truenas",
     hostAddress,
@@ -86,7 +98,9 @@ export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().
 /** ARR-Schlüssel der HexOS-Apps in den Tresor übernehmen (Benutzer/Passwort bleiben). */
 export function applyAdoptionKeys(vault, plan, keys) {
   const changed = [];
+  if (keys.SeerrApi && vault.get("truenas:seerr-api-key") !== keys.SeerrApi) { vault.set("truenas:seerr-api-key", keys.SeerrApi); changed.push("Seerr"); }
   for (const [name, apiKey] of Object.entries(keys)) {
+    if (!catalogNames.has(name)) continue;
     if (!plan.spec.selected.includes(name)) continue;
     const key = serviceCredentialKey(plan, name);
     const current = vault.get(key) || {};

@@ -12,12 +12,14 @@ export async function prowlarrKeyConsumers(s, previous, next, pending, expected)
       return [name, rows.flatMap(row => {
         const endpoints = (row.fields || []).filter(field => /^(baseUrl|url)$/i.test(field.name));
         const connected = endpoints.some(field => typeof field.value === "string" &&
-          /^https?:\/\/prowlarr(?=[:/]|$)/i.test(field.value));
+          (/^https?:\/\/prowlarr(?=[:/]|$)/i.test(field.value) ||
+           (typeof s.appUrl === "function" && field.value.startsWith(s.appUrl("Prowlarr") + "/"))));
         const fields = row.fields?.filter(field => field.name === "apiKey") || [];
         const key = fields[0]?.value;
         if (!connected && ![previous, next].includes(key)) return [];
         const url = endpoints[0]?.value;
-        const ref = typeof url === "string" && /^http:\/\/prowlarr:9696\/(\d+)\/?$/.exec(url);
+        const ref = typeof url === "string" && (/^http:\/\/prowlarr:9696\/(\d+)\/?$/.exec(url) ||
+          (typeof s.appUrl === "function" && new RegExp(`^${s.appUrl("Prowlarr").replace(/[.]/g, "\\.")}/(\\d+)/?$`).exec(url)));
         if (!ref || endpoints.length !== 1 || fields.length !== 1 ||
             !["Torznab", "Newznab"].includes(row.implementation) ||
             !(masked(key) || [previous, next].includes(key)) || !Number.isSafeInteger(row.id))
@@ -41,8 +43,10 @@ export async function prowlarrKeyConsumers(s, previous, next, pending, expected)
       if (!ids[name].length) continue;
       const { slug, port } = catalog.services[name];
       const owners = apps.filter(app => app.implementation === name && app.name === "StackPilot " + name &&
-        app.fields?.some(field => field.name === "baseUrl" && [`http://${slug}:${port}`, `http://${slug}:${port}/`].includes(field.value)) &&
-        app.fields?.some(field => field.name === "prowlarrUrl" && ["http://prowlarr:9696", "http://prowlarr:9696/"].includes(field.value)));
+        app.fields?.some(field => field.name === "baseUrl" && [`http://${slug}:${port}`, `http://${slug}:${port}/`,
+          ...(typeof s.appUrl === "function" ? [s.appUrl(name), s.appUrl(name) + "/"] : [])].includes(field.value)) &&
+        app.fields?.some(field => field.name === "prowlarrUrl" && ["http://prowlarr:9696", "http://prowlarr:9696/",
+          ...(typeof s.appUrl === "function" ? [s.appUrl("Prowlarr"), s.appUrl("Prowlarr") + "/"] : [])].includes(field.value)));
       if (owners.length !== 1 || ids[name].some(([, source]) => !sources.some(row => row.id === source)))
         throw Error(`${name}: Prowlarr konnte die synchronisierte Quelle nicht eindeutig bestätigen.`);
     }

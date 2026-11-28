@@ -126,7 +126,16 @@ StackPilot hat auf TrueNAS keine Root-Rechte und keinen Docker-Zugriff. Darum wi
   `midclt call cronjob.create '{"command":"/root/stackpilot-update/update-stackpilot.sh /root/stackpilot-update/update.conf","user":"root","schedule":{"minute":"*","hour":"*","dom":"*","month":"*","dow":"*"},"description":"StackPilot-Update","stdout":false,"stderr":false}'`.
   Holt das Skript eine Anfrage nicht innerhalb von 3 Minuten ab, meldet StackPilot das.
 
+## Rückkanal-Zertifikat und Sicherung der Anmeldung
+
+- Das Zertifikat des Rückkanals (Jellyfin → Anmeldung) prüft StackPilot täglich und erneuert es 30 Tage vor Ablauf über die
+  LocalAPI der eigenen Tailscale-App (Name, Gültigkeit und Schlüssel werden geprüft), danach Neustart von `sp-backchannel`.
+  Von Hand: `POST /api/truenas/backchannel/renew`, Stand: `GET /api/truenas/backchannel`.
+  Integrationstest: `node scripts/truenas/integration-renew.mjs` (schreibt nichts).
+- Eine eigene Identitätssicherung (Datenbank-Export) gibt es auf TrueNAS nicht: Authentiks Daten inklusive Datenbank liegen
+  im App-Dataset und sind über die ZFS-Schnappschüsse, die Spiegelung und die externe Sicherung des NAS gesichert.
+
 ## Noch offen (nächste Etappen)
 
-Couchdeck-App, Authentik-Datenbank-Export ohne Container-Befehle,
+Couchdeck-App,
 Musikbestand (Musik-Ansicht nutzt noch den Docker-Datenordner).

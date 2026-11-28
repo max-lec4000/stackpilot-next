@@ -170,7 +170,9 @@ export function inventoryMiddleware(options = {}) {
     identity,
     jellyfinProtection,
   );
-  if (options.background !== false) oidcBackchannel.start();
+  // TrueNAS: kein docker exec – Rückkanal-Zertifikat erneuert die TrueNAS-Einrichtung (Tailscale-LocalAPI)
+  if (options.background !== false && truenas.enabled) truenasSetup.startRenewal();
+  else if (options.background !== false) oidcBackchannel.start();
   const identitySettings = new IdentitySettings(identity);
   const collectDevelopmentReport = () =>
     developmentReport({
@@ -550,6 +552,7 @@ export function inventoryMiddleware(options = {}) {
     notifications.close();
     publicFunnel.close();
     oidcBackchannel.close();
+    truenasSetup.stopRenewal();
     guard.close();
     sizeLimits.shared.close();
     importedReplacement.close();

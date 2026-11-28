@@ -106,3 +106,43 @@ test("Einrichtung Tailscale: eigenes Gerät mit Operator, Host-Netz nur dafür",
     await assert.rejects(w.setup().ensureTailscale({ hostname: "Böse Name" }), /Gerätename/);
   } finally { rmSync(w.tmp, { recursive: true, force: true }); }
 });
+
+test("Rückkanal-Zertifikat: Erneuerung kurz vor Ablauf über Tailscale, sonst nichts", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  try { execFileSync("openssl", ["version"]); } catch { t.skip("openssl fehlt"); return; }
+  const w = world();
+  try {
+    const host = "hexmedia.example.ts.net";
+    const cert = (days) => {
+      const dir = mkdtempSync(path.join(w.tmp, "c-"));
+      execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", String(days),
+        "-subj", "/CN=" + host, "-addext", "subjectAltName=DNS:" + host, "-keyout", dir + "/k.pem", "-out", dir + "/c.pem"], { stdio: "ignore" });
+      return { cert: readFileSync(dir + "/c.pem", "utf8"), key: readFileSync(dir + "/k.pem", "utf8") };
+    };
+    const dir = "/state/identity-secrets/bc";
+    mkdirSync(w.local(dir + "/tls"), { recursive: true });
+    const old = cert(10);
+    writeFileSync(w.local(dir + "/tls/cert.pem"), old.cert);
+    writeFileSync(w.local(dir + "/tls/key.pem"), old.key);
+    writeFileSync(w.local(dir + "/nginx.conf"), "server {}\n");
+    w.store.set("oidc-backchannel:r", { directory: dir, hostname: host, hashes: {} });
+    const fresh = cert(90), restarts = [];
+    let asked = 0;
+    const platform = { enabled: true, roots: [ROOT], env: { STACKPILOT_STATE_HOST_DIR: ROOT + "/state" },
+      tailscale: { certPair: async (d) => { asked++; assert.equal(d, host); return fresh; } },
+      apps: () => ({ restart: async (n) => restarts.push(n) }) };
+    const engine = { current: () => ({ plan: { platform: "truenas", rootId: "r" } }), store: { directory: "/state" } };
+    const setup = new TrueNasSetup({ platform, vault: () => w.vault, local: w.local, engine: () => engine });
+    const r = await setup.renewBackchannelCert();
+    assert.equal(r.renewed, true);
+    assert.equal(readFileSync(w.local(dir + "/tls/cert.pem"), "utf8"), fresh.cert);
+    assert.deepEqual(restarts, ["sp-backchannel"]);
+    assert.ok(w.store.get("oidc-backchannel:r").hashes["tls/cert.pem"]);
+    assert.equal((await setup.renewBackchannelCert()).renewed, false, "frisches Zertifikat bleibt");
+    assert.equal(asked, 1);
+    // falscher Name wird abgelehnt
+    const other = { ...cert(90) };
+    platform.tailscale.certPair = async () => ({ cert: other.cert.replace(/x/g, "x"), key: cert(90).key });
+    await assert.rejects(setup.renewBackchannelCert({ force: true }), /kein passendes/);
+  } finally { rmSync(w.tmp, { recursive: true, force: true }); }
+});

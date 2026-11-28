@@ -25,5 +25,8 @@ export function truenasRoutes({ truenas, setup }) {
       handler: async () => ({ media: await setup.ensureMedia(), backchannel: await setup.ensureBackchannel() }) },
     { method: "POST", path: "/api/truenas/rename", guard: "ok", confirm: "Anmeldung mit OK auf den Namen des eigenen Tailscale-Geräts umstellen.",
       handler: () => setup.renameHost() },
+    { method: "GET", path: "/api/truenas/backchannel", guard: "session", handler: () => setup.renewal || { checkedAt: null } },
+    { method: "POST", path: "/api/truenas/backchannel/renew", guard: "ok", confirm: "Rückkanal-Zertifikat mit OK jetzt erneuern.",
+      handler: () => setup.renewBackchannelCert({ force: true }) },
   ];
 }

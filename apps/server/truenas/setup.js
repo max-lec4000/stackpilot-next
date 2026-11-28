@@ -4,7 +4,7 @@
 // einbindet. Geheimnisse (WireGuard, Prüfschlüssel) kommen aus dem Tresor und landen nur in Dateien
 // mit Rechten 0600 – nie in der App-Konfiguration von TrueNAS.
 import { mkdir, writeFile, rename, chmod, readFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { randomBytes, X509Certificate, createPrivateKey } from "node:crypto";
 import path from "node:path";
 import { VPN_APP, vpnCompose, WAIT_FOR_TUNNEL, RESOLV_CONF, bindQbittorrentToTunnel } from "./vpn-app.js";
 import { VPN_PROBE_SERVER } from "./vpn-probe-server.js";
@@ -259,6 +259,44 @@ export class TrueNasSetup {
     const compose = managedStackCompose(backchannelCompose(r), { stateDir: c.stateDir, stateHost: c.stateHost, networks: { [r.media]: net, [r.ingress]: IDENTITY_INGRESS } });
     return this.#createOrUpdate(BACKCHANNEL_APP, compose);
   }
+
+  /**
+   * Rückkanal-Zertifikat erneuern (ohne docker exec): Ablauf prüfen, 30 Tage vorher neues Paar über Tailscales
+   * LocalAPI holen, Dateien + Hashes schreiben, sp-backchannel neu starten. Ohne Rückkanal: nichts zu tun.
+   */
+  async renewBackchannelCert({ force = false, now = Date.now() } = {}) {
+    const c = this.#stackContext();
+    const key = `oidc-backchannel:${c.rootId}`;
+    const bc = this.vault().get(key);
+    if (!bc?.directory) return { renewed: false, reason: "kein Rückkanal" };
+    const expires = (pem) => Date.parse(new X509Certificate(pem).validTo);
+    const certFile = this.local(path.join(bc.directory, "tls/cert.pem"));
+    const before = expires(await readFile(certFile, "utf8"));
+    if (!force && before > now + 30 * 86400000) return { renewed: false, expiresAt: new Date(before).toISOString() };
+    const pair = await this.platform.tailscale.certPair(bc.hostname);
+    const after = expires(pair.cert);
+    const x = new X509Certificate(pair.cert);
+    if (!x.checkHost(bc.hostname) || !x.checkPrivateKey(createPrivateKey(pair.key)))
+      throw userFacing("Tailscale lieferte kein passendes Zertifikat für den Rückkanal.");
+    if (after <= now) throw userFacing("Tailscale lieferte ein abgelaufenes Zertifikat.");
+    const conf = await readFile(this.local(path.join(bc.directory, "nginx.conf")), "utf8");
+    const written = await writeBackchannelFiles({ ...bc, directory: this.local(bc.directory) }, { conf, ...pair });
+    this.vault().set(key, { ...written, directory: bc.directory });
+    await this.platform.apps().restart(BACKCHANNEL_APP);
+    return { renewed: after !== before, expiresAt: new Date(after).toISOString(), previous: new Date(before).toISOString() };
+  }
+
+  /** Täglich prüfen (nur TrueNAS mit übernommenem Plan); Fehler bleiben im Status sichtbar. */
+  startRenewal(interval = 86400000) {
+    const run = () => this.renewBackchannelCert().then((r) => { this.renewal = { ...r, checkedAt: new Date().toISOString() }; },
+      (e) => { this.renewal = { error: e.message, checkedAt: new Date().toISOString() }; });
+    const tick = () => { try { if (this.engine?.()?.current()?.plan?.platform === "truenas") void run(); } catch {} };
+    this.renewalTimer = setInterval(tick, interval);
+    this.renewalTimer.unref?.();
+    this.renewalStart = setTimeout(tick, 60000);
+    this.renewalStart.unref?.();
+  }
+  stopRenewal() { clearInterval(this.renewalTimer); clearTimeout(this.renewalStart); }
 
   async #createOrUpdate(name, compose) {
     const apps = this.platform.apps();

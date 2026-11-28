@@ -77,6 +77,10 @@ export class IdentityBackups {
     });
   }
   async ready() {
+    // TrueNAS: kein Docker-Zugriff. Authentiks Daten (inkl. Datenbank) liegen im App-Dataset und sind über die
+    // ZFS-Schnappschüsse, die nächtliche Spiegelung und die externe Sicherung des NAS gesichert.
+    if (process.env.STACKPILOT_PLATFORM === "truenas")
+      throw Object.assign(Error("Auf TrueNAS sichern die ZFS-Schnappschüsse des NAS die Anmeldedaten (inkl. Datenbank) – eine eigene Identitätssicherung gibt es hier nicht. Wiederherstellen: Schnappschuss des StackPilot-Datasets zurückspielen."), { userFacing: true });
     const r = await this.identity.verify();
     if (r.status !== "local-ready" || this.identity.pending)
       throw Error("Authentik muss lokal eingerichtet sein.");

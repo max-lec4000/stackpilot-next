@@ -103,6 +103,7 @@ if ! healthy "$NEW_IMAGE"; then
   status running "Neue Version antwortet nicht – zurück zur bisherigen"
   apply "$OLD_CONFIG" "$CURRENT_IMAGE"
   healthy "$CURRENT_IMAGE" || true
+  [ "$NEW_IMAGE" = "$CURRENT_IMAGE" ] || docker rmi "$NEW_IMAGE" >/dev/null 2>&1 || true
   status failed "Zurückgesetzt" "Die neue Version ${TARGET:0:7} startete nicht. StackPilot läuft wieder mit der bisherigen."
   DONE=1; exit 1
 fi

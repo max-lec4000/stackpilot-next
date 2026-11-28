@@ -1,0 +1,32 @@
+# Probe P8: Testabbild bauen und öffentlich auf ghcr.io ablegen, um zu prüfen, ob TrueNAS/HexOS Updates eigener
+# Apps erkennt und einspielt. Nur von Hand gestartet; baut nicht StackPilot selbst.
+name: update-probe
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Sichtbare Testversion (z. B. 1, 2)"
+        required: true
+        default: "1"
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen und hochladen
+        env:
+          VERSION: ${{ inputs.version }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$VERSION" in *[!0-9]*|"") echo "Version nur Ziffern"; exit 1 ;; esac
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/stackpilot-update-probe"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --build-arg "PROBE_VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:stable" -t "$IMAGE:v$VERSION" deploy/update-probe
+          docker push "$IMAGE:stable"
+          docker push "$IMAGE:v$VERSION"
+          docker image inspect "$IMAGE:stable" --format '{{index .RepoDigests 0}}'

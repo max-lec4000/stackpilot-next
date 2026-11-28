@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { inventoryMiddleware } from "./middleware.js";
 import { bindAddress, hostAllowed, isPlainLoopback, port } from "./access.js";
+import { applyPendingImport } from "./truenas/import.js";
 const root = fileURLToPath(new URL("../web/dist/", import.meta.url));
 try {
   await stat(path.join(root, "index.html"));
@@ -31,6 +32,9 @@ if (args.includes("--report")) {
     process.exit(1);
   }
 }
+// TrueNAS-Betriebsart: vorgemerkte Übernahme einer Gesamtsicherung einsetzen, bevor der Zustand geöffnet wird
+if (process.env.STACKPILOT_PLATFORM === "truenas" && process.env.STACKPILOT_STATE_DIR)
+  applyPendingImport(process.env.STACKPILOT_STATE_DIR, { log: console.log });
 const api = inventoryMiddleware();
 const bind = bindAddress();
 const types = {

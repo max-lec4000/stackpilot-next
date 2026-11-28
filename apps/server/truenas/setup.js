@@ -13,6 +13,8 @@ import { gluetunAuth } from "../vpn-switch.js";
 import { listVpnProfiles } from "../vpn.js";
 import { rootAllowed } from "./compose-policy.js";
 import { discoverAdoption, adoptedPlan, applyAdoptionKeys, saveAdoptedPlan } from "./adoption.js";
+import { importArchive } from "./import.js";
+import { IDENTITY_APP, identityAppCompose, identityPorts, readIdentityCompose } from "./identity-app.js";
 
 const userFacing = (m) => Object.assign(Error(m), { userFacing: true });
 
@@ -165,5 +167,35 @@ export class TrueNasSetup {
     saveAdoptedPlan(engine.store, plan);
     return { planId: plan.id, selected: plan.spec.selected, missing, keysUpdated: changed,
       openAuthentication: Object.entries(found.services).filter(([, v]) => v.authOpen).map(([k]) => k) };
+  }
+
+  /** Gesamtsicherung des bisherigen Servers einspielen (nur frischer StackPilot); danach Neustart. */
+  async importBackup({ archive, passphrase }) {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    const engine = this.engine?.();
+    return importArchive({
+      archive, passphrase, roots: this.platform.roots, appRoot: this.appRoot(),
+      stateDir: engine.store.directory, current: engine.current(),
+    });
+  }
+
+  /** Authentik aus den (übernommenen) Identitätsdaten als App sp-identity starten. */
+  async ensureIdentity() {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    const engine = this.engine?.();
+    const plan = engine?.current()?.plan;
+    const rootId = plan?.rootId || plan?.id;
+    const record = rootId && this.vault().get(`identity-preparation:${rootId}`);
+    if (!record?.directory) throw userFacing("Keine Identitätsdaten vorhanden (Sicherung mit eingerichteter Anmeldung übernehmen).");
+    const stateHost = this.platform.env.STACKPILOT_STATE_HOST_DIR;
+    if (!stateHost || !rootAllowed(stateHost)) throw userFacing("STACKPILOT_STATE_HOST_DIR fehlt (Host-Pfad von StackPilots Zustand).");
+    const rel = path.relative(engine.store.directory, record.directory);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) throw userFacing("Identitätsdaten liegen nicht im Zustand von StackPilot.");
+    const compose = identityAppCompose(await readIdentityCompose(record.directory), { hostDir: path.posix.join(stateHost, rel) });
+    const apps = this.platform.apps();
+    const reasons = await apps.validate(IDENTITY_APP, compose);
+    if (reasons.length) throw userFacing(`Identitäts-App abgelehnt: ${reasons.join("; ")}`);
+    const app = (await apps.get(IDENTITY_APP)) ? await apps.update(IDENTITY_APP, compose) : await apps.create(IDENTITY_APP, compose);
+    return { app, ports: identityPorts(compose) };
   }
 }

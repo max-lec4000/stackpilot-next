@@ -41,7 +41,8 @@ export function TrueNas() {
     [setup, setSetup] = useState<Setup | null>(null),
     [form, setForm] = useState({ profileId: "", bind: "", webPort: "18180", downloads: "" }),
     [hostname, setHostname] = useState(""),
-    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt">(""),
+    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt" | "import" | "identity">(""),
+    [importForm, setImportForm] = useState({ archive: "", passphrase: "" }),
     [adoption, setAdoption] = useState<Adoption | null>(null),
     [checks, setChecks] = useState<Check[]>([]);
   const { busy, error, notice, setError, run } = useAction();
@@ -187,6 +188,57 @@ export function TrueNas() {
             </li>
           ))}
         </ul>
+      )}
+
+      <h4>Umzug aus einer Gesamtsicherung</h4>
+      {adoption && !adoption.current && (
+        <>
+          <p className="muted">
+            Nur für einen frischen StackPilot: Die Gesamtsicherung des bisherigen Servers (Datei <code>*.spstack</code> in einem
+            freigegebenen Ordner) bringt Tresor, Plan, Zuschauer und Anmeldedaten mit. StackPilot startet danach neu.
+          </p>
+          <div className="truenas-form">
+            <label className="person-field">
+              Sicherungsdatei
+              <input value={importForm.archive} placeholder="/mnt/<Pool>/…/stackpilot-sicherung-….spstack"
+                onChange={(e) => setImportForm({ ...importForm, archive: e.target.value })} />
+            </label>
+            <label className="person-field">
+              Passwort der Sicherung
+              <input type="password" autoComplete="off" value={importForm.passphrase}
+                onChange={(e) => setImportForm({ ...importForm, passphrase: e.target.value })} />
+            </label>
+          </div>
+          {!confirm && <button disabled={!!busy || !importForm.archive || !importForm.passphrase} onClick={() => setConfirm("import")}>Sicherung übernehmen</button>}
+        </>
+      )}
+      {adoption?.current && <p className="muted">StackPilot hat bereits einen Plan – eine Übernahme überschreibt ihn nicht.</p>}
+      {confirm === "import" && (
+        <ConfirmBar label="Sicherung übernehmen" busy={busy === "import"} busyLabel="Wird geprüft und entpackt …" onCancel={() => setConfirm("")}
+          onOk={() => run("import", async () => {
+            await action("/api/truenas/import", { confirmation: "OK", ...importForm });
+            setImportForm({ archive: "", passphrase: "" });
+            setConfirm("");
+            return "Sicherung entpackt. StackPilot startet neu und übernimmt den Zustand – danach mit den Zugangsdaten des bisherigen Servers anmelden.";
+          })}>
+          <p>Der bisherige (leere) Zustand dieses StackPilot bleibt als „vorher-import-…“ erhalten.</p>
+        </ConfirmBar>
+      )}
+      {adoption?.current && !confirm && (
+        <p>
+          <button disabled={!!busy} onClick={() => setConfirm("identity")}>Anmeldung (Authentik) starten</button>
+        </p>
+      )}
+      {confirm === "identity" && (
+        <ConfirmBar label="Anmeldung starten" busy={busy === "identity"} busyLabel="Wird gestartet …" onCancel={() => setConfirm("")}
+          onOk={() => run("identity", async () => {
+            await action("/api/truenas/identity", { confirmation: "OK" });
+            setConfirm("");
+            await load();
+            return "Authentik läuft als App „sp-identity“ mit den übernommenen Daten.";
+          })}>
+          <p>StackPilot startet Authentik, Datenbank und Anmelde-Gateway aus den übernommenen Daten als eigene App.</p>
+        </ConfirmBar>
       )}
 
       <h4>HexOS-Apps übernehmen</h4>

@@ -20,6 +20,10 @@
   installierten Apps um (Ports, API-Schlüssel der ARR-Apps, Zugangsdaten aus
   der Sicherung bleiben) und spricht sie direkt an. Apps ohne Anmeldung werden
   gemeldet. Rechte für eine Couchdeck-App am Bildschirm des NAS.
+- Umzug aus einer Gesamtsicherung: ein frischer StackPilot auf TrueNAS übernimmt
+  den kompletten Stand des bisherigen Servers (Tresor, Plan, Zuschauer,
+  Anmeldedaten) und startet Authentik aus den gesicherten Daten als eigene App.
+  Skript zum Übernehmen der Jellyfin-/Seerr-Daten in die HexOS-Apps.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

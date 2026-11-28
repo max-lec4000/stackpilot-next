@@ -1,4 +1,4 @@
-# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 3)
+# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 4)
 
 Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (`install.sh`, nativ oder
 `--container`) bleibt unverändert; diese Betriebsart ist nur aktiv mit `STACKPILOT_PLATFORM=truenas`.
@@ -42,6 +42,23 @@ Heimnetz-Adresse des NAS. Docker-Aufträge lehnt StackPilot in dieser Betriebsar
 Apps, die ohne Anmeldung erreichbar sind (Katalog-ARR), werden gemeldet. Couchdeck darf als `sp-couchdeck`
 Bildschirm, Eingabegeräte und Ton bekommen (`/run/udev` nur lesend).
 
+## Umzug aus einer Gesamtsicherung (Etappe 4)
+
+Nur für einen frischen StackPilot (ohne abgeschlossenen Plan):
+1. **Sicherung übernehmen:** `*.spstack` des bisherigen Servers in einen freigegebenen Ordner legen, Pfad und
+   Passwort der Sicherung eingeben. StackPilot prüft und entpackt sie neben seinen App-Ordner und startet neu.
+   Beim Start setzt er den Zustand aus der Sicherung ein (Tresor mit Hauptschlüssel, Plan, Zuschauer,
+   Authentik-Daten); der bisherige Zustand bleibt als `vorher-import-…` erhalten. Pfade der Identitätsdaten werden
+   auf diesen Server umgeschrieben.
+2. **Anmeldung (Authentik) starten:** `sp-identity` aus den übernommenen Daten (absolute Pfade, Benutzer 568,
+   gleiches internes Netz und Gateway). Benötigt `STACKPILOT_STATE_HOST_DIR` (Host-Pfad von `/state`).
+3. **Auf HexOS-Apps umstellen** (Etappe 3), **VPN-App einrichten** (Etappe 2).
+4. Daten von Jellyfin/Seerr in die HexOS-Apps: `scripts/truenas/migrate-app-data.sh` als root auf dem NAS
+   (App stoppen, Schnappschuss, Inhalt ersetzen, Besitz 568, Jellyfin-Bibliotheken auf /movies, /shows, /music).
+
+Bekannte Grenze: Funktionen, die bisher Befehle im Authentik-Container ausführen (Authentik-Sicherung,
+Abmelde-Rückkanal, einzelne Zuschauer-Aktionen), sind in dieser Betriebsart noch nicht umgestellt.
+
 ## Abbild und App
 
 ```bash
@@ -55,12 +72,12 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
 - Einheitstests: `npm test` (enthält `apps/server/truenas/*.test.js`).
 - Integration (nur auf einem Test-TrueNAS): `docker exec <container> node scripts/truenas/integration.mjs`
   , `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
-  und `integration-adopt.mjs` (Übernahme mit temporärem Zustand, Radarr direkt ansprechen)
+  , `integration-adopt.mjs` (Übernahme mit temporärem Zustand, Radarr direkt ansprechen)
+  und `integration-import.mjs` (Gesamtsicherung einspielen → Neustart → Authentik starten → HexOS-Übernahme)
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
 ## Noch offen (nächste Etappen)
 
-Wiederherstellung aus der Gesamtsicherung
-in HexOS-Apps, Identitäts-App mit absoluten Pfaden, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
+Authentik-Funktionen ohne Container-Befehle, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
 Updates von StackPilot als neues Abbild.

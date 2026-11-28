@@ -12,5 +12,14 @@ export function truenasRoutes({ truenas, setup }) {
     { method: "GET", path: "/api/truenas/adoption", guard: "session", handler: () => setup.adoptionPreview() },
     { method: "POST", path: "/api/truenas/adopt", guard: "ok", confirm: "Übernahme der HexOS-Apps mit OK bestätigen.",
       handler: ({ body }) => setup.adopt({ hostAddress: body.hostAddress }) },
+    { method: "POST", path: "/api/truenas/import", guard: "ok", confirm: "Übernahme der Sicherung mit OK bestätigen (StackPilot startet danach neu).",
+      handler: async ({ body }) => {
+        const r = await setup.importBackup({ archive: body.archive, passphrase: body.passphrase });
+        // Neustart durch TrueNAS (restart: unless-stopped); beim Start wird der Zustand eingesetzt
+        setTimeout(() => process.exit(0), 1500).unref?.();
+        return r;
+      } },
+    { method: "POST", path: "/api/truenas/identity", guard: "ok", confirm: "Identitäts-App mit OK starten.",
+      handler: () => setup.ensureIdentity() },
   ];
 }

@@ -23,6 +23,7 @@ services:
     environment:
       STACKPILOT_PLATFORM: truenas
       STACKPILOT_DATA_ROOTS: /mnt/<POOL>/Applications/stackpilot,/mnt/<POOL2>/Downloads
+      STACKPILOT_STATE_HOST_DIR: /mnt/<POOL>/Applications/stackpilot/state
       STACKPILOT_TAILSCALE_SOCKET: /mnt/<POOL>/Applications/stackpilot/tailscale/run/tailscaled.sock
     volumes:
       - /mnt/<POOL>/Applications/stackpilot/state:/state

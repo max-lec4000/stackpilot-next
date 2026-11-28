@@ -1,0 +1,43 @@
+// Identitäts-App (Authentik + Datenbank + Anmelde-Gateway) in der TrueNAS-Betriebsart (Phase A2, Etappe 4).
+// Die Dateien liegen wie bisher unter StackPilots Zustand (identity-secrets/<id>/: config, blueprints,
+// secrets, data, media, database). Die gespeicherte Compose-Beschreibung nutzt relative Pfade und die
+// Benutzer-ID des bisherigen Servers; für TrueNAS werden daraus absolute Host-Pfade und die ID von
+// StackPilot (568) – sonst bleibt alles gleich (gleiche Abbilder, gleiche Härtung, internes Netz).
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+export const IDENTITY_APP = "sp-identity";
+
+/**
+ * @param {object} compose   gespeicherte compose.json
+ * @param {string} hostDir   Host-Pfad von identity-secrets/<id> (z. B. /mnt/fast/Applications/stackpilot/state/identity-secrets/<id>)
+ */
+export function identityAppCompose(compose, { hostDir, uid = 568, gid = 568 }) {
+  if (!compose?.services) throw Error("Identitäts-Beschreibung fehlt.");
+  if (typeof hostDir !== "string" || !hostDir.startsWith("/mnt/")) throw Error("Host-Pfad der Identitätsdaten fehlt.");
+  const abs = (v) => {
+    const [src, ...rest] = String(v).split(":");
+    if (!src.startsWith("./")) return v;
+    return [path.posix.join(hostDir, src.slice(2)), ...rest].join(":");
+  };
+  const out = { services: {}, networks: compose.networks };
+  for (const [name, svc] of Object.entries(compose.services)) {
+    const s = structuredClone(svc);
+    if (s.user) s.user = `${uid}:${gid}`;
+    if (s.volumes) s.volumes = s.volumes.map(abs);
+    if (s.tmpfs) s.tmpfs = s.tmpfs.map((t) => t.replace(/uid=\d+/, `uid=${uid}`).replace(/gid=\d+/, `gid=${gid}`));
+    out.services[name] = s;
+  }
+  return out;
+}
+
+/** Ports des Gateways (Anmeldung, Verwaltung) aus der Beschreibung – beide nur auf 127.0.0.1. */
+export function identityPorts(compose) {
+  const ports = compose?.services?.gateway?.ports || [];
+  const parse = (p) => Number(String(p).split(":")[1]);
+  return { gateway: parse(ports[0]), admin: parse(ports[1]) };
+}
+
+export async function readIdentityCompose(directory) {
+  return JSON.parse(await readFile(path.join(directory, "compose.json"), "utf8"));
+}

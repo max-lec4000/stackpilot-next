@@ -234,3 +234,7 @@
 .couchdeck-jam-queue .couchdeck-actions { display: inline-flex; margin: 0 0 0 0.5rem; }
 .couchdeck-jam-libs { border: 1px solid var(--border); border-radius: 10px; padding: 0.5rem 0.75rem; display: grid; gap: 0.3rem; margin-top: 0.6rem; }
 @media (max-width: 640px) { .couchdeck-jam-grid { grid-template-columns: 1fr; } }
+
+/* TrueNAS/HexOS (Phase A2) */
+.truenas-form { display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+.truenas h4 { margin: 1rem 0 0.4rem; }

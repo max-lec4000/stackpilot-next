@@ -1,6 +1,13 @@
-// System → TrueNAS/HexOS (Phase A2): Anbindung, Apps und eigenes Tailscale-Gerät anzeigen.
-export function truenasRoutes({ truenas }) {
+// System → TrueNAS/HexOS (Phase A2): Anbindung, eigene Apps (VPN, Tailscale) einrichten und prüfen.
+export function truenasRoutes({ truenas, setup }) {
   return [
     { method: "GET", path: "/api/truenas/status", guard: "session", handler: () => truenas.status() },
+    { method: "GET", path: "/api/truenas/setup", guard: "session", handler: () => setup.overview() },
+    { method: "POST", path: "/api/truenas/vpn", guard: "ok", confirm: "VPN-App mit OK einrichten.",
+      handler: ({ body }) => setup.ensureVpn({ profileId: body.profileId, bind: body.bind, webPort: Number(body.webPort) || 18180, downloads: body.downloads }) },
+    { method: "POST", path: "/api/truenas/vpn/check", guard: "ok", confirm: "Prüfung mit OK starten (unterbricht den Tunnel kurz).",
+      handler: async ({ body }) => ({ checks: [await setup.checkVpn("identity"), ...(body.isolation === false ? [] : [await setup.checkVpn("isolation")])] }) },
+    { method: "POST", path: "/api/truenas/tailscale", guard: "ok", confirm: "Tailscale-Gerät mit OK anlegen.",
+      handler: ({ body }) => setup.ensureTailscale({ hostname: body.hostname }) },
   ];
 }

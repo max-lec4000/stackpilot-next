@@ -9,7 +9,7 @@ const roots = ["/mnt/fast/Applications/stackpilot", "/mnt/tank/Downloads", "/mnt
 const dirs = {
   secrets: "/mnt/fast/Applications/stackpilot/vpn/secrets", config: "/mnt/fast/Applications/stackpilot/vpn/config",
   downloads: "/mnt/tank/Downloads/stackpilot", init: "/mnt/fast/Applications/stackpilot/vpn/init",
-  resolv: "/mnt/fast/Applications/stackpilot/vpn/resolv.conf",
+  resolv: "/mnt/fast/Applications/stackpilot/vpn/resolv.conf", probe: "/mnt/fast/Applications/stackpilot/vpn/probe",
 };
 const one = (svc) => ({ services: { probe: { image: "busybox:1.36", ...svc } } });
 

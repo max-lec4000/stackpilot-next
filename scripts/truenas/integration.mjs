@@ -62,7 +62,7 @@ await check("Eigene App anlegen, neu starten, löschen", async () => {
 });
 await check("VPN-App-Beschreibung besteht die Prüfung", async () => {
   const compose = vpnCompose({ bind: process.env.STACKPILOT_TEST_BIND || "192.0.2.10", webPort: 18180, dirs: {
-    secrets: `${root}/vpn/secrets`, config: `${root}/vpn/config`, downloads: `${root}/vpn/downloads`, init: `${root}/vpn/init`, resolv: `${root}/vpn/resolv.conf` } });
+    secrets: `${root}/vpn/secrets`, config: `${root}/vpn/config`, downloads: `${root}/vpn/downloads`, init: `${root}/vpn/init`, resolv: `${root}/vpn/resolv.conf`, probe: `${root}/vpn/probe` } });
   const reasons = await apps.validate("sp-vpn", compose);
   assert(!reasons.length, reasons.join("; "));
   const other = await apps.validate("sp-andere", compose);

@@ -49,6 +49,7 @@ import { DockerGuardStatus, writeGuardRoots } from "./docker-guard-client.js";
 import { dockerGuardRoutes } from "./domains/system/docker-guard.routes.js";
 import { truenasRoutes } from "./domains/system/truenas.routes.js";
 import { TrueNasPlatform } from "./truenas/platform.js";
+import { TrueNasSetup } from "./truenas/setup.js";
 import { AppUpdates } from "./app-updates.js";
 import { ContainerMaintenance } from "./container-maintenance.js";
 import { JellyfinMaintenance } from "./identity/jellyfin-maintenance.js";
@@ -261,7 +262,7 @@ export function inventoryMiddleware(options = {}) {
   const routes = new RouteRegistry()
     .add(updateRoutes({ serviceUpdates, containerMaintenance, couchdeck, updateWindow }))
     .add(dockerGuardRoutes({ dockerGuard }))
-    .add(truenasRoutes({ truenas }))
+    .add(truenasRoutes({ truenas, setup: new TrueNasSetup({ platform: truenas, vault: () => installer().vault }) }))
     .add(storageRoutes({ storageOverview: new StorageOverview(hub), libraryCare: new LibraryCare(hub) }))
     .add(stackBackupRoutes({ stackBackup, stackRestore }))
     .add(vpnRoutes({ vault: () => installer().vault, youtubeVpn, vpnSwitch, completedPlan }))

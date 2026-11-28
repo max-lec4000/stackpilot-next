@@ -110,15 +110,20 @@ test("TrueNAS-Apps: Zusammenfassung ohne Geheimnisse", () => {
   assert.deepEqual(discoverMediaApps([s]).radarr, { kind: "arr", state: "RUNNING", url: "http://127.0.0.1:30025", configDirs: ["/mnt/fast/Applications/radarr/config"] });
 });
 
-test("VPN-App: Port innen = außen, Secret-Dateien, Start wartet auf Tunnel", () => {
+test("VPN-App: Port innen = außen, Profil als Datei, Prüfdienst nur auf 127.0.0.1", () => {
   const c = vpnCompose({ bind: "192.0.2.10", webPort: 18180, dirs: {
-    secrets: "/mnt/a/b/s", config: "/mnt/a/b/c", downloads: "/mnt/a/b/d", init: "/mnt/a/b/i", resolv: "/mnt/a/b/r" } });
-  assert.deepEqual(c.services.gluetun.ports, ["192.0.2.10:18180:18180"]);
+    secrets: "/mnt/a/b/s", config: "/mnt/a/b/c", downloads: "/mnt/a/b/d", init: "/mnt/a/b/i", resolv: "/mnt/a/b/r", probe: "/mnt/a/b/p" } });
+  assert.deepEqual(c.services.gluetun.ports, ["192.0.2.10:18180:18180", "127.0.0.1:18181:18181"]);
   assert.equal(c.services.qbittorrent.environment.WEBUI_PORT, "18180");
-  assert.equal(c.services.gluetun.environment.FIREWALL_INPUT_PORTS, "18180");
-  assert.equal(JSON.stringify(c).includes("WIREGUARD_PRIVATE_KEY\""), false);
+  assert.equal(c.services.gluetun.environment.FIREWALL_INPUT_PORTS, "18180,18181");
+  assert.equal(c.services.gluetun.environment.VPN_SERVICE_PROVIDER, "custom");
+  assert.ok(c.services.gluetun.volumes.includes("/mnt/a/b/s/wg0.conf:/gluetun/wireguard/wg0.conf:ro"));
+  assert.equal(JSON.stringify(c).includes("PrivateKey"), false);
   assert.ok(c.services.qbittorrent.volumes.includes("/mnt/a/b/i:/custom-cont-init.d:ro"));
+  assert.equal(c.services["vpn-probe"].network_mode, "service:gluetun");
+  assert.deepEqual(c.services["vpn-probe"].cap_drop, ["ALL"]);
   assert.throws(() => vpnCompose({ bind: "0.0.0.0x", webPort: 18180, dirs: {} }), /Adresse/);
+  assert.throws(() => vpnCompose({ bind: "192.0.2.10", webPort: 18180, probePort: 18180, dirs: {} }), /Prüfport/);
 });
 
 test("VPN-App: qBittorrent an tun0 binden, ohne den Rest zu ändern", () => {

@@ -84,6 +84,8 @@ export class TailscaleLocalApi {
       dnsName: (s.Self?.DNSName || "").replace(/\.$/, "") || null,
       online: !!s.Self?.Online,
       ips: s.Self?.TailscaleIPs || [],
+      // Anmeldelink, solange das Gerät noch nicht im Tailnet ist (kein Geheimnis: nur der Besitzer kann ihn bestätigen)
+      authUrl: s.BackendState === "NeedsLogin" ? s.AuthURL || null : null,
     };
   }
   async serve() {

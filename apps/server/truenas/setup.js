@@ -1,0 +1,136 @@
+// Einrichtung in der Betriebsart „truenas“ (Phase A2, Etappe 2): StackPilot legt seine eigenen Apps an.
+// Die Datenordner sind in StackPilots eigener App unter demselben Pfad eingebunden wie auf dem NAS
+// (/mnt/<pool>/…), damit die Dateien, die StackPilot hier schreibt, genau dort liegen, wo die neue App sie
+// einbindet. Geheimnisse (WireGuard, Prüfschlüssel) kommen aus dem Tresor und landen nur in Dateien
+// mit Rechten 0600 – nie in der App-Konfiguration von TrueNAS.
+import { mkdir, writeFile, rename, chmod, readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { VPN_APP, vpnCompose, WAIT_FOR_TUNNEL, RESOLV_CONF, bindQbittorrentToTunnel } from "./vpn-app.js";
+import { VPN_PROBE_SERVER } from "./vpn-probe-server.js";
+import { TAILSCALE_APP, tailscaleCompose, passwdWithOperator } from "./tailscale.js";
+import { gluetunAuth } from "../vpn-switch.js";
+import { listVpnProfiles } from "../vpn.js";
+import { rootAllowed } from "./compose-policy.js";
+
+const userFacing = (m) => Object.assign(Error(m), { userFacing: true });
+
+// Minimales /etc/passwd für das Tailscale-Abbild (Alpine), ergänzt um den Operator.
+const ALPINE_PASSWD = "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n";
+
+async function atomic(file, text, mode) {
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, text, { mode, flag: "wx" });
+  await chmod(tmp, mode);
+  await rename(tmp, file);
+}
+const inside = (p, roots) => roots.some((r) => p === r || p.startsWith(r + "/"));
+
+export class TrueNasSetup {
+  /**
+   * @param {object} o
+   * @param {import("./platform.js").TrueNasPlatform} o.platform
+   * @param {() => any} o.vault   liefert StackPilots Tresor
+   * @param {typeof fetch} [o.fetch]
+   */
+  constructor({ platform, vault, fetch: f = globalThis.fetch, local = (p) => p }) {
+    // local: Host-Pfad → Pfad im StackPilot-Container (gleich, da gleich eingebunden; Tests mappen auf tmp)
+    this.platform = platform; this.vault = vault; this.fetch = f; this.local = local;
+  }
+
+  /** Eigener App-Ordner: erster freigegebener Datenordner (z. B. /mnt/fast/Applications/stackpilot). */
+  appRoot() {
+    const root = this.platform.roots[0];
+    if (!root || !rootAllowed(root)) throw userFacing("Kein gültiger Datenordner für StackPilots Apps (STACKPILOT_DATA_ROOTS).");
+    return root;
+  }
+
+  vpnDirs(downloads) {
+    const base = path.join(this.appRoot(), "vpn");
+    return {
+      secrets: path.join(base, "secrets"), config: path.join(base, "config"), init: path.join(base, "init"),
+      probe: path.join(base, "probe"), resolv: path.join(base, "resolv.conf"), downloads,
+    };
+  }
+
+  async overview() {
+    const apps = this.platform.enabled ? await this.platform.apps().list().catch(() => []) : [];
+    const find = (n) => apps.find((a) => a.name === n) || null;
+    return {
+      appRoot: this.platform.roots[0] || null,
+      roots: this.platform.roots,
+      profiles: listVpnProfiles(this.vault(), null).map(({ id, name, endpoint }) => ({ id, name, endpoint })),
+      vpn: find(VPN_APP),
+      tailscale: find(TAILSCALE_APP),
+      settings: this.vault().get("truenas:vpn-settings") || null,
+    };
+  }
+
+  /** VPN-App anlegen oder auf ein anderes Profil umstellen. */
+  async ensureVpn({ profileId, bind, webPort = 18180, downloads }) {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    if (typeof profileId !== "string" || !/^[0-9a-f-]{36}$/.test(profileId)) throw userFacing("Unbekanntes VPN-Profil.");
+    const profile = this.vault().get(`vpn-profile:${profileId}`);
+    if (!profile?.config || !profile.controlKey) throw userFacing("VPN-Profil fehlt im Tresor.");
+    if (typeof downloads !== "string" || !rootAllowed(downloads) || !inside(downloads, this.platform.roots))
+      throw userFacing("Download-Ordner muss in einem freigegebenen Datenordner liegen.");
+    const dirs = this.vpnDirs(downloads);
+    const compose = vpnCompose({ bind, webPort, dirs });
+    const apps = this.platform.apps();
+    const reasons = await apps.validate(VPN_APP, compose);
+    if (reasons.length) throw userFacing(`VPN-App abgelehnt: ${reasons.join("; ")}`);
+    const L = this.local;
+    for (const d of [dirs.secrets, dirs.config, dirs.init, dirs.probe, downloads]) await mkdir(L(d), { recursive: true, mode: 0o750 });
+    await chmod(L(dirs.secrets), 0o700);
+    await atomic(L(path.join(dirs.secrets, "wg0.conf")), profile.config, 0o600);
+    await atomic(L(path.join(dirs.secrets, "auth.toml")), gluetunAuth(profile), 0o600);
+    await atomic(L(path.join(dirs.secrets, "control_key")), profile.controlKey + "\n", 0o600);
+    await atomic(L(dirs.resolv), RESOLV_CONF, 0o644);
+    await atomic(L(path.join(dirs.init, "10-stackpilot-wait-tunnel")), WAIT_FOR_TUNNEL, 0o755);
+    await atomic(L(path.join(dirs.probe, "vpn-probe.mjs")), VPN_PROBE_SERVER, 0o644);
+    // qBittorrent fest an tun0 binden (bestehende Einstellungen bleiben)
+    const qconf = L(path.join(dirs.config, "qBittorrent", "qBittorrent.conf"));
+    await mkdir(path.dirname(qconf), { recursive: true, mode: 0o750 });
+    const before = await readFile(qconf, "utf8").catch(() => "");
+    await atomic(qconf, bindQbittorrentToTunnel(before), 0o640);
+    const exists = await apps.get(VPN_APP);
+    const app = exists ? await apps.update(VPN_APP, compose) : await apps.create(VPN_APP, compose);
+    this.vault().set("truenas:vpn-settings", { profileId, bind, webPort, probePort: webPort + 1, downloads });
+    return app;
+  }
+
+  /** Mullvad-Ausgang und Ausfallsperre über den Prüfdienst im Tunnelnetz. */
+  async checkVpn(action) {
+    if (!["identity", "isolation"].includes(action)) throw userFacing("Unbekannte Prüfung.");
+    const s = this.vault().get("truenas:vpn-settings");
+    if (!s) throw userFacing("VPN-App ist noch nicht eingerichtet.");
+    const key = this.vault().get(`vpn-profile:${s.profileId}`)?.controlKey;
+    if (!key) throw userFacing("VPN-Profil fehlt im Tresor.");
+    let r;
+    try {
+      r = await this.fetch(`http://127.0.0.1:${s.probePort}/${action}`, {
+        method: "POST", headers: { "X-StackPilot-Key": key }, signal: AbortSignal.timeout(90000) });
+    } catch {
+      return { action, passed: false, reason: "Prüfdienst nicht erreichbar (VPN-App startet noch oder Tunnel fehlt)." };
+    }
+    const j = r.ok ? await r.json().catch(() => ({})) : {};
+    return { action, passed: j.passed === true, reason: j.passed ? null : (j.error || `Antwort ${r.status}`) };
+  }
+
+  /** Eigenes Tailscale-Gerät anlegen. Anmeldung danach über den Link aus dem Status. */
+  async ensureTailscale({ hostname }) {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    const base = path.join(this.appRoot(), "tailscale");
+    const dirs = { state: path.join(base, "state"), socket: path.join(base, "run"), passwd: path.join(base, "passwd") };
+    const compose = tailscaleCompose({ hostname, dirs });
+    const apps = this.platform.apps();
+    const reasons = await apps.validate(TAILSCALE_APP, compose);
+    if (reasons.length) throw userFacing(`Tailscale-App abgelehnt: ${reasons.join("; ")}`);
+    await mkdir(this.local(dirs.state), { recursive: true, mode: 0o700 });
+    await mkdir(this.local(dirs.socket), { recursive: true, mode: 0o755 });
+    await atomic(this.local(dirs.passwd), passwdWithOperator(ALPINE_PASSWD), 0o644);
+    const exists = await apps.get(TAILSCALE_APP);
+    if (exists) return exists; // Name/Zustand nicht still überschreiben
+    return apps.create(TAILSCALE_APP, compose);
+  }
+}

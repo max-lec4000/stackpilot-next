@@ -1,11 +1,12 @@
 // VPN-App für TrueNAS/HexOS (Phase A2): Gluetun (Mullvad, WireGuard) + qBittorrent im Netz von Gluetun.
 // Lehren aus der Machbarkeitsprobe P2 (Hexmax, 27.11.2026):
-//  - Schlüssel und Adresse als Secret-Dateien (WIREGUARD_*_SECRETFILE), nie in der App-Konfiguration;
+//  - WireGuard-Datei des Tresor-Profils als eingebundene Datei, nie in der App-Konfiguration;
 //  - Weboberflächen-Port innen = außen, sonst antwortet qBittorrent mit 401 (Host-/CSRF-Prüfung);
 //  - beim Hochfahren des NAS gilt depends_on nicht: qBittorrent startete 0,6 s nach Gluetun. Deshalb
 //    wartet ein Start-Skript auf tun0, und qBittorrent ist zusätzlich fest an tun0 gebunden;
 //  - wird Gluetun allein neu erstellt, bleibt qBittorrent ohne Netz (sicher, kommt aber nicht zurück):
-//    VpnWatchdog startet dann die ganze App neu.
+//    VpnWatchdog startet dann die ganze App neu;
+//  - ohne `docker exec` prüft ein kleiner Dienst im Tunnelnetz Mullvad-Ausgang und Ausfallsperre.
 import { catalog } from "../catalog.js";
 
 export const VPN_APP = "sp-vpn";
@@ -22,17 +23,23 @@ echo "StackPilot: VPN-Tunnel tun0 vorhanden."
 `;
 
 /**
- * Compose-Beschreibung der VPN-App.
- * dirs: { secrets, config, downloads, init, resolv } – absolute Host-Pfade unter /mnt/<pool>/…
+ * Compose-Beschreibung der VPN-App. Das VPN-Profil kommt wie bisher aus StackPilots Tresor
+ * (WireGuard-Datei eines bestimmten Mullvad-Servers → Gluetun „custom“).
+ * dirs: { secrets, config, downloads, init, resolv, probe } – absolute Host-Pfade unter /mnt/<pool>/…
+ *   secrets: wg0.conf, auth.toml (Rolle für den Prüfdienst), control_key
  */
-export function vpnCompose({ bind, webPort, dirs, uid = 568, gid = 568, cities = [], images = {} }) {
+export function vpnCompose({ bind, webPort, probePort = webPort + 1, dirs, uid = 568, gid = 568, images = {} }) {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(bind || "")) throw Error("VPN-App: feste Heimnetz-Adresse fehlt.");
-  if (!Number.isInteger(webPort) || webPort < 1024 || webPort > 65535) throw Error("VPN-App: ungültiger Port.");
-  for (const k of ["secrets", "config", "downloads", "init", "resolv"])
+  for (const p of [webPort, probePort])
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) throw Error("VPN-App: ungültiger Port.");
+  if (webPort === probePort) throw Error("VPN-App: Prüfport muss sich vom Webport unterscheiden.");
+  for (const k of ["secrets", "config", "downloads", "init", "resolv", "probe"])
     if (typeof dirs?.[k] !== "string" || !dirs[k].startsWith("/mnt/")) throw Error(`VPN-App: Pfad ${k} fehlt.`);
   const gluetun = images.gluetun || catalog.services.Gluetun.image;
   const qbit = images.qbittorrent || catalog.services.qBittorrent.image;
+  const node = images.probe || catalog.services.ApiRelay.image;
   const noProxy = { HTTP_PROXY: "", HTTPS_PROXY: "", ALL_PROXY: "", http_proxy: "", https_proxy: "", all_proxy: "" };
+  const labels = (role) => ({ "io.stackpilot.managed": "true", "io.stackpilot.role": role });
   return {
     services: {
       gluetun: {
@@ -42,23 +49,24 @@ export function vpnCompose({ bind, webPort, dirs, uid = 568, gid = 568, cities =
         devices: ["/dev/net/tun:/dev/net/tun"],
         security_opt: ["no-new-privileges:true"],
         sysctls: { "net.ipv6.conf.all.disable_ipv6": "1" },
-        ports: [`${bind}:${webPort}:${webPort}`],
-        volumes: [`${dirs.secrets}:/run/secrets:ro`],
+        ports: [`${bind}:${webPort}:${webPort}`, `127.0.0.1:${probePort}:${probePort}`],
+        volumes: [
+          `${dirs.secrets}/wg0.conf:/gluetun/wireguard/wg0.conf:ro`,
+          `${dirs.secrets}/auth.toml:/gluetun/auth/config.toml:ro`,
+        ],
         environment: {
-          VPN_SERVICE_PROVIDER: "mullvad",
+          VPN_SERVICE_PROVIDER: "custom",
           VPN_TYPE: "wireguard",
-          WIREGUARD_PRIVATE_KEY_SECRETFILE: "/run/secrets/wireguard_private_key",
-          WIREGUARD_ADDRESSES_SECRETFILE: "/run/secrets/wireguard_addresses",
-          ...(cities.length ? { SERVER_CITIES: cities.join(",") } : {}),
+          VPN_INTERFACE: "tun0",
           WIREGUARD_IMPLEMENTATION: "userspace",
           FIREWALL: "on",
-          FIREWALL_INPUT_PORTS: String(webPort),
+          FIREWALL_INPUT_PORTS: `${webPort},${probePort}`,
           HTTP_CONTROL_SERVER_ADDRESS: "127.0.0.1:8000",
           UPDATER_PERIOD: "0",
           TZ: "Europe/Vienna",
           ...noProxy,
         },
-        labels: { "io.stackpilot.managed": "true", "io.stackpilot.role": "vpn" },
+        labels: labels("vpn"),
       },
       qbittorrent: {
         image: qbit,
@@ -75,7 +83,25 @@ export function vpnCompose({ bind, webPort, dirs, uid = 568, gid = 568, cities =
           `${dirs.resolv}:/etc/resolv.conf:ro`,
           `${dirs.init}:/custom-cont-init.d:ro`,
         ],
-        labels: { "io.stackpilot.managed": "true", "io.stackpilot.role": "download" },
+        labels: labels("download"),
+      },
+      "vpn-probe": {
+        image: node,
+        restart: "unless-stopped",
+        network_mode: "service:gluetun",
+        depends_on: { gluetun: { condition: "service_started" } },
+        user: `${uid}:${gid}`,
+        read_only: true,
+        cap_drop: ["ALL"],
+        security_opt: ["no-new-privileges:true"],
+        command: ["node", "/stackpilot/vpn-probe.mjs"],
+        environment: { PROBE_PORT: String(probePort), ...noProxy },
+        volumes: [
+          `${dirs.probe}:/stackpilot:ro`,
+          `${dirs.secrets}/control_key:/run/stackpilot/control_key:ro`,
+          `${dirs.resolv}:/etc/resolv.conf:ro`,
+        ],
+        labels: labels("vpn-probe"),
       },
     },
   };

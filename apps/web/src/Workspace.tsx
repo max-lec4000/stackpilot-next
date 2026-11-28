@@ -6,6 +6,7 @@ import { IdentityBackups } from "./IdentityBackups";
 import { Disclosure } from "./ui";
 import { ServiceUpdates } from "./ServiceUpdates";
 import { DockerGuard } from "./DockerGuard";
+import { TrueNas } from "./TrueNas";
 import { StackBackupPanel } from "./StackBackupPanel";
 import { StackRestorePanel } from "./StackRestorePanel";
 import { UpdateWindowPanel } from "./UpdateWindowPanel";
@@ -86,6 +87,9 @@ export function Workspace({
         </Disclosure>
         <Disclosure title="Docker-Wächter">
           <DockerGuard />
+        </Disclosure>
+        <Disclosure title="TrueNAS / HexOS">
+          <TrueNas />
         </Disclosure>
         <Disclosure title="Container-Updates und Rückkehr">
           <UpdateWindowPanel />

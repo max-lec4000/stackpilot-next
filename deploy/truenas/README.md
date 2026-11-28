@@ -1,4 +1,4 @@
-# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappe 1)
+# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 und 2)
 
 Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (`install.sh`, nativ oder
 `--container`) bleibt unverändert; diese Betriebsart ist nur aktiv mit `STACKPILOT_PLATFORM=truenas`.
@@ -23,6 +23,15 @@ Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (
   offene Anmeldung (Katalog-ARR startet ohne) wird erkannt.
 - **Status**: `GET /api/truenas/status` (angemeldet) – Verbindung, Apps, Medien-Apps, Tailscale-Gerät.
 
+## Einrichtung (Etappe 2)
+
+System → Sicherungen & Updates → **TrueNAS / HexOS** (nur in dieser Betriebsart):
+- **VPN-App einrichten:** Profil aus dem Tresor (Zugriff → VPN), Heimnetz-Adresse des NAS, Port, Download-Ordner.
+  StackPilot schreibt `wg0.conf`, Prüfschlüssel, Start-Skript und qBittorrent-Bindung (0600 bzw. 0644) in seinen
+  App-Ordner und legt `sp-vpn` an (Gluetun, qBittorrent, Prüfdienst).
+- **VPN prüfen:** Mullvad-Ausgang und Ausfallsperre über den Prüfdienst im Tunnelnetz (nur 127.0.0.1, mit Schlüssel).
+- **Tailscale-Gerät anlegen:** `sp-tailscale` mit Operator-Recht für StackPilot; Anmeldelink erscheint in der Kachel.
+
 ## Abbild und App
 
 ```bash
@@ -35,11 +44,12 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
 
 - Einheitstests: `npm test` (enthält `apps/server/truenas/*.test.js`).
 - Integration (nur auf einem Test-TrueNAS): `docker exec <container> node scripts/truenas/integration.mjs`
+  und `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
 ## Noch offen (nächste Etappen)
 
-Einrichtung über die Oberfläche (Schlüssel, Ordner, VPN-Profil), Wiederherstellung aus der Gesamtsicherung
+Adapter der Dienste auf die HexOS-Apps umstellen, Wiederherstellung aus der Gesamtsicherung
 in HexOS-Apps, Identitäts-App mit absoluten Pfaden, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
 Updates von StackPilot als neues Abbild.

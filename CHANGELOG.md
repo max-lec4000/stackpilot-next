@@ -13,6 +13,9 @@
 - VPN-App mit doppelter Absicherung: qBittorrent wartet auf den Tunnel und
   ist fest an ihn gebunden; wird Gluetun allein neu erstellt, startet
   StackPilot die App neu. Eigenes Tailscale-Gerät mit Serve-Steuerung.
+- Einrichtung in der Oberfläche (System → Sicherungen & Updates → TrueNAS /
+  HexOS): VPN-App aus einem Tresor-Profil anlegen und mit Mullvad-Ausgang und
+  Ausfallsperre prüfen; eigenes Tailscale-Gerät anlegen (mit Anmeldelink).
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

@@ -40,16 +40,21 @@ export class TrueNasPlatform {
     this.WebSocket = WebSocket;
     this.tailscale = tailscale || new TailscaleLocalApi(env.STACKPILOT_TAILSCALE_SOCKET || "/run/tailscale-sp/tailscaled.sock");
     this.client = null;
-    this.apps = null;
+    this.manager = null;
     this.timer = null;
   }
 
   #connect() {
     if (!this.client) {
       this.client = new TrueNasClient({ url: this.env.STACKPILOT_TRUENAS_URL || undefined, apiKey: this.readKey, WebSocket: this.WebSocket });
-      this.apps = new TrueNasApps(this.client, (name) => policyFor(name, this.roots));
+      this.manager = new TrueNasApps(this.client, (name) => policyFor(name, this.roots));
     }
-    return this.apps;
+    return this.manager;
+  }
+
+  /** App-Verwaltung (eigene Apps nur mit Präfix sp-). */
+  apps() {
+    return this.#connect();
   }
 
   /** Status für die Oberfläche – ohne Schlüssel und ohne Konfiguration fremder Apps. */

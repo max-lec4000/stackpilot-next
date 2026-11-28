@@ -125,6 +125,8 @@ Der Import **kopiert** deshalb (keine Hardlinks über Datasets). StackPilot rich
 - Beim Start prüft StackPilot das Zustandsformat (`state-schema.json`): älter → Umstellung nach einer Kopie der Datenbank,
   neuer (Rückkehr zu einer älteren Fassung) → StackPilot startet nicht und sagt warum.
 - Couchdeck wird vom selben Workflow gebaut, sobald `apps/couchdeck/deploy/truenas/Dockerfile` existiert (`…/couchdeck:stable`).
+- Integrationstest (Test-VM, App mit `ghcr.io/…/stackpilot:main`): `node scripts/truenas/integration-update.mjs` (Vorschau),
+  `… start` (einspielen), `… job` (Stand) – geprüft: neue Fassung erkannt, über TrueNAS eingespielt, danach bestätigt.
 
 **Rückfall – lokal gebautes Abbild** (z. B. Entwicklungsstand ohne Registry, `image: stackpilot:local`, `pull_policy: never`):
 - „installieren“ legt nur `state/update/request.json` mit dem Ziel-Commit ab; `scripts/truenas/update-stackpilot.sh` (root,

@@ -13,7 +13,7 @@ const manifestTypes = [
   "application/vnd.docker.distribution.manifest.v2+json",
 ];
 
-async function registryDigests(source) {
+export async function registryDigests(source) {
   const match = /^(docker\.io|ghcr\.io)\/([a-z0-9._/-]+):([a-zA-Z0-9._-]+)$/.exec(source);
   if (!match) throw Error("Unbekannte Image-Quelle.");
   const [, host, repository, tag] = match;

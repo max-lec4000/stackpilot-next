@@ -8,8 +8,9 @@
 # TrueNAS beliebige App-Beschreibungen (= Root). StackPilot prüft jede eigene Beschreibung vorher selbst.
 services:
   stackpilot:
-    image: stackpilot:local
-    pull_policy: never
+    # Fertiges Abbild aus dem Bau-Workflow (.github/workflows/images.yml). Nur :stable bekommt freigegebene Stände;
+    # HexOS/TrueNAS meldet neue Fassungen als „Update“ (von Hand oder Auto-Update mit einer Woche Verzögerung).
+    image: ghcr.io/<BESITZER>/stackpilot:stable
     restart: unless-stopped
     user: "568:568"
     read_only: true
@@ -25,8 +26,8 @@ services:
       STACKPILOT_DATA_ROOTS: /mnt/<POOL>/Applications/stackpilot,/mnt/<POOL2>/Downloads
       STACKPILOT_STATE_HOST_DIR: /mnt/<POOL>/Applications/stackpilot/state
       STACKPILOT_TAILSCALE_SOCKET: /mnt/<POOL>/Applications/stackpilot/tailscale/run/tailscaled.sock
-      # Update-Quelle (öffentliches Repository); gebaut und umgestellt wird vom Root-Skript scripts/truenas/update-stackpilot.sh
-      STACKPILOT_UPDATE_REPO: https://github.com/<BESITZER>/<REPOSITORY>.git
+      # Name dieser App in TrueNAS (StackPilot zeigt damit Updates an und kann sie anstoßen)
+      STACKPILOT_APP_NAME: sp-stackpilot
     volumes:
       - /mnt/<POOL>/Applications/stackpilot/state:/state
       - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro

@@ -5,6 +5,7 @@ import path from "node:path";
 import { inventoryMiddleware } from "./middleware.js";
 import { bindAddress, hostAllowed, isPlainLoopback, port } from "./access.js";
 import { applyPendingImport } from "./truenas/import.js";
+import { checkStateSchema } from "./state-schema.js";
 const root = fileURLToPath(new URL("../web/dist/", import.meta.url));
 try {
   await stat(path.join(root, "index.html"));
@@ -35,6 +36,14 @@ if (args.includes("--report")) {
 // TrueNAS-Betriebsart: vorgemerkte Übernahme einer Gesamtsicherung einsetzen, bevor der Zustand geöffnet wird
 if (process.env.STACKPILOT_PLATFORM === "truenas" && process.env.STACKPILOT_STATE_DIR)
   applyPendingImport(process.env.STACKPILOT_STATE_DIR, { log: console.log });
+// Zustandsformat prüfen (Updates über HexOS/TrueNAS spielen das neue Abbild ohne Vorabprüfung ein)
+try {
+  const schema = checkStateSchema(process.env.STACKPILOT_STATE_DIR || path.resolve(".stackpilot"));
+  if (schema.status === "migrated") console.log(`Zustandsformat ${schema.from} → ${schema.schema} umgestellt.`);
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
+}
 const api = inventoryMiddleware();
 const bind = bindAddress();
 const types = {

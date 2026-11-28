@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { action } from "./RetirementPanel";
 import { get } from "./ServerCheck";
 import { Problem } from "./Problem";
-type Preview = { ready: boolean; current: boolean; currentVersion?: string; nextVersion?: string; blockers: string[]; review: string };
+type Preview = { ready: boolean; current: boolean; currentVersion?: string; nextVersion?: string; blockers: string[]; review: string; hint?: string };
 type Job = { id: string; state: string; phase: string; message?: string; target?: string };
 const terminal = (state: string) => ["completed", "failed"].includes(state);
 function savedJob() {
@@ -41,6 +41,7 @@ export function ServiceUpdates() {
     {preview && <>
       <p>Installiert: {preview.currentVersion || "Nicht bestätigt"} · Ziel: {preview.nextVersion || "Nicht bestätigt"}</p>
       {preview.current && !preview.blockers.length && <p role="status">Der Quellstand ist bereits aktuell.</p>}
+      {preview.hint && <p className="muted">{preview.hint}</p>}
       {!!preview.blockers.length && <ul>{preview.blockers.map((item) => <li key={item}>{item}</li>)}</ul>}
       {preview.ready && !confirmed && <button className="primary" disabled={busy} onClick={() => setConfirmed(true)}>Version {preview.nextVersion} installieren …</button>}
       {preview.ready && confirmed && <ConfirmBar label="Update bestätigen" busy={busy} busyLabel="Wird gestartet …"

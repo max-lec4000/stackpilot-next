@@ -8,6 +8,7 @@ import { readFile, writeFile, mkdir, rename, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { registryDigests } from "./app-updates.js";
 
 const execute = promisify(execFile);
 const checksum = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -52,6 +53,10 @@ export class ServiceUpdates {
     this.updateDir = options.updateDir || path.join(this.env.STACKPILOT_STATE_DIR || "/state", "update");
     this.fetch = options.fetch || fetch;
     this.now = options.now || Date.now;
+    // TrueNAS-Apps (für den Weg über die Registry) und Name von StackPilots eigener App
+    this.apps = options.truenasApps || (() => null);
+    this.appName = this.env.STACKPILOT_APP_NAME || "sp-stackpilot";
+    this.lookup = options.registryDigests || registryDigests;
     this.directory = options.directory || updateRoot;
     this.envFile = options.envFile || "/etc/stackpilot/install.env";
     this.statusFile = options.statusFile || statusFile;
@@ -109,7 +114,36 @@ export class ServiceUpdates {
       review: checksum([commit, target, blockers]),
     };
   }
+  /** Läuft StackPilot als Abbild aus einer Registry (ghcr.io/…:tag)? Dann kommen Updates über TrueNAS/HexOS. */
+  async registryMode() {
+    const apps = this.apps();
+    if (!apps) return null;
+    const app = await apps.get(this.appName).catch(() => null);
+    const image = app?.containers?.find((c) => c.service === "stackpilot")?.image || app?.containers?.[0]?.image;
+    if (!image || !/^(ghcr\.io|docker\.io)\/[a-z0-9._/-]+:[A-Za-z0-9._-]+$/.test(image)) return null;
+    return { apps, app, image };
+  }
+  async previewRegistry({ apps, app, image }) {
+    const { version, commit } = await this.installed();
+    const blockers = [];
+    let latest = [], local = [];
+    try { latest = await this.lookup(image); } catch { blockers.push("Die Registry ist nicht erreichbar."); }
+    local = await apps.imageDigests(image);
+    const update = app.imageUpdates || (latest.length > 0 && local.length > 0 && !local.some((d) => latest.includes(d)));
+    if (this.state.activeLease()) blockers.push("Ein Serverauftrag läuft. Vor dem Update dessen Abschluss abwarten.");
+    if ((await this.job()).state === "running") blockers.push("Ein Update läuft bereits.");
+    const target = latest[0] || null;
+    return {
+      ready: blockers.length === 0 && update, current: !update && blockers.length === 0,
+      currentVersion: version + (commit ? " · " + commit.slice(0, 7) : ""),
+      nextVersion: update ? `neue Fassung von ${image.split("/").pop()}` : null,
+      from: local[0] || null, target, blockers, review: checksum([local, target, blockers, update]), platform: "truenas", mode: "registry",
+      hint: "Updates kommen über HexOS (Apps → StackPilot → Update) – hier oder dort einspielen.",
+    };
+  }
   async previewTrueNas() {
+    const registry = await this.registryMode();
+    if (registry) return this.previewRegistry(registry);
     const repo = this.env.STACKPILOT_UPDATE_REPO, branch = this.env.STACKPILOT_UPDATE_BRANCH || "main";
     const { version, commit } = await this.installed();
     const blockers = [];
@@ -140,6 +174,14 @@ export class ServiceUpdates {
     const preview = await this.preview();
     if (!preview.ready || body.review !== preview.review)
       throw Error("Updatevorschau ist nicht mehr gültig. Zustand erneut prüfen.");
+    if (this.truenas && preview.mode === "registry") {
+      const { apps } = await this.registryMode();
+      await this.writeAtomic("status.json", { state: "running", phase: "Neue Fassung wird geladen – StackPilot startet gleich neu",
+        mode: "registry", target: preview.target, from: preview.from, fromCommit: (await this.installed()).commit,
+        startedAt: new Date(this.now()).toISOString() });
+      await apps.pullImages(this.appName);
+      return { id: "stackpilot-update", state: "running", phase: "Neue Fassung wird geladen – StackPilot startet gleich neu" };
+    }
     if (this.truenas) {
       await this.writeAtomic("request.json", { target: preview.target, requestedAt: new Date(this.now()).toISOString() });
       return { id: "stackpilot-update", state: "running", phase: "Update angefordert – das NAS übernimmt", target: preview.target };
@@ -178,6 +220,23 @@ export class ServiceUpdates {
     }
     try {
       const value = JSON.parse(await readFile(path.join(this.updateDir, "status.json"), "utf8"));
+      if (value.mode === "registry" && value.state === "running") {
+        // Nach dem Neustart: läuft jetzt die neue Fassung?
+        const registry = await this.registryMode();
+        const local = registry ? await registry.apps.imageDigests(registry.image) : [];
+        const { commit } = await this.installed();
+        // fertig, wenn ein anderer Commit läuft (Abbilder aus dem Bau-Workflow tragen ihn) – sonst am Digest erkennen
+        const changed = (!!commit && !!value.fromCommit && commit !== value.fromCommit) || (local.length > 0 && !!value.from && !local.includes(value.from));
+        if (changed) {
+          const done = { state: "completed", phase: "Aktualisiert", message: `Neue Fassung läuft${commit ? " (" + commit.slice(0, 7) + ")" : ""}.` };
+          await this.writeAtomic("status.json", { ...value, ...done });
+          return { id: "stackpilot-update", ...done };
+        }
+        if (this.now() - Date.parse(value.startedAt) > 10 * 60 * 1000)
+          return { id: "stackpilot-update", state: "failed", phase: "Nicht bestätigt",
+            message: "Die neue Fassung läuft nach 10 Minuten noch nicht. In HexOS bei der App StackPilot nachsehen." };
+        return { id: "stackpilot-update", state: "running", phase: String(value.phase || "") };
+      }
       return {
         id: "stackpilot-update", state: String(value.state || "unknown"), phase: String(value.phase || ""),
         message: value.message ? String(value.message).slice(0, 400) : undefined,

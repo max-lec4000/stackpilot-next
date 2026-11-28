@@ -114,17 +114,24 @@ Der Import **kopiert** deshalb (keine Hardlinks über Datasets). StackPilot rich
 
 ## StackPilot aktualisieren
 
-StackPilot hat auf TrueNAS keine Root-Rechte und keinen Docker-Zugriff. Darum wie auf dem bisherigen Server zweigeteilt:
-- In StackPilot (System → StackPilot aktualisieren) prüft „Neue Version prüfen“ den Zweig in `STACKPILOT_UPDATE_REPO`;
-  „installieren“ legt nur `state/update/request.json` mit dem Ziel-Commit ab.
-- Auf dem NAS holt `scripts/truenas/update-stackpilot.sh` (als root, TrueNAS-Cronjob jede Minute) die Anfrage ab, holt genau
-  diesen Commit, prüft das Zustandsformat, baut `stackpilot:<commit>`, macht einen Schnappschuss des Zustands-Datasets,
-  stellt die App um und prüft, ob StackPilot antwortet – sonst zurück zum bisherigen Abbild. Fortschritt in
-  `state/update/status.json`. Das bisherige Abbild bleibt als Rückweg, ältere werden entfernt.
-- Einrichten (einmal, als root): Skript und `update.conf` an einen Ort, der nur root gehört (z. B.
-  `/root/stackpilot-update/`), `update.conf` mit `APP`, `STATE`, `REPO`, `PORT`, `WORK` (siehe Kopf des Skripts), dann
-  `midclt call cronjob.create '{"command":"/root/stackpilot-update/update-stackpilot.sh /root/stackpilot-update/update.conf","user":"root","schedule":{"minute":"*","hour":"*","dom":"*","month":"*","dow":"*"},"description":"StackPilot-Update","stdout":false,"stderr":false}'`.
-  Holt das Skript eine Anfrage nicht innerhalb von 3 Minuten ab, meldet StackPilot das.
+**Normalweg – über HexOS/TrueNAS:**
+- Der Workflow `.github/workflows/images.yml` baut jeden Stand auf `main` als `ghcr.io/<besitzer>/stackpilot:main` und
+  `:sha-<12>`. Freigegebene Stände bekommen per Hand-Start („release“ = Commit) das Etikett **`:stable`**.
+- Die App auf dem NAS nutzt `:stable` (Vorlage). TrueNAS prüft täglich; HexOS zeigt dann bei der App „Update“, zählt sie bei
+  „Update all“ mit und kann sie automatisch einspielen (Auto-Update, jede Fassung eine Woche zurückgehalten).
+- In StackPilot (System → StackPilot aktualisieren) vergleicht „Neue Version prüfen“ das laufende Abbild direkt mit der
+  Registry (ohne auf die tägliche Prüfung zu warten); „installieren“ lässt TrueNAS das Abbild holen und die App neu erstellen –
+  dasselbe wie „Update now“ in HexOS. Nach dem Neustart bestätigt StackPilot die neue Fassung.
+- Beim Start prüft StackPilot das Zustandsformat (`state-schema.json`): älter → Umstellung nach einer Kopie der Datenbank,
+  neuer (Rückkehr zu einer älteren Fassung) → StackPilot startet nicht und sagt warum.
+- Couchdeck wird vom selben Workflow gebaut, sobald `apps/couchdeck/deploy/truenas/Dockerfile` existiert (`…/couchdeck:stable`).
+
+**Rückfall – lokal gebautes Abbild** (z. B. Entwicklungsstand ohne Registry, `image: stackpilot:local`, `pull_policy: never`):
+- „installieren“ legt nur `state/update/request.json` mit dem Ziel-Commit ab; `scripts/truenas/update-stackpilot.sh` (root,
+  TrueNAS-Cronjob jede Minute) holt genau diesen Commit, prüft das Zustandsformat, baut `stackpilot:<commit>`, macht einen
+  Schnappschuss, stellt um und prüft die Antwort – sonst zurück zum bisherigen Abbild. Dafür `STACKPILOT_UPDATE_REPO` setzen.
+- Einrichten (einmal, als root): Skript und `update.conf` (`APP`, `STATE`, `REPO`, `PORT`, `WORK`) an einen Ort, der nur root
+  gehört, dann `midclt call cronjob.create '{"command":"/root/stackpilot-update/update-stackpilot.sh /root/stackpilot-update/update.conf","user":"root","schedule":{"minute":"*","hour":"*","dom":"*","month":"*","dow":"*"},"description":"StackPilot-Update","stdout":false,"stderr":false}'`.
 
 ## Rückkanal-Zertifikat und Sicherung der Anmeldung
 

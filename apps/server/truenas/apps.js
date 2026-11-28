@@ -23,7 +23,8 @@ export function summarize(app) {
     upgradeAvailable: !!app?.upgrade_available,
     ports: (w.used_ports || []).flatMap((p) =>
       (p.host_ports || []).map((h) => ({ host: h.host_port, ip: h.host_ip || null, container: p.container_port, protocol: p.protocol }))),
-    containers: (w.container_details || []).map((c) => ({ service: c.service_name, state: c.state, id: c.id })),
+    containers: (w.container_details || []).map((c) => ({ service: c.service_name, state: c.state, id: c.id, image: c.image || null })),
+    imageUpdates: !!app?.image_updates_available,
     hostPaths: [...new Set((w.volumes || []).filter((v) => v.type === "bind").map((v) => v.source))],
     mounts: (w.volumes || []).filter((v) => v.type === "bind" && v.source && v.destination)
       .map((v) => ({ source: v.source, destination: v.destination })),
@@ -97,6 +98,19 @@ export class TrueNasApps {
     await this.client.job("app.stop", [name]);
     await this.client.job("app.start", [name]);
     return this.get(name);
+  }
+  /** Neues Abbild holen und App neu erstellen (wie „Update now“ in HexOS). Wartet nicht auf den Job –
+   *  bei StackPilots eigener App beendet der Neustart diese Verbindung. Liefert die Job-ID. */
+  async pullImages(name) {
+    await this.#own(name);
+    return this.client.call("app.pull_images", [name, { redeploy: true }]);
+  }
+  /** Digests eines lokalen Abbilds (repo_digests), leer wenn unbekannt oder nicht erlaubt. */
+  async imageDigests(ref) {
+    try {
+      const rows = await this.client.call("app.image.query", [[["repo_tags", "rin", ref]]]);
+      return rows.flatMap((r) => r.repo_digests || []).map((d) => d.split("@")[1]).filter(Boolean);
+    } catch { return []; }
   }
   async remove(name) {
     await this.#own(name);

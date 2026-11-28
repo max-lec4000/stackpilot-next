@@ -132,7 +132,7 @@ export function inventoryMiddleware(options = {}) {
     return current?.job.status === "completed" ? current.plan : null;
   };
   const operations = new Operations(hub, activity);
-  const serviceUpdates = new ServiceUpdates(state);
+  const serviceUpdates = new ServiceUpdates(state, { truenasApps: () => (truenas.enabled ? truenas.apps() : null) });
   const dockerGuard = new DockerGuardStatus(state);
   // Betriebsart „truenas“ (Phase A2): nur aktiv mit STACKPILOT_PLATFORM=truenas
   const truenas = options.truenas || new TrueNasPlatform();

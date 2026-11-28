@@ -16,6 +16,10 @@
 - Einrichtung in der Oberfläche (System → Sicherungen & Updates → TrueNAS /
   HexOS): VPN-App aus einem Tresor-Profil anlegen und mit Mullvad-Ausgang und
   Ausfallsperre prüfen; eigenes Tailscale-Gerät anlegen (mit Anmeldelink).
+- HexOS-Apps übernehmen: StackPilot stellt seinen Plan auf die von HexOS
+  installierten Apps um (Ports, API-Schlüssel der ARR-Apps, Zugangsdaten aus
+  der Sicherung bleiben) und spricht sie direkt an. Apps ohne Anmeldung werden
+  gemeldet. Rechte für eine Couchdeck-App am Bildschirm des NAS.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

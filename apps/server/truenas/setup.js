@@ -12,6 +12,7 @@ import { TAILSCALE_APP, tailscaleCompose, passwdWithOperator } from "./tailscale
 import { gluetunAuth } from "../vpn-switch.js";
 import { listVpnProfiles } from "../vpn.js";
 import { rootAllowed } from "./compose-policy.js";
+import { discoverAdoption, adoptedPlan, applyAdoptionKeys, saveAdoptedPlan } from "./adoption.js";
 
 const userFacing = (m) => Object.assign(Error(m), { userFacing: true });
 
@@ -33,9 +34,9 @@ export class TrueNasSetup {
    * @param {() => any} o.vault   liefert StackPilots Tresor
    * @param {typeof fetch} [o.fetch]
    */
-  constructor({ platform, vault, fetch: f = globalThis.fetch, local = (p) => p }) {
+  constructor({ platform, vault, engine = null, fetch: f = globalThis.fetch, local = (p) => p }) {
     // local: Host-Pfad → Pfad im StackPilot-Container (gleich, da gleich eingebunden; Tests mappen auf tmp)
-    this.platform = platform; this.vault = vault; this.fetch = f; this.local = local;
+    this.platform = platform; this.vault = vault; this.engine = engine; this.fetch = f; this.local = local;
   }
 
   /** Eigener App-Ordner: erster freigegebener Datenordner (z. B. /mnt/fast/Applications/stackpilot). */
@@ -132,5 +133,37 @@ export class TrueNasSetup {
     const exists = await apps.get(TAILSCALE_APP);
     if (exists) return exists; // Name/Zustand nicht still überschreiben
     return apps.create(TAILSCALE_APP, compose);
+  }
+
+  /** Vorschau der HexOS-Übernahme (ohne Schlüssel). */
+  async adoptionPreview() {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    const apps = await this.platform.apps().list();
+    const found = await discoverAdoption(apps, { readText: (p) => readFile(this.local(p), "utf8"), vpnSettings: this.vault().get("truenas:vpn-settings") });
+    const current = this.engine?.().current();
+    const previous = current?.job.status === "completed" ? current.plan : null;
+    return {
+      services: found.services,
+      problems: found.problems,
+      current: previous ? { id: previous.id, platform: previous.platform || "docker", selected: previous.spec.selected } : null,
+      missing: previous ? previous.spec.selected.filter((n) => !found.services[n]) : [],
+    };
+  }
+
+  /** Bisherigen Plan auf die HexOS-Apps umschreiben (neuer, abgeschlossener Plan; der alte bleibt gespeichert). */
+  async adopt({ hostAddress }) {
+    if (!this.platform.enabled) throw userFacing("Nur in der Betriebsart TrueNAS.");
+    const engine = this.engine?.();
+    const current = engine?.current();
+    if (current?.job.status !== "completed") throw userFacing("Kein abgeschlossener Plan zum Übernehmen (zuerst Sicherung wiederherstellen).");
+    const apps = await this.platform.apps().list();
+    const found = await discoverAdoption(apps, { readText: (p) => readFile(this.local(p), "utf8"), vpnSettings: this.vault().get("truenas:vpn-settings") });
+    if (found.problems.length) throw userFacing(`Übernahme nicht vollständig möglich: ${found.problems.join("; ")}`);
+    const { plan, missing } = adoptedPlan(current.plan, found, { hostAddress });
+    if (!plan.spec.selected.length) throw userFacing("Keine passende HexOS-App gefunden.");
+    const changed = applyAdoptionKeys(this.vault(), plan, found.keys);
+    saveAdoptedPlan(engine.store, plan);
+    return { planId: plan.id, selected: plan.spec.selected, missing, keysUpdated: changed,
+      openAuthentication: Object.entries(found.services).filter(([, v]) => v.authOpen).map(([k]) => k) };
   }
 }

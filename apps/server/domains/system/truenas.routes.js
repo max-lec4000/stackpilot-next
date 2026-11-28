@@ -9,5 +9,8 @@ export function truenasRoutes({ truenas, setup }) {
       handler: async ({ body }) => ({ checks: [await setup.checkVpn("identity"), ...(body.isolation === false ? [] : [await setup.checkVpn("isolation")])] }) },
     { method: "POST", path: "/api/truenas/tailscale", guard: "ok", confirm: "Tailscale-Gerät mit OK anlegen.",
       handler: ({ body }) => setup.ensureTailscale({ hostname: body.hostname }) },
+    { method: "GET", path: "/api/truenas/adoption", guard: "session", handler: () => setup.adoptionPreview() },
+    { method: "POST", path: "/api/truenas/adopt", guard: "ok", confirm: "Übernahme der HexOS-Apps mit OK bestätigen.",
+      handler: ({ body }) => setup.adopt({ hostAddress: body.hostAddress }) },
   ];
 }

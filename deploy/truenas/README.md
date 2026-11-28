@@ -1,4 +1,4 @@
-# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 und 2)
+# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 3)
 
 Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (`install.sh`, nativ oder
 `--container`) bleibt unverändert; diese Betriebsart ist nur aktiv mit `STACKPILOT_PLATFORM=truenas`.
@@ -32,6 +32,16 @@ System → Sicherungen & Updates → **TrueNAS / HexOS** (nur in dieser Betriebs
 - **VPN prüfen:** Mullvad-Ausgang und Ausfallsperre über den Prüfdienst im Tunnelnetz (nur 127.0.0.1, mit Schlüssel).
 - **Tailscale-Gerät anlegen:** `sp-tailscale` mit Operator-Recht für StackPilot; Anmeldelink erscheint in der Kachel.
 
+## HexOS-Apps übernehmen (Etappe 3)
+
+In derselben Kachel: **Auf HexOS-Apps umstellen.** StackPilot schreibt seinen aktuellen Plan (z. B. aus der
+wiederhergestellten Gesamtsicherung des bisherigen Servers) auf die von HexOS installierten Apps um: Ports aus TrueNAS,
+API-Schlüssel der ARR-Apps aus deren `config.xml` (Ordner lesend eingebunden), Zugangsdaten aus der Sicherung
+bleiben. Danach spricht StackPilot die Apps direkt über `127.0.0.1` an; Verbindungen zwischen Apps laufen über die
+Heimnetz-Adresse des NAS. Docker-Aufträge lehnt StackPilot in dieser Betriebsart mit klarer Meldung ab.
+Apps, die ohne Anmeldung erreichbar sind (Katalog-ARR), werden gemeldet. Couchdeck darf als `sp-couchdeck`
+Bildschirm, Eingabegeräte und Ton bekommen (`/run/udev` nur lesend).
+
 ## Abbild und App
 
 ```bash
@@ -44,12 +54,13 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
 
 - Einheitstests: `npm test` (enthält `apps/server/truenas/*.test.js`).
 - Integration (nur auf einem Test-TrueNAS): `docker exec <container> node scripts/truenas/integration.mjs`
-  und `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
+  , `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
+  und `integration-adopt.mjs` (Übernahme mit temporärem Zustand, Radarr direkt ansprechen)
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
 ## Noch offen (nächste Etappen)
 
-Adapter der Dienste auf die HexOS-Apps umstellen, Wiederherstellung aus der Gesamtsicherung
+Wiederherstellung aus der Gesamtsicherung
 in HexOS-Apps, Identitäts-App mit absoluten Pfaden, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
 Updates von StackPilot als neues Abbild.

@@ -26,6 +26,11 @@ export function needsNetworkUpgrade(plan) {
 export class DeploymentEngine extends RetirementEngine {
   constructor(store, vault, options = {}) {
     super(store, options.docker || localDocker);
+    // TrueNAS/HexOS: keine eigenen Container – Docker-Aufträge klar ablehnen statt still fehlzuschlagen
+    if (!options.docker && process.env.STACKPILOT_PLATFORM === "truenas")
+      this.docker = async () => {
+        throw Object.assign(new Error("In der TrueNAS-Betriebsart nicht verfügbar: Dienste laufen als TrueNAS-Apps."), { userFacing: true });
+      };
     this.vault = vault;
     this.inspectStorage = options.inspectStorage || inspectPath;
     this.project = options.project || "stackpilot";
@@ -409,6 +414,12 @@ export class DeploymentEngine extends RetirementEngine {
     return JSON.parse(text);
   }
   async validate(plan, allowOwn = false) {
+    // TrueNAS/HexOS (Phase A2): Dienste laufen als TrueNAS-Apps, es gibt keine eigenen Container zu prüfen.
+    if (plan?.platform === "truenas") {
+      if (plan.kind !== "deployment" || plan.catalogVersion !== catalog.version)
+        throw new Error("Installationsplan gehört nicht zu diesem Server oder Benutzer.");
+      return [];
+    }
     if (
       !plan ||
       plan.kind !== "deployment" ||
@@ -626,12 +637,22 @@ export class DeploymentEngine extends RetirementEngine {
     return op;
   }
   async relay(plan) {
+    if (plan?.platform === "truenas") return null; // direkt über 127.0.0.1 (Host-Netz)
     const containers = await this.validate(plan, true);
     const relay = containers.find((c) => c.service === "api-relay");
     if (!relay) throw new Error("Interne API-Brücke fehlt.");
     return relay.id;
   }
   async vpnCheck(plan, action = "identity") {
+    if (plan?.platform === "truenas") {
+      if (!this.truenasVpn) throw new Error("VPN-Prüfung der TrueNAS-App nicht verfügbar.");
+      const r = await this.truenasVpn(action);
+      if (!r.passed)
+        throw new Error(action === "isolation"
+          ? "VPN-Ausfallsperre nicht nachgewiesen. qBittorrent bleibt gestoppt; kein ungeschützter Rückfall."
+          : "Mullvad-Tunnel nicht nachgewiesen. Konfiguration und Verbindung prüfen.");
+      return { service: "Mullvad", status: "passed", scope: action === "isolation" ? "Ausfallsperre (TrueNAS-App)" : "Mullvad-Ausgang (TrueNAS-App)" };
+    }
     const containers = await this.validate(plan, true);
     const probe = containers.find((c) => c.service === "vpn-probe");
     const profile = this.vault.get(`vpn-profile:${plan.vpnProfileId}`);

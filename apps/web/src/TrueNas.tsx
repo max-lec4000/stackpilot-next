@@ -26,6 +26,12 @@ type Setup = {
   settings: { profileId: string; bind: string; webPort: number; downloads: string } | null;
 };
 type Check = { action: string; passed: boolean; reason: string | null };
+type Adoption = {
+  services: Record<string, { app: string; state: string; port: number; keyFound: boolean | null; authOpen: boolean | null }>;
+  problems: string[];
+  current: { id: string; platform: string; selected: string[] } | null;
+  missing: string[];
+};
 
 const STATE: Record<string, string> = { RUNNING: "läuft", STOPPED: "gestoppt", DEPLOYING: "startet", CRASHED: "abgestürzt" };
 
@@ -35,7 +41,8 @@ export function TrueNas() {
     [setup, setSetup] = useState<Setup | null>(null),
     [form, setForm] = useState({ profileId: "", bind: "", webPort: "18180", downloads: "" }),
     [hostname, setHostname] = useState(""),
-    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale">(""),
+    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt">(""),
+    [adoption, setAdoption] = useState<Adoption | null>(null),
     [checks, setChecks] = useState<Check[]>([]);
   const { busy, error, notice, setError, run } = useAction();
   async function load() {
@@ -45,6 +52,7 @@ export function TrueNas() {
       if (s.truenas) {
         const st = await get<Setup>("/api/truenas/setup");
         setSetup(st);
+        setAdoption(await get<Adoption>("/api/truenas/adoption").catch(() => null));
         setForm((f) => ({
           profileId: f.profileId || st.settings?.profileId || st.profiles[0]?.id || "",
           bind: f.bind || st.settings?.bind || "",
@@ -179,6 +187,49 @@ export function TrueNas() {
             </li>
           ))}
         </ul>
+      )}
+
+      <h4>HexOS-Apps übernehmen</h4>
+      {adoption && (
+        <>
+          <ul className="docker-guard-list">
+            {Object.entries(adoption.services).map(([name, a]) => (
+              <li key={name}>
+                {name} ← <code>{a.app}</code> (Port {a.port})
+                {a.keyFound === false && <span className="error"> – Schlüssel nicht lesbar</span>}
+                {a.authOpen && <span className="error"> – ohne Anmeldung erreichbar</span>}
+              </li>
+            ))}
+          </ul>
+          {adoption.problems.map((p) => <p key={p} className="error">{p}</p>)}
+          {adoption.current ? (
+            <p className="muted">
+              Aktueller Plan ({adoption.current.platform === "truenas" ? "bereits TrueNAS" : "bisheriger Server"}): {adoption.current.selected.join(", ")}
+              {!!adoption.missing.length && <> – auf HexOS fehlt: {adoption.missing.join(", ")}</>}
+            </p>
+          ) : (
+            <p className="muted">Noch kein Plan – zuerst die Gesamtsicherung des bisherigen Servers wiederherstellen.</p>
+          )}
+          {adoption.current && !adoption.problems.length && !confirm && (
+            <button disabled={!!busy || !form.bind} onClick={() => setConfirm("adopt")}>Auf HexOS-Apps umstellen</button>
+          )}
+        </>
+      )}
+      {confirm === "adopt" && (
+        <ConfirmBar label="Auf HexOS-Apps umstellen" busy={busy === "adopt"} busyLabel="Wird umgestellt …" onCancel={() => setConfirm("")}
+          onOk={() => run("adopt", async () => {
+            const r = await action<{ selected: string[]; missing: string[]; keysUpdated: string[]; openAuthentication: string[] }>(
+              "/api/truenas/adopt", { confirmation: "OK", hostAddress: form.bind });
+            setConfirm("");
+            await load();
+            return `Umgestellt: ${r.selected.join(", ")}.` + (r.missing.length ? ` Fehlt auf HexOS: ${r.missing.join(", ")}.` : "") +
+              (r.openAuthentication.length ? ` Achtung, ohne Anmeldung: ${r.openAuthentication.join(", ")}.` : "");
+          })}>
+          <p>
+            StackPilot schreibt seinen Plan auf die HexOS-Apps um (Adressen {form.bind}, Ports von TrueNAS) und übernimmt die
+            API-Schlüssel der ARR-Apps. Zugangsdaten aus der Sicherung bleiben. Der bisherige Plan bleibt gespeichert.
+          </p>
+        </ConfirmBar>
       )}
 
       <h4>Eigenes Tailscale-Gerät</h4>

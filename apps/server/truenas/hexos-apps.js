@@ -38,7 +38,11 @@ export function discoverMediaApps(apps) {
   for (const app of apps) {
     const def = HEXOS_APPS[app.name];
     if (!def || app.managed) continue;
-    const port = app.ports.find((p) => p.container === def.container && p.protocol !== "udp");
+    // Katalog-Apps hören teils auf dem Standardport (Jellyfin 8096), teils auf dem Host-Port selbst
+    // (Radarr/Sonarr der TrueNAS-Community: 30025:30025). Sonst: der einzige TCP-Port der App.
+    const tcp = app.ports.filter((p) => p.protocol !== "udp");
+    const port = tcp.find((p) => p.container === def.container) || tcp.find((p) => p.container === p.host)
+      || (new Set(tcp.map((p) => p.host)).size === 1 ? tcp[0] : null);
     out[app.name] = {
       kind: def.kind,
       state: app.state,

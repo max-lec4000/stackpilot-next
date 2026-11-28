@@ -19,13 +19,17 @@ export function dataRoots(env = process.env) {
   return String(env.STACKPILOT_DATA_ROOTS || "").split(",").map((x) => x.trim()).filter(Boolean);
 }
 
-/** Rechte je eigener App: Host-Netz nur für Tailscale, VPN-Rechte nur für Gluetun. */
+/** App-Name der Couchdeck-App (Bildschirm am NAS, nach dem Muster der HexOS-Kodi-App). */
+export const COUCHDECK_APP = "sp-couchdeck";
+
+/** Rechte je eigener App: Host-Netz nur für Tailscale/Couchdeck, VPN-Rechte nur für Gluetun, Bildschirm nur für Couchdeck. */
 export function policyFor(name, roots) {
   return {
     roots,
-    hostNetwork: name === TAILSCALE_APP ? ["tailscale"] : [],
+    hostNetwork: name === TAILSCALE_APP ? ["tailscale"] : name === COUCHDECK_APP ? ["couchdeck"] : [],
     vpn: name === VPN_APP ? ["gluetun"] : [],
     gpu: [],
+    display: name === COUCHDECK_APP ? ["couchdeck"] : [],
   };
 }
 

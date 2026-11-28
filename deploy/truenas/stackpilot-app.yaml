@@ -29,3 +29,7 @@ services:
       - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro
       - /mnt/<POOL>/Applications/stackpilot:/mnt/<POOL>/Applications/stackpilot
       - /mnt/<POOL2>/Downloads:/mnt/<POOL2>/Downloads
+      # Konfig-Ordner der HexOS-ARR-Apps NUR LESEND und unter demselben Pfad (für deren API-Schlüssel), z. B.:
+      - /mnt/<POOL>/Applications/radarr/config:/mnt/<POOL>/Applications/radarr/config:ro
+      - /mnt/<POOL>/Applications/sonarr/config:/mnt/<POOL>/Applications/sonarr/config:ro
+      - /mnt/<POOL>/Applications/prowlarr/config:/mnt/<POOL>/Applications/prowlarr/config:ro

@@ -32,10 +32,14 @@ export class Services {
           const entry = catalog.services[target];
           const host = target === "qBittorrent" && this.plan.spec.vpn ? "gluetun" : entry.slug;
           const c = this.credentials(target);
+          // TrueNAS/HexOS: jede App hat ihr eigenes Netz – Partner über die NAS-Adresse und den Host-Port
+          const url = this.plan.platform === "truenas"
+            ? `http://${this.plan.hostAddress}:${this.plan.ports[target]}`
+            : `http://${host}:${entry.port}`;
           return [
             target,
             {
-              url: `http://${host}:${entry.port}`,
+              url,
               apiKey: target === "qBittorrent" ? null : c.apiKey,
               username: target === "qBittorrent" ? c.username : null,
               password: target === "qBittorrent" ? c.password : null,

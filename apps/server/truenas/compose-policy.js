@@ -8,6 +8,8 @@ import { clean } from "../../docker-guard/policy.js";
 const CAPS = new Set(["NET_ADMIN", "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]);
 const DEVICES = new Set(["/dev/net/tun"]);
 const GPU_DEVICES = new Set(["/dev/dri", "/dev/kfd"]);
+// Bildschirm-Apps (Couchdeck nach Kodi-Muster): Grafik, Eingabegeräte, Ton; /run/udev nur lesend
+const DISPLAY_DEVICES = new Set(["/dev/dri", "/dev/input", "/dev/snd"]);
 const SYSCTLS = new Set(["net.ipv6.conf.all.disable_ipv6"]);
 const NAMED_VOLUME = /^[a-z0-9][a-z0-9_.-]*$/;
 const SERVICE_KEYS = new Set([
@@ -58,13 +60,14 @@ function parseVolume(v) {
  *   hostNetwork  Dienste, die network_mode: host dürfen (z. B. StackPilot, Tailscale, Couchdeck)
  *   vpn          Dienste, die NET_ADMIN + /dev/net/tun + IPv6-Abschaltung dürfen (Gluetun)
  *   gpu          Dienste, die /dev/dri bzw. /dev/kfd bekommen dürfen
+ *   display      Bildschirm-Dienste: /dev/dri, /dev/input, /dev/snd und /run/udev (nur lesend)
  *   resolve      optional: echter Pfad nach Auflösen von Verknüpfungen
  *   usedSubnets  optional: bereits vergebene Subnetze (CIDR) zur Überschneidungsprüfung
  * Liefert alle Gründe (leer = zulässig).
  */
 export function checkCompose(compose, ctx) {
   const reasons = [];
-  const opt = { roots: [], hostNetwork: [], vpn: [], gpu: [], usedSubnets: [], ...ctx };
+  const opt = { roots: [], hostNetwork: [], vpn: [], gpu: [], display: [], usedSubnets: [], ...ctx };
   if (!opt.roots.every(rootAllowed)) reasons.push("Datenordner außerhalb eines Pools freigegeben");
   if (!compose || typeof compose !== "object" || !compose.services || typeof compose.services !== "object")
     return ["Keine Dienste beschrieben"];
@@ -93,7 +96,7 @@ export function checkCompose(compose, ctx) {
     }
     for (const d of s.devices || []) {
       const host = String(typeof d === "string" ? d.split(":")[0] : d?.source || "");
-      const ok = (DEVICES.has(host) && isVpn) || (GPU_DEVICES.has(host) && opt.gpu.includes(name));
+      const ok = (DEVICES.has(host) && isVpn) || (GPU_DEVICES.has(host) && opt.gpu.includes(name)) || (DISPLAY_DEVICES.has(host) && opt.display.includes(name));
       if (!ok) reasons.push(`${label}: Gerät ${host}`);
     }
     for (const so of s.security_opt || []) if (/unconfined|label[:=]disable|systempaths/i.test(so)) reasons.push(`${label}: ${so}`);
@@ -108,6 +111,7 @@ export function checkCompose(compose, ctx) {
       const v = parseVolume(raw);
       if (v.type === "tmpfs") continue;
       if (v.type === "bind") {
+        if (clean(v.source) === "/run/udev" && opt.display.includes(name) && v.read_only) continue;
         if (!String(v.source).startsWith("/")) reasons.push(`${label}: relativer Pfad ${v.source}`);
         else checkSource(v.source, opt, label, reasons);
       } else if (v.type === "volume") {

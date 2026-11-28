@@ -100,10 +100,13 @@ export function inventoryMiddleware(options = {}) {
   let auth = new Auth(state);
   let deployment;
   const installer = () =>
-    (deployment ??= new DeploymentEngine(
+    (deployment ??= Object.assign(new DeploymentEngine(
       executor().store,
       new Vault(executor().store),
-    ));
+    ), {
+      // TrueNAS-Betriebsart: VPN-Prüfung über den Prüfdienst der App sp-vpn
+      truenasVpn: (action) => truenasSetup.checkVpn(action),
+    }));
   const authenticator = () => (auth ??= new Auth(executor().store));
 
   const executor = () =>
@@ -134,6 +137,7 @@ export function inventoryMiddleware(options = {}) {
   // Betriebsart „truenas“ (Phase A2): nur aktiv mit STACKPILOT_PLATFORM=truenas
   const truenas = options.truenas || new TrueNasPlatform();
   if (options.background !== false) truenas.start();
+  const truenasSetup = new TrueNasSetup({ platform: truenas, vault: () => installer().vault, engine: () => installer() });
   operations.downloadIssues = downloadIssues;
   operations.dockerGuard = dockerGuard;
   operations.sourceHealth = new SourceHealth(hub);
@@ -262,7 +266,7 @@ export function inventoryMiddleware(options = {}) {
   const routes = new RouteRegistry()
     .add(updateRoutes({ serviceUpdates, containerMaintenance, couchdeck, updateWindow }))
     .add(dockerGuardRoutes({ dockerGuard }))
-    .add(truenasRoutes({ truenas, setup: new TrueNasSetup({ platform: truenas, vault: () => installer().vault }) }))
+    .add(truenasRoutes({ truenas, setup: truenasSetup }))
     .add(storageRoutes({ storageOverview: new StorageOverview(hub), libraryCare: new LibraryCare(hub) }))
     .add(stackBackupRoutes({ stackBackup, stackRestore }))
     .add(vpnRoutes({ vault: () => installer().vault, youtubeVpn, vpnSwitch, completedPlan }))

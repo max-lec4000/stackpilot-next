@@ -6,6 +6,7 @@
 //  - Zugangsdaten bleiben unter demselben Tresor-Namen (rootId des bisherigen Plans): Jellyfin-Schlüssel,
 //    Benutzer und Passwörter aus der Sicherung gelten weiter; nur ARR-Schlüssel werden ersetzt.
 import { randomUUID } from "node:crypto";
+import os from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { catalog } from "../catalog.js";
@@ -57,7 +58,7 @@ export async function discoverAdoption(appSummaries, { readText = (p) => readFil
  * Neuer Plan aus dem bisherigen: gleiche Auswahl/Zugangsdaten (rootId), Ports und Adressen der HexOS-Apps.
  * Dienste der bisherigen Auswahl, die es auf HexOS nicht gibt, werden gemeldet (nicht still entfernt).
  */
-export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().toISOString(), id = randomUUID() }) {
+export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().toISOString(), id = randomUUID(), uid = process.getuid(), gid = process.getgid(), host = os.hostname() }) {
   if (!previous?.spec?.selected) throw Error("Kein bisheriger Plan zum Übernehmen.");
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(hostAddress || "")) throw Error("Heimnetz-Adresse des NAS fehlt.");
   const selected = previous.spec.selected.filter((n) => adoption.services[n]);
@@ -71,6 +72,8 @@ export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().
     adoptedAt: now,
     platform: "truenas",
     hostAddress,
+    // Plan gehört jetzt StackPilot auf TrueNAS (Prüfungen vergleichen Benutzer und Rechner)
+    uid, gid, host,
     catalogVersion: catalog.version,
     spec: { ...previous.spec, selected },
     ports,

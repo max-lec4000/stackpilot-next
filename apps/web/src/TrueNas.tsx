@@ -41,7 +41,7 @@ export function TrueNas() {
     [setup, setSetup] = useState<Setup | null>(null),
     [form, setForm] = useState({ profileId: "", bind: "", webPort: "18180", downloads: "" }),
     [hostname, setHostname] = useState(""),
-    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt" | "import" | "identity">(""),
+    [confirm, setConfirm] = useState<"" | "vpn" | "check" | "tailscale" | "adopt" | "import" | "identity" | "media">(""),
     [importForm, setImportForm] = useState({ archive: "", passphrase: "" }),
     [adoption, setAdoption] = useState<Adoption | null>(null),
     [checks, setChecks] = useState<Check[]>([]);
@@ -226,8 +226,25 @@ export function TrueNas() {
       )}
       {adoption?.current && !confirm && (
         <p>
-          <button disabled={!!busy} onClick={() => setConfirm("identity")}>Anmeldung (Authentik) starten</button>
+          <button disabled={!!busy} onClick={() => setConfirm("identity")}>Anmeldung (Authentik) starten</button>{" "}
+          {adoption.current.platform === "truenas" && (
+            <button disabled={!!busy} onClick={() => setConfirm("media")}>Jellyfin-Schutz starten</button>
+          )}
         </p>
+      )}
+      {confirm === "media" && (
+        <ConfirmBar label="Jellyfin-Schutz starten" busy={busy === "media"} busyLabel="Wird gestartet …" onCancel={() => setConfirm("")}
+          onOk={() => run("media", async () => {
+            await action("/api/truenas/media", { confirmation: "OK" });
+            setConfirm("");
+            await load();
+            return "Jellyfin-Schutz (sp-media) und Rückkanal (sp-backchannel) laufen im Netz der HexOS-Jellyfin-App.";
+          })}>
+          <p>
+            StackPilot startet den Jellyfin-Schutz (Anmeldeprüfung vor Jellyfin) und den Rückkanal, über den Jellyfin die
+            Anmeldung erreicht. Beide hängen nur im Netz der Jellyfin-App von HexOS, ohne weitere Rechte.
+          </p>
+        </ConfirmBar>
       )}
       {confirm === "identity" && (
         <ConfirmBar label="Anmeldung starten" busy={busy === "identity"} busyLabel="Wird gestartet …" onCancel={() => setConfirm("")}

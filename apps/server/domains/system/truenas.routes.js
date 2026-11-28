@@ -21,5 +21,7 @@ export function truenasRoutes({ truenas, setup }) {
       } },
     { method: "POST", path: "/api/truenas/identity", guard: "ok", confirm: "Identitäts-App mit OK starten.",
       handler: () => setup.ensureIdentity() },
+    { method: "POST", path: "/api/truenas/media", guard: "ok", confirm: "Jellyfin-Schutz mit OK starten.",
+      handler: async () => ({ media: await setup.ensureMedia(), backchannel: await setup.ensureBackchannel() }) },
   ];
 }

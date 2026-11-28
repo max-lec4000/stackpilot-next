@@ -24,6 +24,10 @@
   den kompletten Stand des bisherigen Servers (Tresor, Plan, Zuschauer,
   Anmeldedaten) und startet Authentik aus den gesicherten Daten als eigene App.
   Skript zum Übernehmen der Jellyfin-/Seerr-Daten in die HexOS-Apps.
+- Anmeldung und Jellyfin-Schutz auf TrueNAS: Zuschauer-Funktionen laufen über
+  einen abgesicherten Ausführungsdienst in der Authentik-App (nur bekannte
+  StackPilot-Programme); Jellyfin-Schutz und Rückkanal laufen als eigene Apps
+  im Netz der HexOS-Jellyfin-App.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

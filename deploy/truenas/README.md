@@ -1,4 +1,4 @@
-# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 4)
+# StackPilot auf TrueNAS / HexOS (Vorschau, Phase A2 – Etappen 1 bis 5)
 
 Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (`install.sh`, nativ oder
 `--container`) bleibt unverändert; diese Betriebsart ist nur aktiv mit `STACKPILOT_PLATFORM=truenas`.
@@ -56,8 +56,18 @@ Nur für einen frischen StackPilot (ohne abgeschlossenen Plan):
 4. Daten von Jellyfin/Seerr in die HexOS-Apps: `scripts/truenas/migrate-app-data.sh` als root auf dem NAS
    (App stoppen, Schnappschuss, Inhalt ersetzen, Besitz 568, Jellyfin-Bibliotheken auf /movies, /shows, /music).
 
-Bekannte Grenze: Funktionen, die bisher Befehle im Authentik-Container ausführen (Authentik-Sicherung,
-Abmelde-Rückkanal, einzelne Zuschauer-Aktionen), sind in dieser Betriebsart noch nicht umgestellt.
+## Anmeldung und Jellyfin-Schutz (Etappe 5)
+
+- **Ausführungsdienst** in `sp-identity` (`identity/runner.py`): ersetzt `docker exec … ak shell` für StackPilots feste
+  Authentik-Programme (Zuschauer, Anmelde-Einstellungen). Nur Programme mit bekanntem SHA-256, nur über 127.0.0.1:19099,
+  mit Schlüssel aus den Identitätsdaten.
+- **Jellyfin-Schutz starten:** `sp-media` (Gateway + Anmeldeprüfung) und `sp-backchannel` (Jellyfin erreicht die Anmeldung
+  unter dem Tailnet-Namen) werden aus den übernommenen Einträgen erzeugt und hängen – wie auf dem bisherigen Server – nur im
+  Netz der HexOS-Jellyfin-App. Die Prüfung erlaubt fremde Netze nur diesen beiden Apps. Übersteht Stopp/Start/Neuausrollen
+  der Jellyfin-App.
+
+Bekannte Grenze: Authentik-Sicherung per Datenbank-Export und das Ausstellen neuer Rückkanal-Zertifikate laufen noch über
+Container-Befehle; auf TrueNAS sichern die ZFS-Schnappschüsse/Spiegel die Identitätsdaten mit.
 
 ## Abbild und App
 
@@ -73,11 +83,12 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
 - Integration (nur auf einem Test-TrueNAS): `docker exec <container> node scripts/truenas/integration.mjs`
   , `integration-setup.mjs` (echter Tunnel mit Testprofil, Ausfallsperre, Tailscale-Anmeldelink; räumt wieder auf)
   , `integration-adopt.mjs` (Übernahme mit temporärem Zustand, Radarr direkt ansprechen)
-  und `integration-import.mjs` (Gesamtsicherung einspielen → Neustart → Authentik starten → HexOS-Übernahme)
+  , `integration-import.mjs` (Gesamtsicherung einspielen → Neustart → Authentik starten → HexOS-Übernahme)
+  und `integration-stacks.mjs` (Ausführungsdienst, Zuschauerliste, Jellyfin-Schutz, Rückkanal)
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
 ## Noch offen (nächste Etappen)
 
-Authentik-Funktionen ohne Container-Befehle, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
+Umbenennen auf einen neuen Tailnet-Namen, Seerr-Verbindungen auf HexOS-Adressen, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
 Updates von StackPilot als neues Abbild.

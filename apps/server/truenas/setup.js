@@ -15,6 +15,12 @@ import { rootAllowed } from "./compose-policy.js";
 import { discoverAdoption, adoptedPlan, applyAdoptionKeys, saveAdoptedPlan } from "./adoption.js";
 import { importArchive } from "./import.js";
 import { IDENTITY_APP, identityAppCompose, identityPorts, readIdentityCompose } from "./identity-app.js";
+import { prepareRunnerFiles, withRunner } from "./authentik-runner.js";
+import { managedStackCompose } from "./identity-app.js";
+import { MEDIA_APP, BACKCHANNEL_APP, IDENTITY_INGRESS } from "./platform.js";
+import { protectionCompose } from "../identity/jellyfin-protection.js";
+import { backchannelCompose, backchannelConfig } from "../identity/oidc-backchannel.js";
+import { createHash } from "node:crypto";
 
 const userFacing = (m) => Object.assign(Error(m), { userFacing: true });
 
@@ -191,11 +197,62 @@ export class TrueNasSetup {
     if (!stateHost || !rootAllowed(stateHost)) throw userFacing("STACKPILOT_STATE_HOST_DIR fehlt (Host-Pfad von StackPilots Zustand).");
     const rel = path.relative(engine.store.directory, record.directory);
     if (rel.startsWith("..") || path.isAbsolute(rel)) throw userFacing("Identitätsdaten liegen nicht im Zustand von StackPilot.");
-    const compose = identityAppCompose(await readIdentityCompose(record.directory), { hostDir: path.posix.join(stateHost, rel) });
+    const hostDir = path.posix.join(stateHost, rel);
+    await prepareRunnerFiles(record.directory);
+    const compose = withRunner(identityAppCompose(await readIdentityCompose(record.directory), { hostDir }), hostDir);
     const apps = this.platform.apps();
     const reasons = await apps.validate(IDENTITY_APP, compose);
     if (reasons.length) throw userFacing(`Identitäts-App abgelehnt: ${reasons.join("; ")}`);
     const app = (await apps.get(IDENTITY_APP)) ? await apps.update(IDENTITY_APP, compose) : await apps.create(IDENTITY_APP, compose);
     return { app, ports: identityPorts(compose) };
+  }
+
+  /** Netz der HexOS-Jellyfin-App (dorthin gehören Jellyfin-Schutz und Rückkanal). */
+  async jellyfinNetwork() {
+    const app = (await this.platform.apps().list()).find((a) => a.name === "jellyfin" && !a.managed);
+    const net = app?.networks?.find((n) => /^ix-jellyfin_/.test(n));
+    if (!net) throw userFacing("Netz der HexOS-Jellyfin-App nicht gefunden (läuft Jellyfin?).");
+    return net;
+  }
+
+  #stackContext() {
+    const engine = this.engine?.();
+    const plan = engine?.current()?.plan;
+    if (plan?.platform !== "truenas") throw userFacing("Zuerst auf HexOS-Apps umstellen.");
+    const stateHost = this.platform.env.STACKPILOT_STATE_HOST_DIR;
+    if (!stateHost || !rootAllowed(stateHost)) throw userFacing("STACKPILOT_STATE_HOST_DIR fehlt (Host-Pfad von StackPilots Zustand).");
+    return { engine, plan, rootId: plan.rootId || plan.id, stateDir: engine.store.directory, stateHost };
+  }
+
+  /** Jellyfin-Schutz (Gateway + Anmeldeprüfung) als App sp-media im Netz der HexOS-Jellyfin-App. */
+  async ensureMedia() {
+    const c = this.#stackContext();
+    const record = this.vault().get(`jellyfin-protection:${c.rootId}`);
+    if (!record?.directory) throw userFacing("Kein Jellyfin-Schutz eingerichtet (Sicherung mit Schutz übernehmen).");
+    const net = await this.jellyfinNetwork();
+    const compose = managedStackCompose(protectionCompose(record), { stateDir: c.stateDir, stateHost: c.stateHost, networks: { [record.network]: net } });
+    return this.#createOrUpdate(MEDIA_APP, compose);
+  }
+
+  /** Rückkanal (Jellyfin erreicht Authentik unter dem Tailnet-Namen) als App sp-backchannel. */
+  async ensureBackchannel() {
+    const c = this.#stackContext();
+    const key = `oidc-backchannel:${c.rootId}`;
+    const r = this.vault().get(key);
+    if (!r?.directory) throw userFacing("Kein Rückkanal eingerichtet.");
+    const net = await this.jellyfinNetwork();
+    // Ziel ist das Anmelde-Gateway der TrueNAS-App (Containername ändert sich gegenüber dem bisherigen Server)
+    const conf = backchannelConfig(r.hostname, "ix-sp-identity-gateway-1");
+    await writeFile(this.local(path.join(r.directory, "nginx.conf")), conf, { mode: 0o600 });
+    this.vault().set(key, { ...r, hashes: { ...r.hashes, "nginx.conf": createHash("sha256").update(conf).digest("hex") } });
+    const compose = managedStackCompose(backchannelCompose(r), { stateDir: c.stateDir, stateHost: c.stateHost, networks: { [r.media]: net, [r.ingress]: IDENTITY_INGRESS } });
+    return this.#createOrUpdate(BACKCHANNEL_APP, compose);
+  }
+
+  async #createOrUpdate(name, compose) {
+    const apps = this.platform.apps();
+    const reasons = await apps.validate(name, compose);
+    if (reasons.length) throw userFacing(`${name} abgelehnt: ${reasons.join("; ")}`);
+    return (await apps.get(name)) ? apps.update(name, compose) : apps.create(name, compose);
   }
 }

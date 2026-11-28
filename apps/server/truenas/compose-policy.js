@@ -61,13 +61,14 @@ function parseVolume(v) {
  *   vpn          Dienste, die NET_ADMIN + /dev/net/tun + IPv6-Abschaltung dürfen (Gluetun)
  *   gpu          Dienste, die /dev/dri bzw. /dev/kfd bekommen dürfen
  *   display      Bildschirm-Dienste: /dev/dri, /dev/input, /dev/snd und /run/udev (nur lesend)
+ *   externalNetworks  Namen fremder Netze, denen die App beitreten darf (z. B. Netz der HexOS-Jellyfin-App)
  *   resolve      optional: echter Pfad nach Auflösen von Verknüpfungen
  *   usedSubnets  optional: bereits vergebene Subnetze (CIDR) zur Überschneidungsprüfung
  * Liefert alle Gründe (leer = zulässig).
  */
 export function checkCompose(compose, ctx) {
   const reasons = [];
-  const opt = { roots: [], hostNetwork: [], vpn: [], gpu: [], display: [], usedSubnets: [], ...ctx };
+  const opt = { roots: [], hostNetwork: [], vpn: [], gpu: [], display: [], externalNetworks: [], usedSubnets: [], ...ctx };
   if (!opt.roots.every(rootAllowed)) reasons.push("Datenordner außerhalb eines Pools freigegeben");
   if (!compose || typeof compose !== "object" || !compose.services || typeof compose.services !== "object")
     return ["Keine Dienste beschrieben"];
@@ -130,7 +131,8 @@ export function checkCompose(compose, ctx) {
   const subnets = [];
   for (const [nname, n] of Object.entries(compose.networks || {})) {
     if (n?.driver && n.driver !== "bridge") reasons.push(`Netz ${nname}: Treiber ${n.driver}`);
-    if (n?.external) reasons.push(`Netz ${nname}: extern`);
+    if (n?.external && !opt.externalNetworks.includes(n.name || nname)) reasons.push(`Netz ${nname}: extern ${n.name || nname}`);
+    if (n?.external && n.ipam) reasons.push(`Netz ${nname}: extern mit Adressplan`);
     for (const c of n?.ipam?.config || []) if (c?.subnet) subnets.push([nname, c.subnet]);
   }
   for (const [nname, subnet] of subnets)

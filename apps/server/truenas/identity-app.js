@@ -41,3 +41,37 @@ export function identityPorts(compose) {
 export async function readIdentityCompose(directory) {
   return JSON.parse(await readFile(path.join(directory, "compose.json"), "utf8"));
 }
+
+/**
+ * Allgemein: gespeicherte Beschreibung eines Zusatzdienstes (Jellyfin-Schutz, Rückkanal) für TrueNAS
+ * umschreiben. Pfade unter StackPilots Zustand (im Container `stateDir`) → Host-Pfad (`stateHost`),
+ * relative Pfade → `hostDir`, externe Netze über `networks` (alter Name → Netz auf TrueNAS), Benutzer 568.
+ */
+export function managedStackCompose(compose, { stateDir, stateHost, hostDir = null, networks = {}, uid = 568, gid = 568 }) {
+  if (!compose?.services) throw Error("Beschreibung fehlt.");
+  if (typeof stateHost !== "string" || !stateHost.startsWith("/mnt/")) throw Error("Host-Pfad des Zustands fehlt.");
+  const mapSource = (src) => {
+    if (src.startsWith("./")) {
+      if (!hostDir) throw Error("Relativer Pfad ohne Host-Ordner.");
+      return path.posix.join(hostDir, src.slice(2));
+    }
+    if (src === stateDir || src.startsWith(stateDir + "/")) return stateHost + src.slice(stateDir.length);
+    return src;
+  };
+  const out = { services: {}, networks: {} };
+  for (const [name, svc] of Object.entries(compose.services)) {
+    const s = structuredClone(svc);
+    if (s.user) s.user = `${uid}:${gid}`;
+    if (s.volumes) s.volumes = s.volumes.map((v) => { const [src, ...rest] = String(v).split(":"); return [mapSource(src), ...rest].join(":"); });
+    if (s.tmpfs) s.tmpfs = s.tmpfs.map((t) => t.replace(/uid=\d+/, `uid=${uid}`).replace(/gid=\d+/, `gid=${gid}`));
+    out.services[name] = s;
+  }
+  for (const [key, n] of Object.entries(compose.networks || {})) {
+    if (n?.external) {
+      const target = networks[n.name];
+      if (!target) throw Error(`Kein TrueNAS-Netz für ${n.name}.`);
+      out.networks[key] = { external: true, name: target };
+    } else out.networks[key] = n;
+  }
+  return out;
+}

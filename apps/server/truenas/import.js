@@ -37,7 +37,22 @@ export async function importArchive({ archive, passphrase, roots, appRoot, state
 }
 
 /** Beim Start, vor dem Öffnen des Zustands. Synchron, damit niemand dazwischen auf den Zustand zugreift. */
-export function applyPendingImport(stateDir, { now = new Date(), log = () => {} } = {}) {
+/**
+ * Zusatzdienst-Eintrag (Authentik, Jellyfin-Schutz, Rückkanal) auf diesen Server umschreiben:
+ * Ordner unter dem Zustand und Benutzer-ID von StackPilot (bisheriger Server: andere Pfade/IDs).
+ */
+export function localizeRecord(record, stateDir, { uid, gid }) {
+  if (!record?.directory) return record;
+  const m = String(record.directory).match(/\/(identity-secrets|media-protection)\/([^/]+)$/);
+  if (!m) return record;
+  const directory = path.join(stateDir, m[1], m[2]);
+  const changed = directory !== record.directory || ("uid" in record && record.uid !== uid) || ("gid" in record && record.gid !== gid);
+  if (!changed) return record;
+  return { ...record, directory, previousDirectory: record.previousDirectory || record.directory,
+    ...("uid" in record ? { uid } : {}), ...("gid" in record ? { gid } : {}) };
+}
+
+export function applyPendingImport(stateDir, { now = new Date(), log = () => {}, ids = { uid: process.getuid(), gid: process.getgid() } } = {}) {
   const marker = path.join(stateDir, MARKER);
   if (!existsSync(marker)) return null;
   const { staging } = JSON.parse(readFileSync(marker, "utf8"));
@@ -54,13 +69,12 @@ export function applyPendingImport(stateDir, { now = new Date(), log = () => {} 
   const store = new StateStore(stateDir);
   const vault = new Vault(store);
   const rewritten = [];
-  for (const name of vault.names("identity-preparation:")) {
-    const record = vault.get(name);
-    if (record?.id && record.directory) {
-      const local = path.join(stateDir, "identity-secrets", record.id);
-      if (record.directory !== local) { vault.set(name, { ...record, directory: local, previousDirectory: record.directory }); rewritten.push(name); }
+  for (const prefix of ["identity-preparation:", "jellyfin-protection:", "oidc-backchannel:"])
+    for (const name of vault.names(prefix)) {
+      const record = vault.get(name);
+      const next = localizeRecord(record, stateDir, ids);
+      if (next !== record) { vault.set(name, next); rewritten.push(name); }
     }
-  }
   store.db.close();
   unlinkSync(marker);
   log(`StackPilot-Zustand aus der Sicherung übernommen (bisheriger Zustand: ${aside}).`);

@@ -23,8 +23,15 @@ export function dataRoots(env = process.env) {
 export const COUCHDECK_APP = "sp-couchdeck";
 
 /** Rechte je eigener App: Host-Netz nur für Tailscale/Couchdeck, VPN-Rechte nur für Gluetun, Bildschirm nur für Couchdeck. */
-export function policyFor(name, roots) {
+export const MEDIA_APP = "sp-media";
+export const BACKCHANNEL_APP = "sp-backchannel";
+export const IDENTITY_INGRESS = "ix-sp-identity_ingress";
+
+export function policyFor(name, roots, { jellyfinNetwork = null } = {}) {
   return {
+    // Jellyfin-Schutz und Rückkanal hängen (wie auf dem bisherigen Server) im Netz von Jellyfin
+    externalNetworks: [MEDIA_APP, BACKCHANNEL_APP].includes(name) && jellyfinNetwork
+      ? [jellyfinNetwork, ...(name === BACKCHANNEL_APP ? [IDENTITY_INGRESS] : [])] : [],
     roots,
     hostNetwork: name === TAILSCALE_APP ? ["tailscale"] : name === COUCHDECK_APP ? ["couchdeck"] : [],
     vpn: name === VPN_APP ? ["gluetun"] : [],
@@ -51,9 +58,16 @@ export class TrueNasPlatform {
   #connect() {
     if (!this.client) {
       this.client = new TrueNasClient({ url: this.env.STACKPILOT_TRUENAS_URL || undefined, apiKey: this.readKey, WebSocket: this.WebSocket });
-      this.manager = new TrueNasApps(this.client, (name) => policyFor(name, this.roots));
+      this.manager = new TrueNasApps(this.client, async (name) => policyFor(name, this.roots, {
+        jellyfinNetwork: [MEDIA_APP, BACKCHANNEL_APP].includes(name) ? await this.#jellyfinNetwork() : null,
+      }));
     }
     return this.manager;
+  }
+
+  async #jellyfinNetwork() {
+    const app = (await this.manager.list()).find((a) => a.name === "jellyfin" && !a.managed);
+    return app?.networks?.find((n) => /^ix-jellyfin_/.test(n)) || null;
   }
 
   /** App-Verwaltung (eigene Apps nur mit Präfix sp-). */

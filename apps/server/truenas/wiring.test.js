@@ -129,6 +129,7 @@ test("Medienpfade nach dem Umzug: qBittorrent-Kategorien, ARR-Medienordner und P
     a.push([name, o.method || "GET", route, o.body]);
     if (route === "/rootfolder") return name === "Sonarr" ? [{ path: "/shows" }] : [];
     if (route === "/remotepathmapping") return [];
+    if (route === "/movie" || route === "/series") return [];
     return {};
   };
   await s.alignMediaPaths();
@@ -159,4 +160,56 @@ test("Seerr nach dem Umzug: alter Docker-Medienordner wird aufs HexOS-Schema gez
   s.plan.existing = ["Seerr"];
   await new AdditionalServices(s).connectSeerr();
   assert.deepEqual(puts.map(([r, b]) => [r, b.activeDirectory]), [["/api/v1/settings/radarr/0", "/movies"]], "eigener Ordner bleibt");
+});
+
+test("Bestand nach dem Umzug: Datenbank vom bisherigen Server auf /movies umstellen, nur wenn die Ordner da sind", async () => {
+  const plan = { ...truenasPlan, spec: { ...truenasPlan.spec, selected: ["Radarr"] },
+    storage: { movies: "/mnt/HDDs/Movies", downloads: "/mnt/HDDs/Downloads", views: { Radarr: "/downloads" } } };
+  const make = (existing) => {
+    const s = new Services(plan, vaultOf());
+    let movies = [
+      { id: 1, title: "A", path: "/data/media/movies/A (2001)", hasFile: true },
+      { id: 2, title: "B", path: "/data/media/movies/B (2002)", hasFile: false },
+      { id: 3, title: "C", path: "/movies/C (2003)", hasFile: true },
+    ];
+    let roots = [{ id: 7, path: "/data/media/movies" }];
+    const calls = [];
+    s.pollMs = 0;
+    s.fs = { stat: async (p) => { calls.push(["stat", p]); if (!existing.includes(p)) throw Error("ENOENT"); return { isDirectory: () => true }; },
+      mkdir: async (p) => calls.push(["mkdir", p]) };
+    s.arr = async (name, route, o = {}) => {
+      calls.push([o.method || "GET", route, o.body]);
+      if (route === "/movie") return structuredClone(movies);
+      if (route === "/rootfolder" && !o.method) return roots;
+      if (route === "/rootfolder" && o.method === "POST") { roots.push({ id: 8, path: o.body.path }); return {}; }
+      if (route.startsWith("/rootfolder/") && o.method === "DELETE") { roots = roots.filter((r) => "/rootfolder/" + r.id !== route); return {}; }
+      if (route === "/movie/editor") { movies = movies.map((m) => o.body.movieIds.includes(m.id) ? { ...m, path: o.body.rootFolderPath + "/" + m.path.split("/").pop() } : m); return {}; }
+      if (route === "/command" && o.method === "POST") return { id: 99 };
+      if (route === "/command/99") return { status: "completed" };
+      if (route === "/config/mediamanagement" && !o.method) return { id: 1, recycleBin: "/data/papierkorb/filme" };
+      return {};
+    };
+    return { s, calls, movies: () => movies, roots: () => roots };
+  };
+  // Ordner von A fehlt → nichts umgestellt
+  const bad = make([]);
+  await assert.rejects(bad.s.alignMediaPaths(), /1 Ordner fehlen unter \/movies \(z\. B\. A\).*Nichts umgestellt/);
+  assert.ok(!bad.calls.some(([m, r]) => m === "PUT" && r === "/movie/editor"));
+  assert.ok(bad.calls.some(([m, p]) => m === "stat" && p === "/mnt/HDDs/Movies/A (2001)"), "nur Einträge mit Dateien werden geprüft");
+  // Ordner da → umgestellt, eingelesen, alter Medienordner und Papierkorb nachgezogen
+  const ok = make(["/mnt/HDDs/Movies/A (2001)"]);
+  await ok.s.alignMediaPaths();
+  const ed = ok.calls.find(([m, r]) => m === "PUT" && r === "/movie/editor")[2];
+  assert.deepEqual(ed, { movieIds: [1, 2], rootFolderPath: "/movies", moveFiles: false });
+  assert.ok(ok.calls.some(([m, r, b]) => m === "POST" && r === "/command" && b.name === "RescanMovie"));
+  assert.deepEqual(ok.movies().map((m) => m.path), ["/movies/A (2001)", "/movies/B (2002)", "/movies/C (2003)"]);
+  assert.deepEqual(ok.roots().map((r) => r.path), ["/movies"]);
+  const mm = ok.calls.find(([m, r]) => m === "PUT" && r === "/config/mediamanagement/1")[2];
+  assert.equal(mm.recycleBin, "/movies/.stackpilot-papierkorb");
+  assert.ok(ok.calls.some(([m, p]) => m === "mkdir" && p === "/mnt/HDDs/Movies/.stackpilot-papierkorb"));
+  assert.deepEqual(ok.s.mediaReport, [{ name: "Radarr", moved: 2, files: 1, root: "/movies" }]);
+  // zweiter Lauf: nichts mehr zu tun
+  const before = ok.calls.length;
+  await ok.s.alignMediaPaths();
+  assert.ok(!ok.calls.slice(before).some(([m, r]) => m === "PUT" && r === "/movie/editor"));
 });

@@ -1,4 +1,5 @@
-import { mediaRoot, downloadPath, mediaLayout } from "./media-paths.js";
+import { mediaRoot, downloadPath, mediaLayout, hostPath, recycleBin } from "./media-paths.js";
+import { stat, mkdir } from "node:fs/promises";
 import { AdditionalServices, additionalNames } from "./additional-services.js";
 import { relayRequest } from "./docker-io.js";
 import { catalog } from "./catalog.js";
@@ -315,6 +316,62 @@ export class Services {
       });
   }
   /**
+   * Übernommenen Bestand (Datenbank vom bisherigen Server) auf den HexOS-Medienordner umstellen – ohne Dateien zu
+   * bewegen (Editor mit moveFiles=false), danach neu einlesen und Dateizahl vergleichen. Vorher wird geprüft, dass
+   * jeder Ordner mit Dateien am neuen Ort liegt: Radarr/Sonarr entfernen beim Einlesen sonst die Dateieinträge.
+   */
+  async relocateLibrary(name) {
+    const kind = ARR_KIND[name];
+    const root = mediaRoot(this.plan, kind);
+    const old = { movies: "/data/media/movies", tv: "/data/media/tv", music: "/data/media/music" }[kind];
+    if (!root || root === old) return null;
+    const [list, idsField, editor, rescan] = {
+      Radarr: ["/movie", "movieIds", "/movie/editor", "RescanMovie"],
+      Sonarr: ["/series", "seriesIds", "/series/editor", "RescanSeries"],
+      Lidarr: ["/artist", "artistIds", "/artist/editor", "RescanFolders"],
+    }[name];
+    const files = (i) => (name === "Radarr" ? (i.hasFile ? 1 : 0) : Number(i.statistics?.episodeFileCount ?? i.statistics?.trackFileCount ?? 0) || 0);
+    const items = await this.arr(name, list);
+    const stale = items.filter((i) => typeof i.path === "string" && i.path.startsWith(old + "/"));
+    const dropOldRoots = async () => {
+      for (const r of await this.arr(name, "/rootfolder"))
+        if (String(r.path || "").replace(/\/+$/, "") === old) await this.arr(name, "/rootfolder/" + r.id, { method: "DELETE" });
+      const mm = await this.arr(name, "/config/mediamanagement").catch(() => null);
+      if (mm && String(mm.recycleBin || "").startsWith("/data/")) {
+        const bin = recycleBin(this.plan, name) || "";
+        const host = bin && hostPath(this.plan, bin);
+        if (host) await (this.fs?.mkdir || mkdir)(host, { recursive: true, mode: 0o750 });
+        await this.arr(name, `/config/mediamanagement${mm.id ? "/" + mm.id : ""}`, { method: "PUT", body: { ...mm, recycleBin: host ? bin : "" } });
+      }
+    };
+    if (!stale.length) { await dropOldRoots(); return null; }
+    const missing = [];
+    for (const i of stale.filter((x) => files(x) > 0)) {
+      const host = hostPath(this.plan, root + i.path.slice(old.length));
+      if (!host) throw new Error(`${name}: Medienordner ${root} ist für StackPilot nicht eingebunden – ohne Prüfung wird nichts umgestellt.`);
+      if (!(await (this.fs?.stat || stat)(host).then((s) => s.isDirectory(), () => false))) missing.push(i.title || i.artistName || i.path);
+    }
+    if (missing.length)
+      throw new Error(`${name}: ${missing.length} Ordner fehlen unter ${root} (z. B. ${missing.slice(0, 3).join(", ")}) – zuerst die Medien kopieren. Nichts umgestellt.`);
+    const before = stale.reduce((a, i) => a + files(i), 0);
+    await this.arr(name, editor, { method: "PUT", body: { [idsField]: stale.map((i) => i.id), rootFolderPath: root, moveFiles: false } });
+    const command = await this.arr(name, "/command", { method: "POST", body: { name: rescan } });
+    for (let n = 0; n < 300; n++) {
+      const c = await this.arr(name, "/command/" + command.id);
+      if (c.status === "completed") break;
+      if (["failed", "aborted", "cancelled"].includes(c.status)) throw new Error(`${name}: Einlesen nach dem Umstellen fehlgeschlagen.`);
+      await new Promise((r) => setTimeout(r, this.pollMs ?? 2000));
+    }
+    const ids = new Set(stale.map((i) => i.id));
+    const after = (await this.arr(name, list)).filter((i) => ids.has(i.id));
+    if (after.some((i) => !String(i.path || "").startsWith(root + "/")))
+      throw new Error(`${name}: Nicht alle Einträge stehen jetzt unter ${root}.`);
+    const found = after.reduce((a, i) => a + files(i), 0);
+    if (found < before) throw new Error(`${name}: nach dem Umstellen ${found} statt ${before} Dateien erkannt – bitte prüfen.`);
+    await dropOldRoots();
+    return { name, moved: stale.length, files: found, root };
+  }
+  /**
    * TrueNAS nach dem Umzug: Medien- und Downloadpfade aufs HexOS-Schema ziehen (eigener qBittorrent,
    * ARR-Medienordner, Pfadzuordnung, falls eine ARR-App den Downloadordner unter anderem Pfad sieht).
    * Bestehende Bibliothekseinträge bleiben; alte Medienordner werden nicht gelöscht.
@@ -334,8 +391,11 @@ export class Services {
         else if (categories[category].savePath !== savePath) await this.qbit("/torrents/editCategory", { category, savePath });
       }
     }
+    this.mediaReport = [];
     for (const name of ["Sonarr", "Radarr", "Lidarr"].filter(sel)) {
       await this.ensureRootFolder(name);
+      const moved = await this.relocateLibrary(name);
+      if (moved) this.mediaReport.push(moved);
       const view = this.plan.storage?.views?.[name];
       const own = mediaLayout(this.plan).container.downloads;
       if (!sel("qBittorrent") || !view || view === own) continue;

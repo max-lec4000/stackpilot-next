@@ -112,6 +112,22 @@ Der Import **kopiert** deshalb (keine Hardlinks über Datasets). StackPilot rich
 - Belegung je Pool: frei = frei im Pool, belegt = Summe der StackPilot-Ordner.
 - Integrationstest: `SP_IT_DOWNLOADS=… node scripts/truenas/integration-media.mjs` (Katalog-Radarr mit /movies und /downloads).
 
+## ARR-Bestand übernehmen (Umzugstag)
+
+HexOS installiert Radarr/Sonarr/Prowlarr/Lidarr/Bazarr frisch. Statt neu einzulesen, übernimmt man ihre **Datenbanken** vom
+bisherigen Server – Profile, Überwachung, Verlauf, Indexer und die IDs, auf die Seerr und StackPilot verweisen, bleiben:
+1. Medien nach `/mnt/<pool>/Movies|Shows|Music` kopieren (Ordnernamen wie bisher).
+2. Je App als root: `migrate-app-data.sh <app> <entpackte Sicherung>/appdata/<app> <Konfig-Ordner der HexOS-App>`.
+   ARR: nur `<app>.db` (+ `-wal`/`-shm`) wird ersetzt, `config.xml` von HexOS (Port, API-Schlüssel) bleibt. Bazarr: Datenbank +
+   Einstellungen, Port/Basis-Pfad/API-Schlüssel von HexOS bleiben. Neuere HexOS-Versionen stellen ältere Datenbanken selbst um
+   (geprüft: Radarr 6.4 → 7.1, Sonarr 4.0 → 5.0).
+3. In StackPilot übernehmen (adopt) und **Verbindungen herstellen**: StackPilot stellt jeden Eintrag von `/data/media/…` auf
+   `/movies`, `/shows`, `/music` um (Editor ohne Dateien zu bewegen), liest neu ein, vergleicht die Dateizahl und entfernt den
+   alten Medienordner; Papierkorb wandert ins Bibliotheks-Dataset. **Vorher** prüft StackPilot, dass jeder Ordner mit Dateien am
+   neuen Ort liegt – fehlt einer, wird nichts umgestellt (Radarr/Sonarr würden beim Einlesen sonst die Dateieinträge löschen).
+   Solange die Apps den alten Medienordner gar nicht sehen, löschen sie nichts (fehlender Medienordner = Einlesen übersprungen).
+- Integrationstest: `SP_IT_DOWNLOADS=… node scripts/truenas/integration-library.mjs` (übernommene Datenbanken + Medien am neuen Ort).
+
 ## StackPilot aktualisieren
 
 **Normalweg – über HexOS/TrueNAS:**

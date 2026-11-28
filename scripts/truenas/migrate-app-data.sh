@@ -7,6 +7,10 @@
 # Ablauf: App stoppen → Schnappschuss des Ziel-Datasets → Inhalt ersetzen (Ziel vorher als *.vorher-umzug
 # daneben) → Besitz 568:568 → bei Jellyfin Bibliothekspfade auf das HexOS-Schema (/movies, /shows, /music)
 # → App starten. Rückweg: Ordner *.vorher-umzug zurückbenennen oder Schnappschuss zurückspielen.
+# ARR-Apps (radarr, sonarr, prowlarr, lidarr): nur die Datenbank (<app>.db samt -wal/-shm) wird ersetzt –
+# config.xml von HexOS (Port, API-Schlüssel, Anmeldung) bleibt. Bazarr: Datenbank + Einstellungen, aber Port,
+# Basis-Pfad und API-Schlüssel von HexOS bleiben. Die Pfade (/data/media/… → /movies …) stellt danach StackPilot
+# um (Verbindungen herstellen), ohne Dateien zu bewegen.
 set -euo pipefail
 APP=${1:?App-Name}; SRC=${2:?Quellordner}; DST=${3:?Zielordner}
 [ "$(id -u)" = 0 ] || { echo "Als root ausführen."; exit 1; }
@@ -19,11 +23,41 @@ echo "Stoppe $APP …"; midclt call -j app.stop "$APP" >/dev/null 2>&1
 # Schnappschuss nur, wenn das Ziel selbst ein Dataset ist (nicht den ganzen Pool)
 DS=$(zfs list -H -o name,mountpoint 2>/dev/null | awk -v d="$DST" '$2==d{print $1}')
 if [ -n "$DS" ]; then zfs snapshot "$DS@vor-umzug-$STAMP" && echo "Schnappschuss $DS@vor-umzug-$STAMP"; fi
-mv "$DST" "$DST.vorher-umzug-$STAMP" 2>/dev/null && mkdir "$DST" || {
-  # Ziel ist selbst ein Dataset (nicht umbenennbar): Inhalt zur Seite legen
-  mkdir -p "$DST.vorher-umzug-$STAMP"; find "$DST" -mindepth 1 -maxdepth 1 -exec mv -t "$DST.vorher-umzug-$STAMP" {} +; }
-cp -a "$SRC/." "$DST/"
-chown -R 568:568 "$DST"
+case "$APP" in
+radarr|sonarr|prowlarr|lidarr)
+  [ -f "$SRC/$APP.db" ] || { echo "Keine $APP.db in der Quelle."; midclt call -j app.start "$APP" >/dev/null 2>&1; exit 1; }
+  [ -f "$DST/config.xml" ] || { echo "Ziel hat keine config.xml – ist das der Konfig-Ordner der HexOS-App?"; midclt call -j app.start "$APP" >/dev/null 2>&1; exit 1; }
+  BAK="$DST.vorher-umzug-$STAMP"; mkdir -p "$BAK"
+  for f in "$DST/$APP.db" "$DST/$APP.db-wal" "$DST/$APP.db-shm"; do [ -e "$f" ] && cp -a "$f" "$BAK/" && rm -f "$f"; done
+  for f in "$SRC/$APP.db" "$SRC/$APP.db-wal" "$SRC/$APP.db-shm"; do [ -e "$f" ] && cp -a "$f" "$DST/"; done
+  [ "$APP" = prowlarr ] && [ -d "$SRC/Definitions/Custom" ] && mkdir -p "$DST/Definitions" && cp -a "$SRC/Definitions/Custom" "$DST/Definitions/"
+  chown -R 568:568 "$DST"
+  echo "$APP: Datenbank übernommen, config.xml von HexOS behalten (Sicherung: $BAK)"
+  ;;
+bazarr)
+  [ -d "$SRC/db" ] && [ -f "$SRC/config/config.yaml" ] && [ -f "$DST/config/config.yaml" ] || { echo "Bazarr: db/ oder config/config.yaml fehlt."; midclt call -j app.start "$APP" >/dev/null 2>&1; exit 1; }
+  BAK="$DST.vorher-umzug-$STAMP"; mkdir -p "$BAK"; cp -a "$DST/db" "$DST/config" "$BAK/" 2>/dev/null || true
+  rm -rf "$DST/db"; cp -a "$SRC/db" "$DST/db"
+  python3 - "$SRC/config/config.yaml" "$DST/config/config.yaml" <<'PY'
+import sys, yaml
+src, dst = sys.argv[1:3]
+new, old = yaml.safe_load(open(src)), yaml.safe_load(open(dst))
+for section, key in (("general", "port"), ("general", "base_url"), ("auth", "apikey")):
+    if key in old.get(section, {}): new.setdefault(section, {})[key] = old[section][key]
+with open(dst + ".tmp", "w") as f: yaml.safe_dump(new, f, sort_keys=False)
+PY
+  mv "$DST/config/config.yaml.tmp" "$DST/config/config.yaml"
+  chown -R 568:568 "$DST"
+  echo "bazarr: Datenbank + Einstellungen übernommen, Port/Basis-Pfad/API-Schlüssel von HexOS behalten (Sicherung: $BAK)"
+  ;;
+*)
+  mv "$DST" "$DST.vorher-umzug-$STAMP" 2>/dev/null && mkdir "$DST" || {
+    # Ziel ist selbst ein Dataset (nicht umbenennbar): Inhalt zur Seite legen
+    mkdir -p "$DST.vorher-umzug-$STAMP"; find "$DST" -mindepth 1 -maxdepth 1 -exec mv -t "$DST.vorher-umzug-$STAMP" {} +; }
+  cp -a "$SRC/." "$DST/"
+  chown -R 568:568 "$DST"
+  ;;
+esac
 if [ "$APP" = jellyfin ]; then
   for f in "$DST"/root/default/*/*.mblink; do
     [ -f "$f" ] || continue

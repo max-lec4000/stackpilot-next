@@ -47,7 +47,7 @@ export function MusicLibrary() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <div className="music-library">
-    <SectionHeading title="Deine portable Musikbibliothek" description="Bestand im unabhängigen Ordner media/music lesen und als Manifest mitnehmen." actions={<button disabled={busy} onClick={() => void scan()}>{busy ? "Bestand wird gelesen …" : "Musikbestand prüfen"}</button>} />
+    <SectionHeading title="Deine portable Musikbibliothek" description="Bestand im Musikordner lesen und als Manifest mitnehmen." actions={<button disabled={busy} onClick={() => void scan()}>{busy ? "Bestand wird gelesen …" : "Musikbestand prüfen"}</button>} />
     <p>Musikdateien bleiben unabhängig von Jellyfin. Diese Bestandsprüfung liest Dateinamen, Größen und vorhandene Ordnercover. Sie verändert keine Dateien oder Tags.</p>
     {error && <Problem message={error} />}{busy && <p role="status">Musikordner wird geprüft …</p>}
     {data && <>
@@ -55,7 +55,7 @@ export function MusicLibrary() {
       {(data.limited || data.unavailable > 0) && <p className="notice">Bestand teilweise erfasst: {data.limited ? "Prüflimit erreicht. " : ""}{data.unavailable} Einträge nicht lesbar. Angezeigte Zahlen betreffen nur den erfassten Bestand.</p>}
       <p className="muted">{data.skippedLinks} symbolische Verknüpfungen übersprungen. Tags wurden nicht ausgelesen; fehlende Ordnercover beweisen kein fehlendes eingebettetes Cover.</p>
       <div className="row"><label>Musik durchsuchen<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label><button onClick={download}>Portables Manifest herunterladen</button></div>
-      {!filtered.length ? <EmptyState title="Keine passenden Audiodateien" description="Vorhandene Musik kann im getrennten Medienordner media/music verwaltet werden." /> : <div className="table-scroll"><table><thead><tr><th scope="col">Datei / relativer Pfad</th><th scope="col">Format</th><th scope="col">Größe</th><th scope="col">Ordnercover</th><th scope="col">Metadaten</th></tr></thead><tbody>{filtered.slice((current - 1) * 30, current * 30).map((file) => <tr key={file.path}><td>{file.path}</td><td>{file.format.toUpperCase()}</td><td>{formatBytes(file.bytes)}</td><td>{file.folderCover ? "Vorhanden" : "Nicht gefunden"}</td><td><button onClick={() => setSelected(file.path)}>Tags prüfen</button></td></tr>)}</tbody></table></div>}
+      {!filtered.length ? <EmptyState title="Keine passenden Audiodateien" description="Vorhandene Musik kann im Musikordner verwaltet werden." /> : <div className="table-scroll"><table><thead><tr><th scope="col">Datei / relativer Pfad</th><th scope="col">Format</th><th scope="col">Größe</th><th scope="col">Ordnercover</th><th scope="col">Metadaten</th></tr></thead><tbody>{filtered.slice((current - 1) * 30, current * 30).map((file) => <tr key={file.path}><td>{file.path}</td><td>{file.format.toUpperCase()}</td><td>{formatBytes(file.bytes)}</td><td>{file.folderCover ? "Vorhanden" : "Nicht gefunden"}</td><td><button onClick={() => setSelected(file.path)}>Tags prüfen</button></td></tr>)}</tbody></table></div>}
       <Pagination page={current} pages={pages} onChange={setPage} label="Musikseiten" />
       <details><summary>{data.possibleDuplicates.length} mögliche Duplikatgruppen</summary><p>Gleicher Dateiname und gleiche Größe sind Hinweise, kein Nachweis identischer Audioinhalte. Es wird nichts gelöscht.</p>{data.possibleDuplicates.slice(0, 30).map((group, i) => <pre key={i}>{group.join("\n")}</pre>)}</details>
     </>}

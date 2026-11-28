@@ -3,13 +3,14 @@ import { constants } from "node:fs";
 import path from "node:path";
 const formats = new Set(["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "aif", "alac", "wma"]);
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
-export async function musicInventory(dataRoot, { limit = 10000 } = {}) {
+// Docker: Datenordner + media/music; TrueNAS: das Musik-Dataset selbst (segments = []). Jede Stufe ohne Links geöffnet.
+export async function musicInventory(dataRoot, { limit = 10000, segments = ["media", "music"] } = {}) {
   if (!path.isAbsolute(dataRoot) || !Number.isSafeInteger(limit) || limit < 1 || limit > 20000) throw Error("Ungültiger Musikpfad oder Prüfumfang.");
   const root = await realpath(dataRoot);
   const rootHandle = await open(root, directoryFlags);
   const files = [], directories = [];
   let visited = 0, skipped = 0, unavailable = 0, limited = false, totalBytes = 0;
-  let media, music;
+  const opened = [];
   const fdPath = (handle, name = "") => "/proc/self/fd/" + handle.fd + (name ? "/" + name : "");
   async function walk(handle, relative = "", depth = 0) {
     if (depth > 12) { limited = true; return; }
@@ -46,12 +47,11 @@ export async function musicInventory(dataRoot, { limit = 10000 } = {}) {
     }
   }
   try {
-    media = await open(fdPath(rootHandle, "media"), directoryFlags);
-    music = await open(fdPath(media, "music"), directoryFlags);
-    await walk(music);
+    let handle = rootHandle;
+    for (const segment of segments) opened.push((handle = await open(fdPath(handle, segment), directoryFlags)));
+    await walk(handle);
   } finally {
-    if (music) await music.close();
-    if (media) await media.close();
+    for (const handle of opened.reverse()) await handle.close();
     await rootHandle.close();
   }
   const groups = new Map();
@@ -61,7 +61,7 @@ export async function musicInventory(dataRoot, { limit = 10000 } = {}) {
     group.push(file.path); groups.set(key, group);
   }
   return {
-    schemaVersion: 1, observedAt: new Date().toISOString(), relativeRoot: "media/music",
+    schemaVersion: 1, observedAt: new Date().toISOString(), relativeRoot: segments.join("/") || ".",
     files, totalBytes, count: files.length, visited, skippedLinks: skipped, unavailable, limited,
     covers: directories,
     possibleDuplicates: [...groups.values()].filter((group) => group.length > 1),
@@ -69,14 +69,15 @@ export async function musicInventory(dataRoot, { limit = 10000 } = {}) {
     portable: true,
   };
 }
-export async function withMusicTrack(dataRoot, relative, inspect) {
+export async function withMusicTrack(dataRoot, relative, inspect, segments = ["media", "music"]) {
   if (typeof relative !== "string" || relative.length > 2000 || /[\\\x00-\x1f\x7f]/.test(relative)) throw Error("Ungültiger Musikpfad.");
-  const segments = relative.split("/");
+  const base = segments;
+  segments = relative.split("/");
   if (!segments.length || segments.some((part) => !part || part === "." || part === "..") || !formats.has(path.extname(relative).slice(1).toLowerCase())) throw Error("Ungültiger Musikpfad.");
   const handles = [];
   try {
     handles.push(await open(await realpath(dataRoot), directoryFlags));
-    for (const segment of ["media", "music", ...segments.slice(0, -1)])
+    for (const segment of [...base, ...segments.slice(0, -1)])
       handles.push(await open("/proc/self/fd/" + handles.at(-1).fd + "/" + segment, directoryFlags));
     const file = await open("/proc/self/fd/" + handles.at(-1).fd + "/" + segments.at(-1), constants.O_RDONLY | constants.O_NOFOLLOW);
     handles.push(file);

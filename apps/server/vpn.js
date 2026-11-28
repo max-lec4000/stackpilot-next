@@ -116,8 +116,18 @@ const wgKey = (config) => /PrivateKey = (\S+)/.exec(config)?.[1] || "";
  * gleichzeitig verbunden sein. youtube = darf den eigenen YouTube-Tunnel bilden (anderer
  * Schlüssel als qBittorrent).
  */
+/**
+ * Profil, mit dem qBittorrent gerade verbunden ist. TrueNAS/HexOS: das Profil der VPN-App (truenas:vpn-settings) –
+ * nicht plan.vpnProfileId, das nach dem Umzug noch auf das Profil des bisherigen Servers zeigt.
+ */
+export function qbitProfileId(vault, plan) {
+  if (!plan?.spec?.vpn) return null;
+  if (plan.platform === "truenas") return vault.get("truenas:vpn-settings")?.profileId || null;
+  return plan.vpnProfileId || null;
+}
+
 export function listVpnProfiles(vault, plan) {
-  const qbit = plan?.spec?.vpn ? plan.vpnProfileId : null;
+  const qbit = qbitProfileId(vault, plan);
   const rows = vault.names("vpn-profile:").map((n) => {
     const id = n.slice("vpn-profile:".length);
     const p = vault.get(n) || {};
@@ -142,7 +152,7 @@ export function listVpnProfiles(vault, plan) {
 
 export function removeVpnProfile(vault, plan, id) {
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw new Error("Unbekanntes VPN-Profil.");
-  if (plan?.vpnProfileId === id)
+  if ((plan?.platform === "truenas" ? qbitProfileId(vault, plan) : plan?.vpnProfileId) === id)
     throw new Error("Dieses Profil nutzt qBittorrent gerade. Erst ein anderes Profil für qBittorrent wählen.");
   if (!vault.get(`vpn-profile:${id}`)) throw new Error("Unbekanntes VPN-Profil.");
   vault.delete(`vpn-profile:${id}`);

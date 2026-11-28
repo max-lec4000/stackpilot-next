@@ -28,7 +28,15 @@ Stand: Grundlage, noch kein vollständiger Installationsweg. Der bisherige Weg (
 System → Sicherungen & Updates → **TrueNAS / HexOS** (nur in dieser Betriebsart):
 - **VPN-App einrichten:** Profil aus dem Tresor (Zugriff → VPN), Heimnetz-Adresse des NAS, Port, Download-Ordner.
   StackPilot schreibt `wg0.conf`, Prüfschlüssel, Start-Skript und qBittorrent-Bindung (0600 bzw. 0644) in seinen
-  App-Ordner und legt `sp-vpn` an (Gluetun, qBittorrent, Prüfdienst).
+  App-Ordner und legt `sp-vpn` an (Gluetun, qBittorrent, Prüfdienst). Die Anmeldung der qBittorrent-Oberfläche setzt
+  StackPilot auf seine Zugangsdaten (nur als PBKDF2-Hash, Abschnitt `[WebUI]` wie qBittorrent 5); dafür hält es die App
+  kurz an, weil qBittorrent seine Einstellungen beim Beenden zurückschreibt. StackPilot spricht qBittorrent unter der
+  Heimnetz-Adresse an, an die die App gebunden ist (nicht 127.0.0.1).
+- **Eigenes Mullvad-Gerät für das NAS:** läuft der bisherige Server noch, darf das NAS nicht denselben Geräteschlüssel nutzen.
+  Neue WireGuard-Datei (mullvad.net → „Generate key“) Datei-zu-Datei übernehmen, ohne sie auszugeben:
+  `docker exec -i <StackPilot-Container> node scripts/truenas/import-vpn-profile.mjs "<Name>" < at-vie-wg-001.conf`
+  (`--list` zeigt die Profile mit Kurz-Fingerabdruck, `--remove-key <Fingerabdruck>` entfernt die Profile eines Geräts).
+  Das qBittorrent-Profil ist auf TrueNAS immer das der VPN-App (`truenas:vpn-settings`), nicht das des alten Plans.
 - **VPN prüfen:** Mullvad-Ausgang und Ausfallsperre über den Prüfdienst im Tunnelnetz (nur 127.0.0.1, mit Schlüssel).
 - **Tailscale-Gerät anlegen:** `sp-tailscale` mit Operator-Recht für StackPilot; Anmeldelink erscheint in der Kachel.
 
@@ -162,6 +170,8 @@ gemeinsamen Übergabeordner (`/var/lib/couchdeck`, Vorlage: `…/stackpilot/couc
   nimmt die Verbindung per CONNECT an – durch den Tunnel samt Ausfallsperre. Ersetzt `docker exec` vom bisherigen Server.
   Nach einem StackPilot-Update bringt StackPilot den Prüfdienst selbst auf den neuen Stand (VPN-App kurz neu gestartet).
 - Integrationstest: `node scripts/truenas/integration-youtube.mjs` (siehe Kopf des Skripts).
+- Am Umzugstag: Solange der bisherige Server mit seinem Mullvad-Gerät läuft, dürfen dessen übernommene Profile nicht für den
+  eigenen YouTube-Tunnel genutzt werden – YouTube-Auswahl auf „über qBittorrent“ (shared) stellen oder die Profile entfernen.
 
 ## Rückkanal-Zertifikat und Sicherung der Anmeldung
 

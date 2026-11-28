@@ -1,3 +1,4 @@
+import { pbkdf2Sync } from "node:crypto";
 // VPN-App für TrueNAS/HexOS (Phase A2): Gluetun (Mullvad, WireGuard) + qBittorrent im Netz von Gluetun.
 // Lehren aus der Machbarkeitsprobe P2 (Hexmax, 27.11.2026):
 //  - WireGuard-Datei des Tresor-Profils als eingebundene Datei, nie in der App-Konfiguration;
@@ -114,12 +115,34 @@ export const RESOLV_CONF = "nameserver 127.0.0.1\noptions timeout:2 attempts:2\n
  * Schlüssel im Abschnitt [BitTorrent], lässt alles andere unverändert.
  */
 export function bindQbittorrentToTunnel(text = "") {
-  const want = { "Session\\Interface": "tun0", "Session\\InterfaceName": "tun0" };
+  return setIniValues(text, "BitTorrent", { "Session\\Interface": "tun0", "Session\\InterfaceName": "tun0" });
+}
+
+/**
+ * Anmeldung der qBittorrent-Oberfläche auf StackPilots Zugangsdaten setzen (wie im Docker-Betrieb): sonst startet die
+ * frische VPN-App mit einem Zufallspasswort und StackPilot kann qBittorrent nicht einrichten.
+ */
+export function qbittorrentLogin(text, { username, password, salt }) {
+  if (!/^[\w.@-]{1,64}$/.test(username || "") || !password || !salt) throw Error("qBittorrent: Zugangsdaten unvollständig.");
+  const s = Buffer.from(salt, "base64");
+  const hash = pbkdf2Sync(password, s, 100000, 64, "sha512");
+  // qBittorrent 5.x (Einstellungs-Migration 12) liest die Anmeldung aus [WebUI]; alte Schlüssel unter [Preferences] entfernen
+  const legal = setIniValues(text, "LegalNotice", { Accepted: "true" });
+  const old = setIniValues(legal, "Preferences", { "WebUI\\Username": null, "WebUI\\Password_PBKDF2": null });
+  return setIniValues(old, "WebUI", {
+    Username: username,
+    Password_PBKDF2: `"@ByteArray(${s.toString("base64")}:${hash.toString("base64")})"`,
+  });
+}
+
+/** Schlüssel in einem Abschnitt einer qBittorrent.conf setzen (null = entfernen); alles andere bleibt unverändert. */
+export function setIniValues(text = "", section, want) {
   const lines = String(text) ? String(text).replace(/\n$/, "").split("\n") : [];
-  let start = lines.findIndex((l) => l.trim() === "[BitTorrent]");
+  let start = lines.findIndex((l) => l.trim() === `[${section}]`);
+  if (start < 0 && Object.values(want).every((v) => v === null)) return String(text); // nichts zu entfernen
   if (start < 0) {
     if (lines.length && lines.at(-1) !== "") lines.push("");
-    lines.push("[BitTorrent]");
+    lines.push(`[${section}]`);
     start = lines.length - 1;
   }
   let end = lines.findIndex((l, i) => i > start && /^\[.+\]$/.test(l.trim()));
@@ -127,6 +150,7 @@ export function bindQbittorrentToTunnel(text = "") {
   while (end - 1 > start && lines[end - 1].trim() === "") end--; // neue Zeilen vor die Leerzeile
   for (const [k, v] of Object.entries(want)) {
     const i = lines.findIndex((l, j) => j > start && j < end && l.startsWith(k + "="));
+    if (v === null) { if (i >= 0) { lines.splice(i, 1); end--; } continue; }
     if (i >= 0) lines[i] = `${k}=${v}`;
     else { lines.splice(end, 0, `${k}=${v}`); end++; }
   }

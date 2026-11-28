@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { StateStore } from "./state.js";
 import { Vault } from "./vault.js";
-import { importVpn, listVpnProfiles, removeVpnProfile, profileName } from "./vpn.js";
+import { importVpn, listVpnProfiles, removeVpnProfile, profileName, qbitProfileId } from "./vpn.js";
 import { YouTubeTunnel, wireproxyConfig } from "./youtube-tunnel.js";
 
 const wg = (n) => `[Interface]\nPrivateKey = ${randomBytes(32).toString("base64")}\nAddress = 10.64.1.${n}/32\nDNS = 10.64.0.1\n[Peer]\nPublicKey = ${randomBytes(32).toString("base64")}\nAllowedIPs = 0.0.0.0/0,::0/0\nEndpoint = 185.213.154.${n}:51820\n`;
@@ -119,4 +119,24 @@ test("YouTube-Auswahl: automatisch, festes Profil, qBittorrent-Tunnel mitnutzen"
   assert.deepEqual(t.pool(), []);
   assert.equal(t.status().mode, "shared");
   void y1;
+});
+
+test("TrueNAS nach dem Umzug: qBittorrent-Profil kommt von der VPN-App, nicht aus dem alten Plan", () => {
+  const store = new Map();
+  const vault = { get: (k) => store.get(k), set: (k, v) => store.set(k, v), delete: (k) => store.delete(k),
+    names: (p) => [...store.keys()].filter((k) => k.startsWith(p)) };
+  const old = importVpn(vault, wg(1), "bisheriger Server");
+  const neu = importVpn(vault, wg(2), "NAS");
+  const plan = { platform: "truenas", spec: { vpn: true }, vpnProfileId: old.id };
+  // VPN-App noch nicht eingerichtet: kein Profil gilt als qBittorrent-Profil
+  assert.equal(qbitProfileId(vault, plan), null);
+  store.set("truenas:vpn-settings", { profileId: neu.id, probePort: 18181 });
+  assert.equal(qbitProfileId(vault, plan), neu.id);
+  const list = listVpnProfiles(vault, plan);
+  assert.deepEqual(list.map((p) => [p.id, p.qbittorrent, p.youtube]), [[neu.id, true, false], [old.id, false, true]]);
+  assert.throws(() => removeVpnProfile(vault, plan, neu.id), /qBittorrent/);
+  // Profil des bisherigen Servers darf nach dem Umzug weg, obwohl der alte Plan noch darauf zeigt
+  removeVpnProfile(vault, plan, old.id);
+  assert.equal(listVpnProfiles(vault, plan).length, 1);
+  assert.equal(qbitProfileId(vault, { spec: { vpn: true }, vpnProfileId: "x" }), "x", "Docker-Betrieb unverändert");
 });

@@ -6,7 +6,8 @@
 import { mkdir, writeFile, rename, chmod, readFile } from "node:fs/promises";
 import { randomBytes, X509Certificate, createPrivateKey } from "node:crypto";
 import path from "node:path";
-import { VPN_APP, vpnCompose, WAIT_FOR_TUNNEL, RESOLV_CONF, bindQbittorrentToTunnel } from "./vpn-app.js";
+import { VPN_APP, vpnCompose, WAIT_FOR_TUNNEL, RESOLV_CONF, bindQbittorrentToTunnel, qbittorrentLogin } from "./vpn-app.js";
+import { serviceCredentials } from "../provision-files.js";
 import { VPN_PROBE_SERVER } from "./vpn-probe-server.js";
 import { TAILSCALE_APP, tailscaleCompose, passwdWithOperator } from "./tailscale.js";
 import { gluetunAuth } from "../vpn-switch.js";
@@ -96,6 +97,9 @@ export class TrueNasSetup {
     const reasons = await apps.validate(VPN_APP, compose);
     if (reasons.length) throw userFacing(`VPN-App abgelehnt: ${reasons.join("; ")}`);
     const L = this.local;
+    // Laufendes qBittorrent schreibt seine Einstellungen beim Beenden zurück – vorher anhalten, sonst gehen Änderungen verloren
+    const exists = await apps.get(VPN_APP);
+    if (exists?.state === "RUNNING") await apps.stop(VPN_APP);
     for (const d of [dirs.secrets, dirs.config, dirs.init, dirs.probe, downloads]) await mkdir(L(d), { recursive: true, mode: 0o750 });
     await chmod(L(dirs.secrets), 0o700);
     await atomic(L(path.join(dirs.secrets, "wg0.conf")), profile.config, 0o600);
@@ -108,9 +112,12 @@ export class TrueNasSetup {
     const qconf = L(path.join(dirs.config, "qBittorrent", "qBittorrent.conf"));
     await mkdir(path.dirname(qconf), { recursive: true, mode: 0o750 });
     const before = await readFile(qconf, "utf8").catch(() => "");
-    await atomic(qconf, bindQbittorrentToTunnel(before), 0o640);
-    const exists = await apps.get(VPN_APP);
-    const app = exists ? await apps.update(VPN_APP, compose) : await apps.create(VPN_APP, compose);
+    // Anmeldung auf StackPilots qBittorrent-Zugangsdaten (aus dem übernommenen Plan), sonst Zufallspasswort der App
+    const plan = this.engine?.()?.current()?.plan;
+    const creds = plan?.spec?.username ? serviceCredentials(this.vault(), plan, "qBittorrent") : null;
+    await atomic(qconf, creds ? qbittorrentLogin(bindQbittorrentToTunnel(before), creds) : bindQbittorrentToTunnel(before), 0o640);
+    let app = exists ? await apps.update(VPN_APP, compose) : await apps.create(VPN_APP, compose);
+    if (exists && app?.state !== "RUNNING") app = await apps.start(VPN_APP);
     this.vault().set("truenas:vpn-settings", { profileId, bind, webPort, probePort: webPort + 1, downloads });
     return app;
   }

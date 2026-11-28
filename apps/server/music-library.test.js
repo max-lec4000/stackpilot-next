@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm, readFile } from "node:fs/promis
 import path from "node:path";
 import { musicInventory, withMusicTrack } from "./music-library.js";
 import { inspectMusicTags } from "./music-tags.js";
+import { musicLocation } from "./media-paths.js";
 function id3(title) {
   const payload = Buffer.concat([Buffer.from([3]), Buffer.from(title)]);
   const frame = Buffer.alloc(10); frame.write("TIT2"); frame.writeUInt32BE(payload.length, 4);
@@ -40,5 +41,19 @@ test("Ungültige Tags werden unbestätigt und unbekannte Formate nicht als taglo
     await writeFile(path.join(music, "other.m4a"), Buffer.alloc(20));
     assert.equal((await withMusicTrack(root, "bad.mp3", inspectMusicTags)).state, "unconfirmed");
     assert.equal((await withMusicTrack(root, "other.m4a", inspectMusicTags)).state, "unsupported");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("TrueNAS: Musik-Dataset direkt als Wurzel (HexOS-Location Music)", async () => {
+  const root = await mkdtemp("/tmp/sp-music-nas-");
+  try {
+    await mkdir(path.join(root, "Artist"), { recursive: true });
+    await writeFile(path.join(root, "Artist/song.mp3"), id3("NAS-Titel"));
+    const result = await musicInventory(root, { segments: [] });
+    assert.equal(result.count, 1); assert.equal(result.files[0].path, "Artist/song.mp3"); assert.equal(result.relativeRoot, ".");
+    assert.equal((await withMusicTrack(root, "Artist/song.mp3", inspectMusicTags, [])).fields.title, "NAS-Titel");
+    assert.deepEqual(musicLocation({ platform: "truenas", storage: { music: root } }), { root, segments: [] });
+    assert.deepEqual(musicLocation({ spec: { path: "/srv/sp" } }), { root: "/srv/sp", segments: ["media", "music"] });
+    assert.equal(musicLocation({ platform: "truenas", storage: {} }), null);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

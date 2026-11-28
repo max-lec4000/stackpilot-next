@@ -48,6 +48,9 @@ export class Services {
     );
   }
   base(name) {
+    // TrueNAS: die VPN-App veröffentlicht qBittorrent nur auf der Heimnetz-Adresse (nicht 127.0.0.1)
+    if (this.plan.platform === "truenas" && name === "qBittorrent")
+      return `http://${this.vault.get?.("truenas:vpn-settings")?.bind || this.plan.hostAddress}:${this.plan.ports[name]}`;
     return `http://127.0.0.1:${this.plan.ports[name]}`;
   }
   /**

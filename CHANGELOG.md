@@ -31,6 +31,13 @@
 - Anmeldung auf einen neuen Tailnet-Namen umstellen (z. B. das eigene
   Tailscale-Gerät auf dem NAS): Authentik, Jellyfin-Schutz, Rückkanal mit neuem
   Zertifikat, Jellyfin-SSO und Serve in einem Schritt.
+- Aus der Generalprobe des Umzugs: die VPN-App setzt die Anmeldung von
+  qBittorrent auf StackPilots Zugangsdaten (Format von qBittorrent 5) und
+  StackPilot erreicht qBittorrent unter der Heimnetz-Adresse des NAS; das
+  qBittorrent-Profil ist auf TrueNAS das der VPN-App, sodass der eigene
+  YouTube-Tunnel nie denselben Mullvad-Schlüssel nutzt; die Musik-Ansicht liest
+  das Musik-Dataset. Neues Skript, um ein Mullvad-Profil Datei-zu-Datei in den
+  Tresor zu übernehmen (`scripts/truenas/import-vpn-profile.mjs`).
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

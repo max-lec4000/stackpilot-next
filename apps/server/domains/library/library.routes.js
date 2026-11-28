@@ -2,6 +2,7 @@
 // löschen) und der gesicherte Austausch importierter Versionen.
 import { globalSearch } from "../../global-search.js";
 import { musicInventory, withMusicTrack } from "../../music-library.js";
+import { musicLocation } from "../../media-paths.js";
 import { inspectMusicTags } from "../../music-tags.js";
 import { rawResponse } from "../../routes.js";
 
@@ -34,18 +35,25 @@ export function libraryRoutes({ hub, installer, importedReplacement, seriesRemov
     if (!current || current.job.status !== "completed") throw userFacing("Zuerst die Einrichtung abschließen.");
     return current.plan.spec.path;
   };
+  const music = () => {
+    const current = installer().current();
+    if (!current || current.job.status !== "completed") throw userFacing("Zuerst die Einrichtung abschließen.");
+    const at = musicLocation(current.plan);
+    if (!at) throw userFacing("Kein Musikordner eingerichtet.");
+    return at;
+  };
   return [
     get("/api/search", ({ url }) => globalSearch(q(url, "query"), hub)),
     get("/api/media/search", ({ url }) => hub.search(q(url, "q"), q(url, "page") || 1)),
     get("/api/media/detail", ({ url }) => hub.detail(q(url, "type"), q(url, "id"))),
     get("/api/media/poster", ({ url }) => poster(q(url, "path") || "")),
-    get("/api/music", () => musicInventory(mediaPath())),
-    get("/api/music/tags", ({ url }) => withMusicTrack(mediaPath(), q(url, "path"), async (file, before) => {
+    get("/api/music", () => { const at = music(); return musicInventory(at.root, { segments: at.segments }); }),
+    get("/api/music/tags", ({ url }) => { const at = music(); return withMusicTrack(at.root, q(url, "path"), async (file, before) => {
       const report = await inspectMusicTags(file, before), after = await file.stat();
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs)
         return { state: "unconfirmed", fields: {}, embeddedCover: null, message: "Datei wurde während der Prüfung geändert. Erneut prüfen." };
       return report;
-    })),
+    }, at.segments); }),
     get("/api/media/replacements", () => importedReplacement.jobs()),
     get("/api/media/series-inventory", () => seriesRemoval.list()),
     get("/api/media/libraries", () => libraryOverview.read()),

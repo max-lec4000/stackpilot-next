@@ -21,6 +21,11 @@ test("Adressen: bisher Docker-Namen, auf TrueNAS NAS-Adresse und Host-Port", () 
   assert.deepEqual(t.endpoint("Radarr"), { host: "192.0.2.10", port: 30025 });
   assert.equal(t.appUrl("Jellyfin"), "http://192.0.2.10:30013");
   assert.equal(t.dockerUrl("Jellyfin"), "http://jellyfin:8096");
+  // StackPilot selbst: Katalog-Apps über 127.0.0.1, qBittorrent über die Adresse, an die die VPN-App bindet
+  const q = new Services({ ...truenasPlan, ports: { ...truenasPlan.ports, qBittorrent: 18180 } }, vaultOf({ "truenas:vpn-settings": { bind: "192.0.2.20" } }));
+  assert.equal(q.base("Radarr"), "http://127.0.0.1:30025");
+  assert.equal(q.base("qBittorrent"), "http://192.0.2.20:18180");
+  assert.equal(new Services({ ...truenasPlan, ports: { qBittorrent: 18180 } }, vaultOf()).base("qBittorrent"), "http://192.0.2.10:18180");
 });
 
 test("Seerr nach dem Umzug: Anmeldung per eigenem Schlüssel, Jellyfin- und Radarr-Adresse nachgezogen", async () => {

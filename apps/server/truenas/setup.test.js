@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pbkdf2Sync } from "node:crypto";
 import { TrueNasSetup } from "./setup.js";
 import { TrueNasApps } from "./apps.js";
 import { policyFor } from "./platform.js";
@@ -19,7 +20,8 @@ function world() {
   const tmp = mkdtempSync(path.join(tmpdir(), "sp-truenas-setup-"));
   const local = (p) => path.join(tmp, p);
   const store = new Map([[`vpn-profile:${PROFILE_ID}`, profile]]);
-  const vault = { get: (n) => store.get(n), set: (n, v) => store.set(n, v), names: (pre) => [...store.keys()].filter((k) => k.startsWith(pre)) };
+  const vault = { get: (n) => store.get(n), set: (n, v) => store.set(n, v), names: (pre) => [...store.keys()].filter((k) => k.startsWith(pre)),
+    ensure: (n, f) => (store.has(n) ? store.get(n) : (store.set(n, f()), store.get(n))) };
   const created = [];
   const apps = new Map();
   const client = {
@@ -36,7 +38,8 @@ function world() {
   const roots = [ROOT, "/mnt/tank/Downloads"];
   const manager = new TrueNasApps(client, (n) => policyFor(n, roots));
   const platform = { enabled: true, roots, apps: () => manager };
-  return { tmp, local, vault, store, created, setup: (fetch) => new TrueNasSetup({ platform, vault: () => vault, local, fetch }) };
+  return { tmp, local, vault, store, created, setupArgs: { platform, vault: () => vault, local },
+    setup: (fetch) => new TrueNasSetup({ platform, vault: () => vault, local, fetch }) };
 }
 
 test("Einrichtung VPN: Dateien aus dem Tresor, App geprüft angelegt, Schlüssel nie in der App-Beschreibung", async () => {
@@ -144,5 +147,25 @@ test("Rückkanal-Zertifikat: Erneuerung kurz vor Ablauf über Tailscale, sonst n
     const other = { ...cert(90) };
     platform.tailscale.certPair = async () => ({ cert: other.cert.replace(/x/g, "x"), key: cert(90).key });
     await assert.rejects(setup.renewBackchannelCert({ force: true }), /kein passendes/);
+  } finally { rmSync(w.tmp, { recursive: true, force: true }); }
+});
+
+test("Einrichtung VPN nach dem Umzug: qBittorrent-Anmeldung mit StackPilots Zugangsdaten", async () => {
+  const w = world();
+  try {
+    const plan = { rootId: "r", spec: { username: "max", selected: ["qBittorrent"] } };
+    const creds = { username: "max", password: "geheim-qbit", salt: Buffer.alloc(16, 7).toString("base64"), apiKey: "x" };
+    w.store.set("deployment:r:qbittorrent", creds);
+    const engine = () => ({ current: () => ({ plan }) });
+    const q = w.local(`${ROOT}/vpn/config/qBittorrent/qBittorrent.conf`);
+    mkdirSync(path.dirname(q), { recursive: true });
+    writeFileSync(q, "[Preferences]\nWebUI\\Port=18180\nWebUI\\Username=admin\n");
+    await new TrueNasSetup({ ...w.setupArgs, engine }).ensureVpn({ profileId: PROFILE_ID, bind: "192.0.2.10", downloads: "/mnt/tank/Downloads/stackpilot" });
+    const text = readFileSync(q, "utf8");
+    const hash = pbkdf2Sync("geheim-qbit", Buffer.alloc(16, 7), 100000, 64, "sha512").toString("base64");
+    assert.ok(text.includes("[WebUI]\nUsername=max\nPassword_PBKDF2=") && !text.includes("Username=admin"), "Anmeldung unter [WebUI] wie qBittorrent 5");
+    assert.ok(text.includes(`Password_PBKDF2="@ByteArray(${Buffer.alloc(16, 7).toString("base64")}:${hash})"`));
+    assert.ok(text.includes("WebUI\\Port=18180") && text.includes("[LegalNotice]\nAccepted=true") && text.includes("Session\\Interface=tun0"));
+    assert.equal(text.includes("geheim-qbit"), false, "Passwort nur als Hash");
   } finally { rmSync(w.tmp, { recursive: true, force: true }); }
 });

@@ -97,6 +97,12 @@ export function versionsPath(plan, kind) {
   return "/data/.stackpilot-versions";
 }
 
+/** Musikordner für StackPilots Musik-Ansicht: Wurzel (ohne Links geöffnet) + Unterordner darunter. */
+export function musicLocation(plan) {
+  if (plan?.platform === "truenas") return plan.storage?.music ? { root: plan.storage.music, segments: [] } : null;
+  return typeof plan?.spec?.path === "string" ? { root: plan.spec.path, segments: ["media", "music"] } : null;
+}
+
 /** Liegt ein Container-Pfad in einem der gemeinsamen Ordner (Bibliotheken oder Downloads)? */
 export function sharedPath(plan, p) {
   const c = mediaLayout(plan).container;

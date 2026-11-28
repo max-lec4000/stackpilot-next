@@ -29,6 +29,7 @@ type Check = { action: string; passed: boolean; reason: string | null };
 type Adoption = {
   services: Record<string, { app: string; state: string; port: number; keyFound: boolean | null; authOpen: boolean | null }>;
   problems: string[];
+  storage?: { movies?: string; tv?: string; music?: string; downloads?: string; views?: Record<string, string> };
   current: { id: string; platform: string; selected: string[] } | null;
   missing: string[];
 };
@@ -287,6 +288,13 @@ export function TrueNas() {
               </li>
             ))}
           </ul>
+          {adoption.storage && (
+            <p className="muted">
+              Speicherorte: {([["Filme", adoption.storage.movies], ["Serien", adoption.storage.tv], ["Musik", adoption.storage.music], ["Downloads", adoption.storage.downloads]] as const)
+                .filter(([, d]) => d).map(([label, d]) => `${label} ${d}`).join(" · ") || "keine gefunden"}
+              {" "}– StackPilot braucht diese Ordner unter demselben Pfad eingebunden (Vorlage <code>deploy/truenas/stackpilot-app.yaml</code>).
+            </p>
+          )}
           {adoption.problems.map((p) => <p key={p} className="error">{p}</p>)}
           {adoption.current ? (
             <p className="muted">

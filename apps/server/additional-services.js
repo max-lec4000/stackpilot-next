@@ -1,4 +1,5 @@
 import { catalog } from "./catalog.js";
+import { mediaRoot } from "./media-paths.js";
 import { randomBytes } from "node:crypto";
 import { JellyfinAdapter } from "./adapters/jellyfin.js";
 export const additionalNames = ["Bazarr", "Seerr", "Streamystats"];
@@ -206,9 +207,12 @@ export class AdditionalServices {
         // Umzug: Adresse und Schlüssel der ARR-App in Seerr nachziehen
         const t = this.endpoint(name);
         const apiKey = this.s.credentials(name).apiKey;
-        if (mine.hostname !== t.host || mine.port !== t.port || mine.apiKey !== apiKey) {
+        // Medienordner aufs HexOS-Schema (/movies, /shows), wenn noch der bisherige Docker-Pfad eingetragen ist
+        const activeDirectory = mediaRoot(this.s.plan, name === "Sonarr" ? "tv" : "movies");
+        const moveDir = mine.activeDirectory !== activeDirectory && String(mine.activeDirectory || "").startsWith("/data/media/");
+        if (mine.hostname !== t.host || mine.port !== t.port || mine.apiKey !== apiKey || moveDir) {
           const { id: _id, ...fields } = mine; // id ist in Seerr schreibgeschützt
-          const body = { ...fields, hostname: t.host, port: t.port, apiKey };
+          const body = { ...fields, hostname: t.host, port: t.port, apiKey, ...(moveDir ? { activeDirectory } : {}) };
           await this.seerr(route + "/test", { method: "POST", body });
           await this.seerr(route + "/" + mine.id, { method: "PUT", body });
         }
@@ -227,7 +231,7 @@ export class AdditionalServices {
         baseUrl: "",
         activeProfileId: profile.id,
         activeProfileName: profile.name,
-        activeDirectory: "/data/media/" + (name === "Sonarr" ? "tv" : "movies"),
+        activeDirectory: mediaRoot(this.s.plan, name === "Sonarr" ? "tv" : "movies"),
         tags: [],
         is4k: false,
         isDefault: before.length === 0,

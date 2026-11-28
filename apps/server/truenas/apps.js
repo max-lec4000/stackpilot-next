@@ -25,6 +25,8 @@ export function summarize(app) {
       (p.host_ports || []).map((h) => ({ host: h.host_port, ip: h.host_ip || null, container: p.container_port, protocol: p.protocol }))),
     containers: (w.container_details || []).map((c) => ({ service: c.service_name, state: c.state, id: c.id })),
     hostPaths: [...new Set((w.volumes || []).filter((v) => v.type === "bind").map((v) => v.source))],
+    mounts: (w.volumes || []).filter((v) => v.type === "bind" && v.source && v.destination)
+      .map((v) => ({ source: v.source, destination: v.destination })),
     networks: (w.networks || []).map((n) => n.Name || n.name).filter(Boolean),
   };
 }

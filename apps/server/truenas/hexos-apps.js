@@ -48,7 +48,49 @@ export function discoverMediaApps(apps) {
       state: app.state,
       url: port ? `http://127.0.0.1:${port.host}` : null,
       configDirs: app.hostPaths,
+      mounts: app.mounts || [],
     };
   }
   return out;
+}
+
+/** Wo sieht eine App einen NAS-Ordner? (Container-Pfad über ihre Einbindungen; null = gar nicht) */
+export function containerView(mounts, hostDir) {
+  let best = null;
+  for (const m of mounts || []) {
+    const src = m.source.replace(/\/+$/, "");
+    if (hostDir !== src && !hostDir.startsWith(src + "/")) continue;
+    if (!best || src.length > best.src.length) best = { src, dest: m.destination.replace(/\/+$/, "") };
+  }
+  return best ? best.dest + hostDir.slice(best.src.length) : null;
+}
+
+const MEDIA_MOUNTS = { movies: "/movies", tv: "/shows", music: "/music" };
+const KIND_APPS = { movies: ["jellyfin", "radarr"], tv: ["jellyfin", "sonarr"], music: ["jellyfin", "lidarr"] };
+const ARR_APPS = { Radarr: ["radarr", "movies"], Sonarr: ["sonarr", "tv"], Lidarr: ["lidarr", "music"] };
+
+/**
+ * Speicherorte nach HexOS-Schema: NAS-Ordner der Bibliotheken (aus den Einbindungen /movies, /shows, /music von
+ * Jellyfin/ARR), Download-Ordner (StackPilots VPN-App) und wie jede ARR-App diesen Download-Ordner sieht.
+ */
+export function discoverStorage(media, downloads) {
+  const storage = { views: {} }, problems = [];
+  for (const [kind, dest] of Object.entries(MEDIA_MOUNTS)) {
+    const sources = new Set();
+    for (const app of KIND_APPS[kind]) for (const m of media[app]?.mounts || []) if (m.destination.replace(/\/+$/, "") === dest) sources.add(m.source.replace(/\/+$/, ""));
+    if (sources.size > 1) problems.push(`${dest}: Apps binden verschiedene NAS-Ordner ein (${[...sources].join(", ")})`);
+    if (sources.size) storage[kind] = [...sources][0];
+  }
+  if (typeof downloads === "string") storage.downloads = downloads.replace(/\/+$/, "");
+  for (const [name, [app, kind]] of Object.entries(ARR_APPS)) {
+    const m = media[app];
+    if (!m) continue;
+    if (!m.mounts.some((x) => x.destination.replace(/\/+$/, "") === MEDIA_MOUNTS[kind]))
+      problems.push(`${app}: Medienordner ${MEDIA_MOUNTS[kind]} ist nicht eingebunden`);
+    if (!storage.downloads) continue;
+    const view = containerView(m.mounts, storage.downloads);
+    if (!view) problems.push(`${app}: sieht den Download-Ordner von StackPilot nicht – in HexOS den Download-Ordner einbinden`);
+    else storage.views[name] = view;
+  }
+  return { storage, problems };
 }

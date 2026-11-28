@@ -1,3 +1,4 @@
+import { primaryStoragePath } from "./media-paths.js";
 import { qbitAdapter } from "./adapters/qbittorrent.js";
 import { createCappedCouchdeckRequest } from "./couchdeck-film-requests.js";
 import { inspectPath } from "./inventory.js";
@@ -210,8 +211,8 @@ export class MediaHub {
             throw Error("Das Seerr-Konto konnte nicht dem Wohnzimmer-Konto zugeordnet werden.");
 
         }
-        if (typeof plan.spec.path === "string") {
-          const storage = storageHealth(await this.storage(plan.spec.path));
+        if (primaryStoragePath(plan)) {
+          const storage = storageHealth(await this.storage(primaryStoragePath(plan)));
           if (storage.state === "critical")
             throw Object.assign(Error(storage.reason), { userFacing: true });
         }

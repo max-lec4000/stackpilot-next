@@ -5,20 +5,19 @@
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { hostPath } from "./storage-overview.js";
+import { hostPath, mediaKindOf, mediaRelative, mediaHostRoots, recycleBin } from "./media-paths.js";
 
 const text = (v, n = 160) => (typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, n) : "");
 const fail = (m) => Object.assign(Error(m), { userFacing: true });
 const list = (v) => (Array.isArray(v) ? v : []);
 const token = (p) => createHash("sha256").update(String(p)).digest("hex").slice(0, 16);
 const pad = (n) => String(n).padStart(2, "0");
-export const BIN = { Radarr: "/data/papierkorb/filme", Sonarr: "/data/papierkorb/serien" };
 export const BIN_DAYS = [7, 14, 30, 60, 90];
 export const KEEP_DAYS = [90, 180, 365, 730];
 const DAY = 86400000;
 
 /** Doppelte Fassungen aus Jellyfin-Einträgen (Filme bzw. Folgen) bilden. */
-export function duplicateGroups(items, kind) {
+export function duplicateGroups(items, kind, plan = null) {
   const groups = new Map();
   for (const i of list(items)) {
     const key = kind === "movie"
@@ -31,7 +30,7 @@ export function duplicateGroups(items, kind) {
   for (const members of groups.values()) {
     const versions = [];
     for (const i of members) for (const m of list(i.MediaSources).length ? i.MediaSources : [{ Path: i.Path, Size: null }])
-      if (typeof m.Path === "string" && m.Path.startsWith("/data/media/") && !versions.some((v) => v.path === m.Path))
+      if (typeof m.Path === "string" && mediaKindOf(plan, m.Path) && !versions.some((v) => v.path === m.Path))
         versions.push({ path: m.Path, size: Number(m.Size) || null, itemId: i.Id });
     if (versions.length < 2) continue;
     const first = members[0];
@@ -82,8 +81,8 @@ export class LibraryCare {
       try {
         const cfg = await s.arr(service, "/config/mediamanagement");
         const current = text(cfg.recycleBin, 300);
-        const ours = current.replace(/\/+$/, "") === BIN[service];
-        const usage = ours ? await this.binSize(hostPath(plan, BIN[service])) : null;
+        const ours = current.replace(/\/+$/, "") === recycleBin(plan, service);
+        const usage = ours ? await this.binSize(hostPath(plan, recycleBin(plan, service))) : null;
         return { service, enabled: !!current, ours, foreign: current && !ours ? current : null,
           days: Number(cfg.recycleBinCleanupDays) || 0, usage, choices: BIN_DAYS };
       } catch {
@@ -103,8 +102,8 @@ export class LibraryCare {
     return this.hub.mutate([body.service], async ({ s }) => {
       const cfg = await s.arr(body.service, "/config/mediamanagement");
       if (!cfg || typeof cfg !== "object") throw Error("Einstellungen nicht lesbar.");
-      if (body.enabled) await this.fs.mkdir(hostPath(plan, BIN[body.service]), { recursive: true, mode: 0o750 });
-      const next = { ...cfg, recycleBin: body.enabled ? BIN[body.service] : "", ...(body.enabled ? { recycleBinCleanupDays: days } : {}) };
+      if (body.enabled) await this.fs.mkdir(hostPath(plan, recycleBin(plan, body.service)), { recursive: true, mode: 0o750 });
+      const next = { ...cfg, recycleBin: body.enabled ? recycleBin(plan, body.service) : "", ...(body.enabled ? { recycleBinCleanupDays: days } : {}) };
       await s.arr(body.service, `/config/mediamanagement${cfg.id ? `/${cfg.id}` : ""}`, { method: "PUT", body: next });
       const after = await s.arr(body.service, "/config/mediamanagement");
       if ((after.recycleBin || "") !== next.recycleBin || (body.enabled && Number(after.recycleBinCleanupDays) !== days))
@@ -118,7 +117,7 @@ export class LibraryCare {
     if (body.confirmation !== "OK") throw fail("Leeren mit OK bestätigen.");
     const plan = this.plan();
     if (!this.arrs(plan).includes(body.service)) throw fail("Radarr oder Sonarr wählen.");
-    const dir = hostPath(plan, BIN[body.service]);
+    const dir = hostPath(plan, recycleBin(plan, body.service));
     const st = await this.fs.lstat(dir).catch(() => null);
     if (!st?.isDirectory() || st.isSymbolicLink()) throw fail("Der Papierkorb ist leer oder kein normaler Ordner.");
     const before = await this.binSize(dir);
@@ -150,7 +149,7 @@ export class LibraryCare {
     if (!movies && !episodes) throw Error("Jellyfin-Bibliothek nicht lesbar.");
     // Jellyfin meldet gerade gelöschte Dateien noch eine Weile – nur vorhandene zählen
     const groups = [];
-    for (const g of [...duplicateGroups(movies?.Items, "movie"), ...duplicateGroups(episodes?.Items, "tv")].slice(0, 300)) {
+    for (const g of [...duplicateGroups(movies?.Items, "movie", plan), ...duplicateGroups(episodes?.Items, "tv", plan)].slice(0, 300)) {
       const versions = [];
       for (const v of g.versions) {
         const host = hostPath(plan, v.path);
@@ -170,7 +169,7 @@ export class LibraryCare {
     return {
       checkedAt: new Date(this.now()).toISOString(), total: groups.length,
       groups: groups.slice(0, 100).map((g) => ({ title: g.title, kind: g.kind, versions: g.versions.map((v) => ({
-        token: v.token, file: text(v.path.slice("/data/media/".length), 300), size: v.size, managed: v.managed })) })),
+        token: v.token, file: text(mediaRelative(plan, v.path), 300), size: v.size, managed: v.managed })) })),
     };
   }
   /** Eine nicht verwaltete Fassung löschen. body: { token, confirmation } */
@@ -187,7 +186,7 @@ export class LibraryCare {
       if (v.managed) throw fail(`Diese Datei verwaltet ${group.kind === "movie" ? "Radarr" : "Sonarr"} – sie bleibt. Bei Bedarf dort austauschen.`);
       if (!group.versions.some((x) => x.token !== v.token)) throw fail("Es bliebe keine Fassung übrig.");
       const host = hostPath(plan, v.path);
-      if (!host || !host.startsWith(path.join(plan.spec.path, "media") + path.sep)) throw fail("Datei liegt außerhalb der Bibliothek.");
+      if (!host || !mediaHostRoots(plan).some((r) => host.startsWith(r + path.sep))) throw fail("Datei liegt außerhalb der Bibliothek.");
       const st = await this.fs.lstat(host).catch(() => null);
       if (!st?.isFile() || st.isSymbolicLink()) throw fail("Keine normale Datei – wird nicht gelöscht.");
       if (v.size && st.size !== v.size) throw fail("Die Datei hat sich geändert. Neu laden.");

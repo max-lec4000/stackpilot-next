@@ -4,11 +4,11 @@ import { action } from "./RetirementPanel";
 import { ConfirmBar, SectionHeading, useAction } from "./ui";
 import { formatBytes } from "../../../packages/domain/format.js";
 
-type Disk = { labels: string[]; total: number; free: number; used: number };
+type Disk = { labels: string[]; total: number; free: number; used: number; pool?: string; partial?: boolean };
 type Part = { bytes: number; items: number } | null | undefined;
 type Orphan = { hash: string; name: string; size: number; category: string; ratio: number; seeding: boolean; completedAt: string | null };
 type Overview = {
-  checkedAt: string; disks: Disk[]; appdata: { bytes: number; partial: boolean } | null;
+  checkedAt: string; disks: Disk[]; appdata: { bytes: number; partial: boolean } | null; hardlinks?: boolean;
   library: { movies?: Part; series?: Part; music?: Part };
   downloads: { total: number; complete: number; incomplete: number; orphans: Orphan[]; orphanBytes: number } | null;
 };
@@ -36,9 +36,9 @@ export function StorageView() {
           const pct = d.total ? Math.round((d.used / d.total) * 100) : 0;
           return (
             <article key={d.labels.join()} className="storage-disk">
-              <h3>{d.labels.join(" · ")}</h3>
+              <h3>{d.pool ? `Pool ${d.pool}: ` : ""}{d.labels.join(" · ")}</h3>
               <progress max={100} value={pct} aria-label={`Belegt ${pct} %`} className={pct >= 90 ? "critical" : pct >= 80 ? "warning" : ""} />
-              <p>{formatBytes(d.used)} von {formatBytes(d.total)} belegt ({pct} %) · <b>{formatBytes(d.free)} frei</b></p>
+              <p>{formatBytes(d.used)} von {formatBytes(d.total)} belegt ({pct} %) · <b>{formatBytes(d.free)} frei</b>{d.partial ? <span className="muted"> · belegt = nur diese Ordner, andere Daten im Pool nicht mitgezählt</span> : null}</p>
             </article>
           );
         })}
@@ -49,11 +49,16 @@ export function StorageView() {
           <li key={label}><b>{label}</b> {p ? <>{formatBytes(p.bytes)} <span className="muted">· {p.items} {unit}</span></> : <span className="muted">nicht ermittelbar</span>}</li>
         ))}
         {data.downloads && (
-          <li><b>Downloads</b> {formatBytes(data.downloads.total)} <span className="muted">· {data.downloads.complete} fertig, {data.downloads.incomplete} laufend – fertige, schon übernommene Downloads belegen keinen zusätzlichen Platz (gleiche Datei per Hardlink)</span></li>
+          <li><b>Downloads</b> {formatBytes(data.downloads.total)} <span className="muted">· {data.downloads.complete} fertig, {data.downloads.incomplete} laufend – {data.hardlinks === false
+            ? "auf dem NAS kopiert der Import in die Bibliothek (eigene Datasets): fertige Downloads belegen bis zum Entfernen doppelt Platz"
+            : "fertige, schon übernommene Downloads belegen keinen zusätzlichen Platz (gleiche Datei per Hardlink)"}</span></li>
         )}
         <li><b>App-Daten</b> {data.appdata ? <>{data.appdata.partial ? "mindestens " : ""}{formatBytes(data.appdata.bytes)}</> : <span className="muted">nicht ermittelbar</span>} <span className="muted">· Einstellungen, Datenbanken, Vorschaubilder{data.appdata?.partial ? " (einige Ordner gehören anderen Containern und sind nicht mitgezählt)" : ""}</span></li>
       </ul>
-      {data.downloads && (
+      {data.downloads && data.hardlinks === false && (
+        <p className="muted">Verwaiste Downloads erkennt StackPilot über Hardlinks – auf dem NAS gibt es die nicht (Import kopiert), darum hier keine Liste.</p>
+      )}
+      {data.downloads && data.hardlinks !== false && (
         <>
           <h3>Verwaiste Downloads {data.downloads.orphans.length ? `(${formatBytes(data.downloads.orphanBytes)})` : ""}</h3>
           <p className="muted">

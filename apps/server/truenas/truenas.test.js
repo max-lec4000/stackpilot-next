@@ -107,7 +107,8 @@ test("TrueNAS-Apps: Zusammenfassung ohne Geheimnisse", () => {
   });
   assert.equal(JSON.stringify(s).includes("API_KEY"), false);
   assert.deepEqual(s.ports, [{ host: 30025, ip: "0.0.0.0", container: 7878, protocol: "tcp" }]);
-  assert.deepEqual(discoverMediaApps([s]).radarr, { kind: "arr", state: "RUNNING", url: "http://127.0.0.1:30025", configDirs: ["/mnt/fast/Applications/radarr/config"] });
+  assert.deepEqual(discoverMediaApps([s]).radarr, { kind: "arr", state: "RUNNING", url: "http://127.0.0.1:30025", configDirs: ["/mnt/fast/Applications/radarr/config"],
+    mounts: [{ source: "/mnt/fast/Applications/radarr/config", destination: "/config" }] });
 });
 
 test("VPN-App: Port innen = außen, Profil als Datei, Prüfdienst nur auf 127.0.0.1", () => {

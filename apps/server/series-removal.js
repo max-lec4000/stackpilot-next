@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { positiveId } from './media-hub.js';
+import { hostPath, mediaRoot, mediaLayout } from './media-paths.js';
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export class SeriesRemoval {
   constructor(hub){this.hub=hub;}
@@ -14,7 +15,7 @@ export class SeriesRemoval {
     const {s,plan}=await this.hub.context(['Sonarr']);
     const id=positiveId(body.seriesId);
     const item=await s.arr('Sonarr',`/series/${id}`);
-    if(item.id!==id||!item.path?.startsWith('/data/media/tv/')||path.posix.normalize(item.path)!==item.path)throw Error('Serienpfad ist nicht eindeutig in der verwalteten Bibliothek.');
+    if(item.id!==id||!item.path?.startsWith(mediaRoot(plan,'tv')+'/')||path.posix.normalize(item.path)!==item.path)throw Error('Serienpfad ist nicht eindeutig in der verwalteten Bibliothek.');
     const all=await s.arr('Sonarr',`/episode?seriesId=${id}`);
     const files=await s.arr('Sonarr',`/episodefile?seriesId=${id}`);
     const season=body.season==null?null:positiveId(body.season);
@@ -28,7 +29,8 @@ export class SeriesRemoval {
     for(const f of selected){
       if(all.some(e=>e.episodeFileId===f.id&&!episodes.some(v=>v.id===e.id)))throw Error('Eine gemeinsame Datei enthält weitere Folgen. Wähle auch diese Folgen oder die ganze Staffel.');
       if(!f.path?.startsWith(item.path+'/')||path.posix.normalize(f.path)!==f.path)throw Error('Dateipfad außerhalb der Serie.');
-      const host=path.join(plan.spec.path,f.path.slice('/data/'.length));
+      const host=hostPath(plan,f.path);
+      if(!host)throw Error('Serienordner ist für StackPilot nicht eingebunden.');
       if(await realpath(host)!==host)throw Error('Verknüpfter Medienpfad wird nicht automatisch gelöscht.');
       const stat=await lstat(host);
       if(!stat.isFile()||stat.size!==f.size)throw Error('Datei wurde geändert. Neu prüfen.');
@@ -50,7 +52,7 @@ export class SeriesRemoval {
         }
         for(const torrent of torrents){
           const hash=String(torrent.hash||'').toLowerCase();
-          if(!/^[a-f0-9]{40}$/.test(hash)||torrent.category!=='stackpilot-tv'||!torrent.save_path?.startsWith('/data/downloads/'))continue;
+          if(!/^[a-f0-9]{40}$/.test(hash)||torrent.category!=='stackpilot-tv'||!torrent.save_path?.startsWith(mediaLayout(plan).container.downloads+'/'))continue;
           const matches=history.filter(h=>h.downloadId?.toLowerCase()===hash);
           if(!matches.some(h=>h.seriesId===id&&episodes.some(e=>e.id===h.episodeId)))continue;
           const shared=matches.some(h=>h.seriesId!==id||!episodes.some(e=>e.id===h.episodeId));

@@ -112,3 +112,51 @@ test("Übernahme: Seerr-Schlüssel aus settings.json", async () => {
   assert.deepEqual(applyAdoptionKeys(v, { rootId: "r", spec: { selected: ["Seerr"] } }, found.keys), ["Seerr"]);
   assert.equal(v.get("truenas:seerr-api-key"), "q".repeat(40));
 });
+
+test("Medienpfade nach dem Umzug: qBittorrent-Kategorien, ARR-Medienordner und Pfadzuordnung", async () => {
+  const plan = { ...truenasPlan, spec: { ...truenasPlan.spec, selected: ["qBittorrent", "Radarr", "Sonarr"] },
+    ports: { ...truenasPlan.ports, qBittorrent: 18180 },
+    storage: { movies: "/mnt/HDDs/Movies", tv: "/mnt/HDDs/Shows", downloads: "/mnt/HDDs/Downloads", views: { Radarr: "/downloads", Sonarr: "/nas/Downloads" } } };
+  const s = new Services(plan, vaultOf());
+  const q = [], a = [];
+  s.qbit = async (route, body) => {
+    q.push([route, body]);
+    if (route === "/app/preferences") return { save_path: "/data/downloads/complete", temp_path: "/data/downloads/incomplete", temp_path_enabled: true };
+    if (route === "/torrents/categories") return { "stackpilot-movies": { savePath: "/data/downloads/complete/movies" }, "stackpilot-tv": { savePath: "/downloads/stackpilot/complete/tv" } };
+    return "";
+  };
+  s.arr = async (name, route, o = {}) => {
+    a.push([name, o.method || "GET", route, o.body]);
+    if (route === "/rootfolder") return name === "Sonarr" ? [{ path: "/shows" }] : [];
+    if (route === "/remotepathmapping") return [];
+    return {};
+  };
+  await s.alignMediaPaths();
+  const prefs = JSON.parse(q.find(([r]) => r === "/app/setPreferences")[1].json);
+  assert.deepEqual([prefs.save_path, prefs.temp_path], ["/downloads/stackpilot/complete", "/downloads/stackpilot/incomplete"]);
+  assert.deepEqual(q.filter(([r]) => r === "/torrents/editCategory").map(([, b]) => b), [{ category: "stackpilot-movies", savePath: "/downloads/stackpilot/complete/movies" }]);
+  assert.deepEqual(q.filter(([r]) => r === "/torrents/createCategory").map(([, b]) => b.category), ["stackpilot-music"]);
+  assert.deepEqual(a.filter(([, m, r]) => m === "POST" && r === "/rootfolder").map(([n, , , b]) => [n, b.path]), [["Radarr", "/movies"]]);
+  assert.deepEqual(a.filter(([, m, r]) => m === "POST" && r === "/remotepathmapping").map(([n, , , b]) => [n, b]),
+    [["Sonarr", { host: "192.0.2.10", remotePath: "/downloads/", localPath: "/nas/Downloads/" }]], "nur wo die Sicht abweicht");
+  // Docker: nichts zu tun
+  const n = new Services({ spec: { selected: ["qBittorrent", "Radarr"], vpn: true }, ports: {} }, vaultOf());
+  n.qbit = n.arr = async () => { throw Error("kein Aufruf erwartet"); };
+  await n.alignMediaPaths();
+});
+
+test("Seerr nach dem Umzug: alter Docker-Medienordner wird aufs HexOS-Schema gezogen", async () => {
+  const puts = [];
+  const s = new Services(truenasPlan, vaultOf({ "truenas:seerr-api-key": "k".repeat(40), "deployment:r:radarr": { apiKey: "n".repeat(32) }, "deployment:r:sonarr": { apiKey: "s".repeat(32) } }));
+  s.request = async (name, route, o = {}) => {
+    if (name === "Jellyfin") return { Id: "abc" };
+    if (route === "/api/v1/settings/jellyfin" && !o.method) return { ip: "192.0.2.10", port: 30013, apiKey: "d".repeat(32), serverId: "abc" };
+    if (route === "/api/v1/settings/radarr" && !o.method) return [{ id: 0, name: "StackPilot Radarr", hostname: "192.0.2.10", port: 30025, apiKey: "n".repeat(32), activeDirectory: "/data/media/movies" }];
+    if (route === "/api/v1/settings/sonarr" && !o.method) return [{ id: 0, name: "StackPilot Sonarr", hostname: "192.0.2.10", port: 30113, apiKey: "s".repeat(32), activeDirectory: "/eigener/ordner" }];
+    if (o.method === "PUT") puts.push([route, o.body]);
+    return {};
+  };
+  s.plan.existing = ["Seerr"];
+  await new AdditionalServices(s).connectSeerr();
+  assert.deepEqual(puts.map(([r, b]) => [r, b.activeDirectory]), [["/api/v1/settings/radarr/0", "/movies"]], "eigener Ordner bleibt");
+});

@@ -4,6 +4,7 @@ import { copyFile, lstat, mkdir, realpath, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { positiveId } from './media-hub.js';
 import { verifyCurrentQuality } from './quality-policy.js';
+import { hostPath, mediaRoot, mediaKindOf, downloadPath, versionsPath } from './media-paths.js';
 const fingerprint=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 async function checksum(file){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 function qualityIds(items){return items.flatMap(i=>i.items?.length?(i.allowed===false?[]:qualityIds(i.items)):i.allowed&&i.quality?[i.quality.id]:[]);}
@@ -35,9 +36,10 @@ export class ImportedReplacement {
     }
     if(!file?.id)throw Error('Keine vorhandene Bibliotheksdatei bestätigt.');
     const containerPath=file.path||path.posix.join(target.item.path,file.relativePath||'');
-    const prefix=target.kind==='movie'?'/data/media/movies/':'/data/media/tv/';
+    const prefix=mediaRoot(plan,target.kind==='movie'?'movies':'tv')+'/';
     if(!containerPath.startsWith(prefix)||path.posix.normalize(containerPath)!==containerPath)throw Error('Dateipfad außerhalb der verwalteten Bibliothek.');
-    const host=path.join(plan.spec.path,containerPath.slice('/data/'.length));
+    const host=hostPath(plan,containerPath);
+    if(!host)throw Error('Bibliotheksordner ist für StackPilot nicht eingebunden.');
     if(await realpath(host)!==host)throw Error('Verknüpfter Dateipfad nicht unterstützt.');
     const stat=await lstat(host);
     if(!stat.isFile()||stat.size!==file.size)throw Error('Datei wurde geändert.');
@@ -73,7 +75,8 @@ export class ImportedReplacement {
       const releases=await c.s.arr(c.target.service,c.episode?`/release?episodeId=${c.episode.id}`:`/release?movieId=${c.target.item.id}`);
       const release=releases.find(r=>r.guid===candidate.guid&&r.indexerId===candidate.indexerId&&r.size===candidate.size);
       if(!release||fingerprint([release.title,release.size,release.quality,release.customFormatScore,release.infoHash])!==candidate.proof||!replacementAllowed(release,c.target,c.profile,c.cap,c.episode))throw Error('Ersatz erfüllt die Vorgaben nicht mehr.');
-      const base=path.join(c.plan.spec.path,'.stackpilot-versions');
+      const base=hostPath(c.plan,versionsPath(c.plan,c.target.kind));
+      if(!base)throw Error('Sicherungsordner ist für StackPilot nicht eingebunden.');
       await mkdir(base,{recursive:true,mode:0o700});
       if(await realpath(base)!==base)throw Error('Sicherungsordner ist verknüpft.');
       const disk=await statfs(base);
@@ -118,13 +121,14 @@ export class ImportedReplacement {
       const torrents=await s.qbit('/torrents/info');const torrent=torrents.find(t=>t.hash?.toLowerCase()===r.hash);
       if(!torrent||torrent.progress<1)return;
       const expected=r.kind==='movie'?'stackpilot-movies':'stackpilot-tv';
-      if(torrent.category!==expected||!torrent.content_path?.startsWith('/data/downloads/complete/'))throw Error('Ersatzdownload nicht eindeutig zugeordnet.');
+      if(torrent.category!==expected||!torrent.content_path?.startsWith(downloadPath(plan)+'/'))throw Error('Ersatzdownload nicht eindeutig zugeordnet.');
       if(r.state==='importing'){
         const command=await s.arr(r.service,`/command/${r.commandId}`);
         if(command.status==='failed')throw Error('Import fehlgeschlagen. Die bisherige Sicherung bleibt erhalten.');
         return;
       }
-      const sourceHost=path.join(plan.spec.path,torrent.content_path.slice('/data/'.length));
+      const sourceHost=hostPath(plan,torrent.content_path);
+      if(!sourceHost)throw Error('Downloadordner ist für StackPilot nicht eingebunden.');
       if(await realpath(sourceHost)!==sourceHost)throw Error('Downloadpfad ist verknüpft.');
       const sourceStat=await lstat(sourceHost);
       const folder=sourceStat.isFile()?path.posix.dirname(torrent.content_path):torrent.content_path;
@@ -136,7 +140,7 @@ export class ImportedReplacement {
       if(candidate.rejections?.some(r=>!/^Not an upgrade for existing|^Existing file (meets cutoff|on disk is of equal or higher)|^Quality for existing file|^Upgrades are not allowed/i.test(r.reason||r))||!qualityIds(profile.items).includes(candidate.quality?.quality?.id)||
           !Number.isFinite(candidate.customFormatScore)||candidate.customFormatScore<profile.minFormatScore||
           !Number.isFinite(candidate.size)||candidate.size<=0||(r.cap&&candidate.size>r.cap*1024**3)||
-          !candidate.path?.startsWith('/data/downloads/complete/'))throw Error('Dienstprüfung lehnt Ersatzdatei ab. Kein Import.');
+          !candidate.path?.startsWith(downloadPath(plan)+'/'))throw Error('Dienstprüfung lehnt Ersatzdatei ab. Kein Import.');
       if(await checksum(r.backup)!==r.originalHash)throw Error('Die bisherige Sicherung ist nicht bestätigt.');
       const result=await s.arr(r.service,'/command',{method:'POST',body:{name:'ManualImport',importMode:'copy',files:[{
         path:candidate.path,quality:candidate.quality,languages:candidate.languages,releaseGroup:candidate.releaseGroup,
@@ -157,7 +161,9 @@ export class ImportedReplacement {
       const commands=await s.arr(r.service,'/command');
       if(commands.some(c=>['queued','started'].includes(c.status)&&/import|scan/i.test(c.name||c.body?.name||'')))
         throw Error('Eine native Import- oder Dateiprüfung läuft. Danach erneut zurückkehren.');
-      const base=path.join(plan.spec.path,'.stackpilot-versions',r.id);
+      const versions=hostPath(plan,versionsPath(plan,r.kind));
+      if(!versions)throw Error('Sicherungsordner ist für StackPilot nicht eingebunden.');
+      const base=path.join(versions,r.id);
       if(path.dirname(r.backup)!==base||await realpath(r.backup)!==r.backup||await checksum(r.backup)!==r.originalHash)throw Error('Sicherung nicht bestätigt.');
       if(r.hash){
         await s.qbit('/torrents/delete',{hashes:r.hash,deleteFiles:'false'});
@@ -165,7 +171,7 @@ export class ImportedReplacement {
       }
       r.state='restoring';this.hub.engine.vault.set(key,r);
       const result=await s.arr(r.service,'/command',{method:'POST',body:{name:'ManualImport',importMode:'copy',files:[{
-        path:'/data/.stackpilot-versions/'+r.id+'/'+path.basename(r.backup),quality:r.oldQuality,languages:r.oldLanguages,
+        path:versionsPath(plan,r.kind)+'/'+r.id+'/'+path.basename(r.backup),quality:r.oldQuality,languages:r.oldLanguages,
         ...(r.kind==='movie'?{movieId:r.itemId}:{seriesId:r.itemId,episodeIds:[r.episodeId]})
       }]}});
       r.restoreCommandId=positiveId(result.id);this.hub.engine.vault.set(key,r);
@@ -183,8 +189,9 @@ export class ImportedReplacement {
       if(target.item?.id!==r.itemId||target.mediaId!==r.mediaId)throw Error('Medienzuordnung geändert.');
       const file=r.episodeId?await s.arr('Sonarr',`/episodefile/${positiveId((await s.arr('Sonarr',`/episode/${r.episodeId}`)).episodeFileId)}`):target.item.movieFile;
       const container=file.path||path.posix.join(target.item.path,file.relativePath||'');
-      if(!container.startsWith('/data/media/')||path.posix.normalize(container)!==container)throw Error('Rückimportpfad nicht bestätigt.');
-      const host=path.join(plan.spec.path,container.slice('/data/'.length));
+      if(!mediaKindOf(plan,container))throw Error('Rückimportpfad nicht bestätigt.');
+      const host=hostPath(plan,container);
+      if(!host)throw Error('Rückimportpfad nicht bestätigt.');
       if(await realpath(host)!==host||await checksum(host)!==r.originalHash)throw Error('Rückimport stimmt noch nicht mit der Sicherung überein.');
       r.state='restored';r.message='Bisherige Datei mit Prüfsumme wiederhergestellt. Zielprofil bleibt unverändert.';this.hub.engine.vault.set(key,r);
     });

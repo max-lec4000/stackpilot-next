@@ -1,3 +1,4 @@
+import { sharedPath } from "./media-paths.js";
 const text = (v, n = 500) => (typeof v === "string" ? v.slice(0, n) : "");
 export function importMessage(value, secrets = []) {
   let message = text(value, 1800)
@@ -130,11 +131,11 @@ export async function importStatus(
     completed.some(
       (t) =>
         typeof (t.content_path || t.save_path) === "string" &&
-        !(t.content_path || t.save_path).startsWith("/data/"),
+        !sharedPath(plan, t.content_path || t.save_path),
     )
   )
     blockers.push(
-      "Der fertige Download liegt außerhalb des gemeinsamen /data-Pfads. Die Containerpfade müssen übereinstimmen.",
+      "Der fertige Download liegt außerhalb des gemeinsamen Downloadordners. Die Containerpfade müssen übereinstimmen.",
     );
   if (blocked)
     blockers.push(

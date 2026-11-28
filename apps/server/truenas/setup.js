@@ -161,6 +161,7 @@ export class TrueNasSetup {
     return {
       services: found.services,
       problems: found.problems,
+      storage: found.storage,
       current: previous ? { id: previous.id, platform: previous.platform || "docker", selected: previous.spec.selected } : null,
       missing: previous ? previous.spec.selected.filter((n) => !found.services[n]) : [],
     };

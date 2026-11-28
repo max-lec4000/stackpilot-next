@@ -10,7 +10,7 @@ import os from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { catalog } from "../catalog.js";
-import { readArrConfig, discoverMediaApps } from "./hexos-apps.js";
+import { readArrConfig, discoverMediaApps, discoverStorage } from "./hexos-apps.js";
 import { serviceCredentialKey } from "../provision-files.js";
 import { VPN_APP } from "./vpn-app.js";
 
@@ -61,9 +61,12 @@ export async function discoverAdoption(appSummaries, { readText = (p) => readFil
     }
     services[name] = entry;
   }
+  // Speicherorte nach HexOS-Schema (Bibliotheks-Datasets, Download-Ordner, Sicht der ARR-Apps darauf)
+  const st = discoverStorage(media, vpnSettings?.downloads);
+  problems.push(...st.problems);
   const vpn = appSummaries.find((a) => a.name === VPN_APP);
   if (vpn && vpnSettings) services.qBittorrent = { app: VPN_APP, state: vpn.state, port: vpnSettings.webPort, keyFound: null, authOpen: null };
-  return { services, keys, problems };
+  return { services, keys, problems, storage: st.storage };
 }
 
 /**
@@ -90,6 +93,7 @@ export function adoptedPlan(previous, adoption, { hostAddress, now = new Date().
     spec: { ...previous.spec, selected },
     ports,
     apps: Object.fromEntries(selected.map((n) => [n, adoption.services[n].app])),
+    storage: adoption.storage || {},
   };
   for (const k of ["vpnTransition", "basePlanId", "testPlatform"]) delete plan[k];
   return { plan, missing };

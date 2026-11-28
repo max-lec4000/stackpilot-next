@@ -30,7 +30,12 @@ services:
       - /mnt/<POOL>/Applications/stackpilot/secrets:/run/secrets:ro
       - /mnt/<POOL>/Applications/stackpilot:/mnt/<POOL>/Applications/stackpilot
       - /mnt/<POOL2>/Downloads:/mnt/<POOL2>/Downloads
+      # Bibliotheken (HexOS-Locations) unter demselben Pfad – für Papierkorb, Doppelte, Ersetzen/Löschen und Belegung
+      - /mnt/<POOL2>/Movies:/mnt/<POOL2>/Movies
+      - /mnt/<POOL2>/Shows:/mnt/<POOL2>/Shows
+      - /mnt/<POOL2>/Music:/mnt/<POOL2>/Music
       # Konfig-Ordner der HexOS-ARR-Apps NUR LESEND und unter demselben Pfad (für deren API-Schlüssel), z. B.:
       - /mnt/<POOL>/Applications/radarr/config:/mnt/<POOL>/Applications/radarr/config:ro
       - /mnt/<POOL>/Applications/sonarr/config:/mnt/<POOL>/Applications/sonarr/config:ro
       - /mnt/<POOL>/Applications/prowlarr/config:/mnt/<POOL>/Applications/prowlarr/config:ro
+      - /mnt/<POOL>/Applications/seerr/config:/mnt/<POOL>/Applications/seerr/config:ro

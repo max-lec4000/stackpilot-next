@@ -2,6 +2,7 @@ import { removedMovieKey } from "./removed-movies.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { positiveId } from "./media-hub.js";
+import { mediaRoot } from "./media-paths.js";
 const hash = (v) =>
   typeof v === "string" && /^[a-f0-9]{40,64}$/i.test(v)
     ? v.toLowerCase()
@@ -62,9 +63,9 @@ export class MovieRemoval {
     const movie = target.item;
     if (
       typeof movie.path !== "string" ||
-      !movie.path.startsWith("/data/media/movies/") ||
+      !movie.path.startsWith(mediaRoot(plan, "movies") + "/") ||
       path.posix.normalize(movie.path) !== movie.path ||
-      movie.path.split("/").filter(Boolean).length < 4
+      movie.path.slice(mediaRoot(plan, "movies").length).split("/").filter(Boolean).length < 1
     )
       throw Error(
         "Filmpfad liegt nicht in einem eigenen Ordner der verwalteten Filmbibliothek. Keine Löschung möglich.",

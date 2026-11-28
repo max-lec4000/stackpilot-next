@@ -1,8 +1,10 @@
+import { mediaRoot, downloadPath, mediaLayout } from "./media-paths.js";
 import { AdditionalServices, additionalNames } from "./additional-services.js";
 import { relayRequest } from "./docker-io.js";
 import { catalog } from "./catalog.js";
 import { apps } from "../../packages/domain/apps.js";
 import { serviceCredentials } from "./provision-files.js";
+const ARR_KIND = { Sonarr: "tv", Radarr: "movies", Lidarr: "music" };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class Services {
   constructor(plan, vault, relay = null) {
@@ -248,8 +250,8 @@ export class Services {
     if (name === "qBittorrent") {
       await this.qbit("/app/setPreferences", {
         json: JSON.stringify({
-          save_path: "/data/downloads/complete",
-          temp_path: "/data/downloads/incomplete",
+          save_path: downloadPath(this.plan, "complete"),
+          temp_path: downloadPath(this.plan, "incomplete"),
           temp_path_enabled: true,
           ...(this.plan.spec.vpn ? { current_network_interface: "tun0" } : {}),
           locale: this.plan.spec.language === "Englisch" ? "en" : "de",
@@ -264,7 +266,7 @@ export class Services {
         if (!categories[category])
           await this.qbit("/torrents/createCategory", {
             category,
-            savePath: "/data/downloads/complete/" + folder,
+            savePath: downloadPath(this.plan) + "/" + folder,
           });
       }
       return;
@@ -284,33 +286,67 @@ export class Services {
         updateAutomatically: false,
       },
     });
-    const folder = {
-      Sonarr: "/data/media/tv",
-      Radarr: "/data/media/movies",
-      Lidarr: "/data/media/music",
-    }[name];
-    if (folder) {
-      const roots = await this.arr(name, "/rootfolder");
-      if (!roots.some((r) => r.path === folder))
-        await this.arr(name, "/rootfolder", {
-          method: "POST",
-          body:
-            name === "Lidarr"
-              ? {
-                  name: "Musik",
-                  path: folder,
-                  defaultMetadataProfileId: (
-                    await this.arr(name, "/metadataprofile")
-                  )[0]?.id,
-                  defaultQualityProfileId: (
-                    await this.arr(name, "/qualityprofile")
-                  )[0]?.id,
-                  defaultMonitorOption: "all",
-                  defaultNewItemMonitorOption: "all",
-                  defaultTags: [],
-                }
-              : { path: folder },
-        });
+    await this.ensureRootFolder(name);
+  }
+  /** Medienordner der ARR-App anlegen, falls er fehlt (Pfad je Betriebsart, siehe media-paths.js). */
+  async ensureRootFolder(name) {
+    const folder = mediaRoot(this.plan, ARR_KIND[name]);
+    if (!folder) return;
+    const roots = await this.arr(name, "/rootfolder");
+    if (!roots.some((r) => r.path === folder))
+      await this.arr(name, "/rootfolder", {
+        method: "POST",
+        body:
+          name === "Lidarr"
+            ? {
+                name: "Musik",
+                path: folder,
+                defaultMetadataProfileId: (
+                  await this.arr(name, "/metadataprofile")
+                )[0]?.id,
+                defaultQualityProfileId: (
+                  await this.arr(name, "/qualityprofile")
+                )[0]?.id,
+                defaultMonitorOption: "all",
+                defaultNewItemMonitorOption: "all",
+                defaultTags: [],
+              }
+            : { path: folder },
+      });
+  }
+  /**
+   * TrueNAS nach dem Umzug: Medien- und Downloadpfade aufs HexOS-Schema ziehen (eigener qBittorrent,
+   * ARR-Medienordner, Pfadzuordnung, falls eine ARR-App den Downloadordner unter anderem Pfad sieht).
+   * Bestehende Bibliothekseinträge bleiben; alte Medienordner werden nicht gelöscht.
+   */
+  async alignMediaPaths() {
+    if (this.plan.platform !== "truenas") return;
+    const sel = (n) => this.plan.spec.selected.includes(n);
+    if (sel("qBittorrent")) {
+      const prefs = await this.qbit("/app/preferences");
+      const want = { save_path: downloadPath(this.plan, "complete"), temp_path: downloadPath(this.plan, "incomplete") };
+      if (prefs.save_path !== want.save_path || prefs.temp_path !== want.temp_path || prefs.temp_path_enabled !== true)
+        await this.qbit("/app/setPreferences", { json: JSON.stringify({ ...want, temp_path_enabled: true }) });
+      const categories = await this.qbit("/torrents/categories");
+      for (const [category, folder] of [["stackpilot-tv", "tv"], ["stackpilot-movies", "movies"], ["stackpilot-music", "music"]]) {
+        const savePath = downloadPath(this.plan) + "/" + folder;
+        if (!categories[category]) await this.qbit("/torrents/createCategory", { category, savePath });
+        else if (categories[category].savePath !== savePath) await this.qbit("/torrents/editCategory", { category, savePath });
+      }
+    }
+    for (const name of ["Sonarr", "Radarr", "Lidarr"].filter(sel)) {
+      await this.ensureRootFolder(name);
+      const view = this.plan.storage?.views?.[name];
+      const own = mediaLayout(this.plan).container.downloads;
+      if (!sel("qBittorrent") || !view || view === own) continue;
+      // Die ARR-App sieht den Downloadordner unter anderem Pfad als qBittorrent → Pfadzuordnung
+      const host = this.endpoint("qBittorrent").host;
+      const rows = await this.arr(name, "/remotepathmapping");
+      const remotePath = own + "/", localPath = view + "/";
+      const mine = rows.find((r) => r.host === host && r.remotePath === remotePath);
+      if (!mine) await this.arr(name, "/remotepathmapping", { method: "POST", body: { host, remotePath, localPath } });
+      else if (mine.localPath !== localPath)
+        await this.arr(name, "/remotepathmapping/" + mine.id, { method: "PUT", body: { ...mine, localPath } });
     }
   }
   async jellyfin() {
@@ -373,7 +409,7 @@ export class Services {
       ["Musik", "music", "music"],
     ])
       if (
-        !libraries.some((l) => l.Locations?.includes("/data/media/" + folder))
+        !libraries.some((l) => l.Locations?.includes(mediaRoot(this.plan, folder)))
       )
         await this.request(
           "Jellyfin",
@@ -389,7 +425,7 @@ export class Services {
             body: {
               LibraryOptions: {
                 EnableRealtimeMonitor: true,
-                PathInfos: [{ Path: "/data/media/" + folder }],
+                PathInfos: [{ Path: mediaRoot(this.plan, folder) }],
                 PreferredMetadataLanguage:
                   this.plan.spec.language === "Englisch" ? "en" : "de",
                 MetadataCountryCode: "AT",
@@ -403,6 +439,7 @@ export class Services {
       await this.request("Jellyfin", "/Library/Refresh", { method: "POST", headers });
   }
   async connect() {
+    await this.alignMediaPaths();
     if (this.plan.spec.selected.includes("qBittorrent"))
       for (const name of ["Sonarr", "Radarr", "Lidarr"].filter((n) =>
         this.plan.spec.selected.includes(n),
@@ -548,7 +585,7 @@ export class Services {
     ])
       if (
         categories[category]?.savePath !==
-        "/data/downloads/complete/" + folder
+        downloadPath(this.plan) + "/" + folder
       )
         throw new Error(
           "qBittorrent: Downloadkategorie fehlt oder hat einen anderen Pfad.",
@@ -579,7 +616,7 @@ export class Services {
         });
         if (
           !["movies", "tv", "music"].every((folder) =>
-            folders.some((f) => f.Locations?.includes("/data/media/" + folder)),
+            folders.some((f) => f.Locations?.includes(mediaRoot(this.plan, folder))),
           )
         )
           throw new Error("Jellyfin: Bibliotheken fehlen.");
@@ -594,11 +631,7 @@ export class Services {
           throw new Error(
             `${name}: Authentifizierung ist nicht fertig eingerichtet.`,
           );
-        const root = {
-          Sonarr: "/data/media/tv",
-          Radarr: "/data/media/movies",
-          Lidarr: "/data/media/music",
-        }[name];
+        const root = mediaRoot(this.plan, ARR_KIND[name]);
         if (root) {
           const folders = await this.arr(name, "/rootfolder");
           if (!folders.some((f) => f.path === root && f.accessible !== false))

@@ -97,7 +97,22 @@ App-Vorlage: `deploy/truenas/stackpilot-app.yaml` (Platzhalter ersetzen, Ordner 
   – legt die Test-App `sp-it-probe` an und löscht sie wieder, prüft die Ablehnung privilegierter
   Beschreibungen, setzt und entfernt eine Serve-Route und liest einen ARR-Schlüssel.
 
+## Medienpfade (HexOS-Schema)
+
+Jede HexOS-Location ist ein eigenes Dataset und in den Apps als `/movies`, `/shows`, `/music` und `/downloads` eingebunden.
+Der Import **kopiert** deshalb (keine Hardlinks über Datasets). StackPilot richtet sich danach:
+- Bei der **Übernahme** liest StackPilot aus den Einbindungen von Jellyfin/Radarr/Sonarr/Lidarr ab, welche NAS-Ordner das sind,
+  und prüft, ob jede ARR-App seinen Download-Ordner sieht (sonst Hinweis, was in HexOS einzubinden ist).
+- **Verbindungen** ziehen die Pfade nach: eigener qBittorrent speichert unter `/downloads/stackpilot/complete|incomplete`
+  (Kategorien je Bibliothek), ARR-Medienordner `/movies`, `/shows`, `/music`, Seerr-Zielordner von `/data/media/…` auf
+  das HexOS-Schema. Sieht eine ARR-App den Download-Ordner unter einem anderen Pfad, legt StackPilot eine Pfadzuordnung an.
+- Damit Papierkorb, Doppelte, Ersetzen/Löschen und die Belegung funktionieren, braucht StackPilot die Bibliotheks-Datasets
+  unter demselben Pfad eingebunden (siehe Vorlage). Der Papierkorb liegt im Dataset der Bibliothek
+  (`.stackpilot-papierkorb`), Löschen ist dort ein Verschieben. „Verwaiste Downloads“ gibt es auf dem NAS nicht (Import kopiert).
+- Belegung je Pool: frei = frei im Pool, belegt = Summe der StackPilot-Ordner.
+- Integrationstest: `SP_IT_DOWNLOADS=… node scripts/truenas/integration-media.mjs` (Katalog-Radarr mit /movies und /downloads).
+
 ## Noch offen (nächste Etappen)
 
-Verbindungen zwischen den Apps (Downloadclient, Prowlarr, Seerr, Streamystats) auf HexOS-Adressen, Couchdeck-App, Speicheranzeigen über mehrere Datasets,
-Updates von StackPilot als neues Abbild.
+Couchdeck-App, Updates von StackPilot als neues Abbild, Authentik-Datenbank-Export ohne Container-Befehle,
+Musikbestand (Musik-Ansicht nutzt noch den Docker-Datenordner).

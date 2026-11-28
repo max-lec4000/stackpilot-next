@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { allArrQueue } from "./request-index.js";
 import { importMessage } from "./import-status.js";
+import { sharedPath } from "./media-paths.js";
 
 const SERVICES = ["Radarr", "Sonarr"];
 const digest = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 32);
@@ -159,16 +160,16 @@ export class DownloadIssues {
     if (!issue.importable) throw Error("Dieser Download lässt sich (noch) nicht von Hand importieren.");
     return { ...hit, issue, targetId: hit.service === "Radarr" ? hit.row.movie?.id ?? hit.row.movieId : hit.row.series?.id ?? hit.row.seriesId };
   }
-  async candidates(s, hit) {
+  async candidates(s, hit, plan) {
     const list = await s.arr(hit.service, `/manualimport?downloadId=${encodeURIComponent(hit.row.downloadId)}&filterExistingFiles=false`);
     if (!Array.isArray(list)) throw Error("Importvorschau nicht lesbar.");
-    return list.filter((f) => typeof f.path === "string" && f.path.startsWith("/data/")).slice(0, 100);
+    return list.filter((f) => typeof f.path === "string" && sharedPath(plan, f.path)).slice(0, 100);
   }
   /** Dateien im Download mit Vorschlag und Ablehnungsgründen; bei Serien die Folgen zur Auswahl. */
   async importPreview(id) {
     const { s, plan } = await this.hub.context(this.ready());
     const hit = await this.findIssue(s, plan, id);
-    const files = await this.candidates(s, hit);
+    const files = await this.candidates(s, hit, plan);
     let episodes = null;
     if (hit.service === "Sonarr") {
       const all = await s.arr("Sonarr", `/episode?seriesId=${hit.targetId}`);
@@ -196,7 +197,7 @@ export class DownloadIssues {
     if (!chosen.length) throw Error("Mindestens eine Datei auswählen.");
     return this.hub.mutate(this.ready(), async ({ s, plan }) => {
       const hit = await this.findIssue(s, plan, body.id);
-      const files = await this.candidates(s, hit);
+      const files = await this.candidates(s, hit, plan);
       let episodeIds = null;
       if (hit.service === "Sonarr") {
         const all = await s.arr("Sonarr", `/episode?seriesId=${hit.targetId}`);

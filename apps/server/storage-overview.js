@@ -10,6 +10,7 @@ import path from "node:path";
 import { allArrQueue } from "./request-index.js";
 import { qbitAdapter } from "./adapters/qbittorrent.js";
 import { hostRoot } from "./inventory.js";
+import { hostPath, mediaLayout } from "./media-paths.js";
 
 const execute = promisify(execFile);
 const text = (v, n = 200) => (typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, n) : "");
@@ -17,13 +18,8 @@ const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0
 const list = (v) => (Array.isArray(v) ? v : []);
 const DU_TTL = 10 * 60 * 1000;
 
-/** Container-Pfad (/data/…) → Pfad am Server; nur innerhalb des Datenordners. */
-export function hostPath(plan, containerPath) {
-  if (typeof containerPath !== "string" || !containerPath.startsWith("/data/")) return null;
-  const rel = path.posix.normalize(containerPath.slice("/data/".length));
-  if (rel.startsWith("..") || path.posix.isAbsolute(rel)) return null;
-  return path.join(plan.spec.path, rel);
-}
+// Container-Pfad → Pfad am Server: zentral in media-paths.js (Docker: /data/…, TrueNAS: Datasets)
+export { hostPath };
 
 /** Ist ein fertiger Download verwaist? links: Linkzahl je Datei (null = Datei fehlt). */
 export function orphanVerdict({ progress, inQueue, links }) {
@@ -57,10 +53,19 @@ export class StorageOverview {
     if (current?.job.status !== "completed") throw Object.assign(Error("Kein eingerichteter Stack."), { userFacing: true });
     return current.plan;
   }
+  /** Ordner für die Belegungsanzeige: Docker ein Datenordner, TrueNAS je Bibliothek/Downloads ein Dataset. */
+  storageDirs(plan) {
+    if (plan.platform === "truenas") {
+      const h = mediaLayout(plan).host;
+      return [["Filme", h.movies], ["Serien", h.tv], ["Musik", h.music], ["Downloads", h.downloads],
+        ["App-Daten", process.env.STACKPILOT_STATE_HOST_DIR ? path.dirname(process.env.STACKPILOT_STATE_HOST_DIR) : null]].filter(([, d]) => typeof d === "string");
+    }
+    return [["Medien und Downloads", plan.spec.path], ["App-Daten", plan.appdata || plan.spec.path + "-appdata"], ["System", hostRoot()]];
+  }
   async disks(plan) {
+    if (plan.platform === "truenas") return this.poolDisks(plan);
     const out = [], seen = new Set();
-    const system = hostRoot();
-    for (const [label, dir] of [["Medien und Downloads", plan.spec.path], ["App-Daten", plan.appdata || plan.spec.path + "-appdata"], ["System", system]]) {
+    for (const [label, dir] of this.storageDirs(plan)) {
       try {
         const [fs, st] = await Promise.all([this.statfs(dir), this.stat(dir)]);
         if (seen.has(st.dev)) { out.find((d) => d.dev === st.dev).labels.push(label); continue; }
@@ -70,8 +75,30 @@ export class StorageOverview {
     }
     return out.map(({ dev, ...d }) => ({ ...d, used: d.total - d.free }));
   }
+  /**
+   * TrueNAS: Datasets eines Pools teilen sich den freien Platz; statfs meldet je Dataset „eigene Belegung +
+   * frei im Pool“. Darum je Pool (/mnt/<pool>/…) eine Zeile: frei = Pool frei, belegt = Summe der
+   * StackPilot-Ordner (je Dataset einmal), Gesamt = belegt + frei (andere Daten im Pool nicht mitgezählt).
+   */
+  async poolDisks(plan) {
+    const pools = new Map();
+    for (const [label, dir] of this.storageDirs(plan)) {
+      const pool = /^\/mnt\/([^/]+)\//.exec(dir + "/")?.[1];
+      if (!pool) continue;
+      try {
+        const [fs, st] = await Promise.all([this.statfs(dir), this.stat(dir)]);
+        const entry = pools.get(pool) || { labels: [], devs: new Set(), used: 0, free: fs.bavail * fs.bsize, pool };
+        entry.labels.push(label);
+        if (!entry.devs.has(st.dev)) { entry.devs.add(st.dev); entry.used += Math.max(0, (fs.blocks - fs.bavail) * fs.bsize); }
+        entry.free = Math.min(entry.free, fs.bavail * fs.bsize);
+        pools.set(pool, entry);
+      } catch {}
+    }
+    return [...pools.values()].map(({ devs, ...d }) => ({ ...d, total: d.used + d.free, partial: true }));
+  }
   async appdataSize(plan) {
-    const dir = plan.appdata || plan.spec.path + "-appdata";
+    const dir = this.storageDirs(plan).find(([label]) => label === "App-Daten")?.[1];
+    if (!dir) return null;
     const hit = this.duCache.get(dir);
     if (hit && Date.now() - hit.at < DU_TTL) return hit.value;
     const value = await this.du(dir).catch(() => null);
@@ -123,7 +150,9 @@ export class StorageOverview {
     for (const t of torrents) {
       if (num(t.progress) < 1 || checked >= 200) continue;
       checked++;
-      const verdict = orphanVerdict({ progress: num(t.progress), inQueue: queued.has(String(t.hash).toLowerCase()), links: await this.linkCounts(plan, s, t).catch(() => [null]) });
+      // TrueNAS: Import kopiert (eigene Datasets) – Linkzahlen sagen nichts, also nie „verwaist“ melden
+      const links = mediaLayout(plan).hardlinks ? await this.linkCounts(plan, s, t).catch(() => [null]) : [null];
+      const verdict = orphanVerdict({ progress: num(t.progress), inQueue: queued.has(String(t.hash).toLowerCase()), links });
       if (verdict === "orphan")
         orphans.push({ hash: text(t.hash, 64), name: text(t.name), size: num(t.size), category: text(t.category, 60),
           ratio: Math.round(num(t.ratio) * 100) / 100, seeding: /UP$/.test(String(t.state)) && !/^(paused|stopped)/.test(String(t.state)),
@@ -144,7 +173,7 @@ export class StorageOverview {
     const [disks, library, downloads, appdata] = await Promise.all([
       this.disks(plan), s ? this.library(s, plan) : {}, s ? this.downloads(s, plan).catch(() => null) : null, this.appdataSize(plan),
     ]);
-    return { checkedAt: new Date().toISOString(), disks, library, downloads, appdata };
+    return { checkedAt: new Date().toISOString(), disks, library, downloads, appdata, hardlinks: mediaLayout(plan).hardlinks };
   }
   /** Verwaisten Download samt Dateien löschen – erst nach erneuter Prüfung. */
   async removeOrphan(body) {
@@ -157,7 +186,8 @@ export class StorageOverview {
       let inQueue = false;
       for (const service of ["Radarr", "Sonarr", "Lidarr"].filter((n) => plan.spec.selected.includes(n)))
         inQueue ||= (await allArrQueue(s, service)).some((r) => String(r.downloadId).toLowerCase() === hash.toLowerCase());
-      const verdict = orphanVerdict({ progress: num(torrent.progress), inQueue, links: await this.linkCounts(plan, s, torrent) });
+      const links = mediaLayout(plan).hardlinks ? await this.linkCounts(plan, s, torrent) : [null];
+      const verdict = orphanVerdict({ progress: num(torrent.progress), inQueue, links });
       if (verdict !== "orphan") throw Error("Der Download ist nicht (mehr) verwaist – nichts gelöscht. Neu laden.");
       await qbitAdapter(s).remove(hash, true);
       return { ok: true, freed: num(torrent.size), name: text(torrent.name) };

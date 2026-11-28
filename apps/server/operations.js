@@ -1,3 +1,4 @@
+import { primaryStoragePath } from "./media-paths.js";
 import { stat, statfs } from "node:fs/promises";
 import { hostRoot, inspectPath } from "./inventory.js";
 import { managedServices } from "./managed.js";
@@ -28,7 +29,7 @@ export class Operations {
   }
   async storageSummary(plan) {
     const [media, system] = await Promise.all([
-      this.storage(plan.spec.path).catch(() => null),
+      (primaryStoragePath(plan) ? this.storage(primaryStoragePath(plan)) : Promise.reject()).catch(() => null),
       this.systemStorage().catch(() => null),
     ]);
     const shared = media?.device != null && media.device === system?.device;

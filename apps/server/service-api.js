@@ -272,8 +272,18 @@ export class Services {
       }
       return;
     }
+    await this.ensureAuthentication(name, true);
+    await this.ensureRootFolder(name);
+  }
+  /**
+   * Anmeldung der ARR-App erzwingen (Formular, immer, StackPilots Zugangsdaten). force: immer schreiben (Einrichtung);
+   * sonst nur, wenn sie offen ist – z. B. nach dem Umzug, weil die config.xml von HexOS „ohne Anmeldung“ vorgibt.
+   */
+  async ensureAuthentication(name, force = false) {
     const host = await this.arr(name, "/config/host");
     const credentials = this.credentials(name);
+    if (!credentials?.password) return false; // ohne gespeichertes Passwort nichts ändern (z. B. reine Prüfskripte)
+    if (!force && host.authenticationMethod === "forms" && host.authenticationRequired === "enabled" && host.username === credentials.username) return false;
     await this.arr(name, "/config/host", {
       method: "PUT",
       body: {
@@ -287,7 +297,7 @@ export class Services {
         updateAutomatically: false,
       },
     });
-    await this.ensureRootFolder(name);
+    return true;
   }
   /** Medienordner der ARR-App anlegen, falls er fehlt (Pfad je Betriebsart, siehe media-paths.js). */
   async ensureRootFolder(name) {
@@ -392,6 +402,10 @@ export class Services {
       }
     }
     this.mediaReport = [];
+    // Nach dem Umzug: HexOS startet die ARR-Apps ohne Anmeldung (config.xml) – wieder erzwingen
+    this.authReport = [];
+    for (const name of ["Sonarr", "Radarr", "Lidarr", "Prowlarr"].filter(sel))
+      if (await this.ensureAuthentication(name)) this.authReport.push(name);
     for (const name of ["Sonarr", "Radarr", "Lidarr"].filter(sel)) {
       await this.ensureRootFolder(name);
       const moved = await this.relocateLibrary(name);
@@ -627,6 +641,14 @@ export class Services {
           await this.arr("Prowlarr", "/applications", { method: "POST", body });
         }
       }
+    // Umzug: Prowlarr-Anwendungen für Apps, die es auf dem NAS nicht (mehr) gibt, abschalten statt löschen
+    if (this.plan.platform === "truenas" && this.plan.spec.selected.includes("Prowlarr")) {
+      for (const app of await this.arr("Prowlarr", "/applications")) {
+        const m = /^StackPilot (Sonarr|Radarr|Lidarr)$/.exec(app.name || "");
+        if (m && !this.plan.spec.selected.includes(m[1]) && app.syncLevel !== "disabled")
+          await this.arr("Prowlarr", "/applications/" + app.id, { method: "PUT", body: { ...app, syncLevel: "disabled" } });
+      }
+    }
     await this.additional.connect();
   }
   async verifyQbit() {

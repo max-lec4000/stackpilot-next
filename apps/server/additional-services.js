@@ -302,7 +302,8 @@ export class AdditionalServices {
         const slug = target.toLowerCase();
         if (
           !config.general["use_" + slug] ||
-          config[slug].ip !== slug ||
+          config[slug].ip !== this.endpoint(target).host ||
+          Number(config[slug].port) !== Number(this.endpoint(target).port) ||
           config[slug].apikey !== this.s.credentials(target).apiKey
         )
           throw new Error(

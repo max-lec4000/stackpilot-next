@@ -10,7 +10,7 @@ import os from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { catalog } from "../catalog.js";
-import { readArrConfig, discoverMediaApps, discoverStorage } from "./hexos-apps.js";
+import { readArrConfig, readBazarrKey, discoverMediaApps, discoverStorage } from "./hexos-apps.js";
 import { serviceCredentialKey } from "../provision-files.js";
 import { VPN_APP } from "./vpn-app.js";
 
@@ -47,6 +47,14 @@ export async function discoverAdoption(appSummaries, { readText = (p) => readFil
         } catch {}
       }
       if (!entry.keyFound) problems.push(`${hexName}: config.xml nicht lesbar – App-Ordner lesend in StackPilot einbinden`);
+    }
+    if (name === "Bazarr") {
+      // Bazarr behält beim Umzug den API-Schlüssel von HexOS (migrate-app-data.sh) – aus config.yaml lesen
+      entry.keyFound = false;
+      for (const dir of m.configDirs) {
+        try { keys.Bazarr = readBazarrKey(await readText(path.join(dir, "config", "config.yaml"))); entry.keyFound = true; break; } catch {}
+      }
+      if (!entry.keyFound) problems.push(`${hexName}: config/config.yaml nicht lesbar – App-Ordner lesend in StackPilot einbinden`);
     }
     if (name === "Seerr") {
       // Seerrs API-Schlüssel (settings.json) – für die Anmeldung von StackPilot nach dem Umzug

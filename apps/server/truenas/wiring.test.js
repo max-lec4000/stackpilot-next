@@ -213,3 +213,25 @@ test("Bestand nach dem Umzug: Datenbank vom bisherigen Server auf /movies umstel
   await ok.s.alignMediaPaths();
   assert.ok(!ok.calls.slice(before).some(([m, r]) => m === "PUT" && r === "/movie/editor"));
 });
+
+test("Nach dem Umzug: offene ARR-Anmeldung wird erzwungen, Bazarr-Schlüssel aus config.yaml", async () => {
+  const plan = { ...truenasPlan, spec: { ...truenasPlan.spec, selected: ["Radarr", "Prowlarr"] }, storage: {} };
+  const s = new Services(plan, vaultOf({ "deployment:r:radarr": { username: "admin", password: "p".repeat(20), apiKey: "n".repeat(32) },
+    "deployment:r:prowlarr": { username: "admin", password: "p".repeat(20), apiKey: "w".repeat(32) } }));
+  const puts = [];
+  s.arr = async (name, route, o = {}) => {
+    if (route === "/config/host" && !o.method) return name === "Radarr" ? { authenticationMethod: "none", authenticationRequired: "disabledForLocalAddresses" }
+      : { authenticationMethod: "forms", authenticationRequired: "enabled", username: "admin" };
+    if (o.method === "PUT") puts.push([name, route, o.body]);
+    if (route === "/rootfolder" || route === "/movie") return [];
+    return {};
+  };
+  await s.alignMediaPaths();
+  assert.deepEqual(s.authReport, ["Radarr"]);
+  const put = puts.find(([n, r]) => n === "Radarr" && r === "/config/host")[2];
+  assert.deepEqual([put.authenticationMethod, put.authenticationRequired, put.username], ["forms", "enabled", "admin"]);
+  assert.ok(!puts.some(([n]) => n === "Prowlarr"), "schon geschützt → unverändert");
+  const { readBazarrKey } = await import("./hexos-apps.js");
+  assert.equal(readBazarrKey("general:\n  port: 6767\nauth:\n  type: null\n  apikey: " + "a1".repeat(16) + "\n  password: ''\n"), "a1".repeat(16));
+  assert.throws(() => readBazarrKey("general:\n  apikey: x\n"), /Kein API-Schlüssel/);
+});

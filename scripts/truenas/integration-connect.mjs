@@ -20,7 +20,12 @@ try {
   out(true, "Verbindungen hergestellt/nachgezogen");
   if (plan.spec.selected.includes("Prowlarr")) {
     const apps = await s.arr("Prowlarr", "/applications");
-    for (const a of apps.filter((x) => x.name.startsWith("StackPilot "))) {
+    for (const a of apps.filter((x) => x.name.startsWith("StackPilot ") && !plan.spec.selected.includes(x.implementation))) {
+      const off = a.syncLevel === "disabled";
+      failed ||= !off;
+      out(off, `Prowlarr → ${a.implementation} abgeschaltet (nicht auf dem NAS)`);
+    }
+    for (const a of apps.filter((x) => x.name.startsWith("StackPilot ") && plan.spec.selected.includes(x.implementation))) {
       const v = (n) => a.fields.find((f) => f.name === n)?.value;
       const ok = v("baseUrl") === s.appUrl(a.implementation) && v("prowlarrUrl") === s.appUrl("Prowlarr");
       failed ||= !ok;

@@ -21,6 +21,13 @@ export function readArrConfig(xml) {
   };
 }
 
+/** Bazarr: API-Schlüssel aus config/config.yaml (Abschnitt auth, apikey). */
+export function readBazarrKey(yaml) {
+  const m = /^auth:[ \t]*\n(?:[ \t]+.*\n)*?[ \t]+apikey:[ \t]*['"]?([A-Za-z0-9]{20,64})['"]?[ \t]*$/m.exec(String(yaml));
+  if (!m) throw Error("Kein API-Schlüssel in config.yaml.");
+  return m[1];
+}
+
 /** Bekannte HexOS-/Katalog-Apps und ihr Web-Port im Container (Host-Port kommt aus app.query). */
 export const HEXOS_APPS = {
   jellyfin: { container: 8096, kind: "jellyfin" },

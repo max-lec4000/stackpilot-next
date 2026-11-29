@@ -58,6 +58,14 @@
   10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
+### Couchdeck 0.4.1 (NAS-App nach dem ersten TV-Test)
+
+- Startlautstärke (40 %) gilt nach jedem Start auf jedem Ausgang, der zum ersten Mal
+  Standard wird – auch wenn ein AirPlay-Lautsprecher erst später auftaucht und mit der
+  zuletzt gemerkten Lautstärke zurückkommt. Danach bleibt, was eingestellt wird.
+- NAS-App: `/tmp` ausführbar (yt-dlp entpackt sich dorthin – YouTube ging sonst nicht);
+  Bluetooth auch in der Tastenübersicht ausgeblendet (TrueNAS hat kein Bluetooth).
+
 ### Couchdeck als NAS-App ohne StackPilot (Couchdeck 0.4.0)
 
 - Couchdeck gibt es als TrueNAS/HexOS-App (`apps/couchdeck/deploy/truenas`): eigenes

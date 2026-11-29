@@ -45,7 +45,7 @@ function start({ display, withLink, flags = '' }) {
   try { docker('rm', '-f', NAME); } catch { /* keiner da */ }
   const args = ['run', '-d', '--name', NAME, '--network', 'host', '--read-only', '--stop-timeout', '30',
     '--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--security-opt', 'no-new-privileges:true',
-    '--tmpfs', '/tmp', '--tmpfs', '/run/couchdeck:uid=568,gid=568,mode=0700',
+    '--tmpfs', '/tmp:exec,mode=1777', '--tmpfs', '/run/couchdeck:uid=568,gid=568,mode=0700',
     '-v', `${data}:/data`, '-v', '/run/udev:/run/udev:ro', '-e', 'COUCHDECK_MEDIA_DIRS=/media/Music',
     '-v', `${T}:/media/Music:ro`];
   args.push('-v', '/dev/input:/dev/input', '--device-cgroup-rule', 'c 13:* rmw');
@@ -72,7 +72,10 @@ async function evaluate(port, expression) {
 
 (async () => {
   sudo('install', '-d', '-o', '568', '-g', '568', '-m', '0700', data, path.join(data, '.config'), path.join(data, '.config', 'couchdeck'));
-  sudo('install', '-o', '568', '-g', '568', '-m', '0600', cfgFile, path.join(data, '.config', 'couchdeck', 'config.json'));
+  // Startlautstärke für den Test an (in der VM gibt es nur stumme Ausgänge, kein AirPlay)
+  const testCfg = path.join(T, 'config.json');
+  fs.writeFileSync(testCfg, JSON.stringify({ ...cfg, audio: { ...cfg.audio, startVolume: 40 } }), { mode: 0o600 });
+  sudo('install', '-o', '568', '-g', '568', '-m', '0600', testCfg, path.join(data, '.config', 'couchdeck', 'config.json'));
   sudo('install', '-d', '-o', '568', '-g', '568', '-m', '2770', link, ctl);
 
   // 1) Fernseher an: Oberfläche in cage (virtuelle GPU der VM), ohne StackPilot-Übergabe
@@ -84,6 +87,8 @@ async function evaluate(port, expression) {
     assert.match(st, /CapEff:\s+0+\n/);
     assert.match(st, /CapPrm:\s+0+\n/);
     assert.match(st, /NoNewPrivs:\s+1/);
+    // yt-dlp entpackt sich nach /tmp – nur die Version, kein Abruf bei YouTube
+    assert.match(dexec('/opt/couchdeck/bin/yt-dlp --version'), /^\d{4}\.\d{2}\.\d{2}/);
     await until(() => dexec('pgrep -x pipewire && pgrep -x wireplumber && pgrep -x dbus-daemon && echo ok').includes('ok'), 15000, 'PipeWire');
     await sleep(4000);
     assert.equal((appLog().match(/disconnected from pipewire/g) || []).length, 0, 'WirePlumber stabil');
@@ -97,11 +102,24 @@ async function evaluate(port, expression) {
     assert.doesNotMatch(text, /Anmelden mit|Quick Connect/, 'sollte angemeldet sein');
     const menu = await evaluate(9333, '(async () => { openMenu(); await new Promise((r) => setTimeout(r, 1500)); const t = document.body.innerText; closeOverlay(); return { t, container: S.container }; })()');
     assert.equal(menu.container, true);
-    assert.doesNotMatch(menu.t, /Server herunterfahren|Server neu starten|Bluetooth-Geräte/);
+    assert.doesNotMatch(menu.t, /Server herunterfahren|Server neu starten|Bluetooth/);
     assert.doesNotMatch(menu.t, /StackPilot/);
     assert.match(menu.t, /Medienspeicher/, 'Speicher aus dem Medienordner');
     const electron = dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo ok || echo nein");
     assert.match(electron, /ok/, 'Beenden-Muster passt auf den Electron-Hauptprozess');
+  });
+  await step('Startlautstärke gilt auch für einen später auftauchenden Ausgang – einmal je Start', async () => {
+    // Stummer Testausgang (gibt nichts aus), mit gemerkter Lautstärke 100 % und von außen zum
+    // Standard gemacht – wie WirePlumber, wenn der AirPlay-Lautsprecher nach dem Start auftaucht
+    dexec('pactl load-module module-null-sink sink_name=cdtest_sink sink_properties=device.description=CdTest >/dev/null');
+    const vol = () => Number(/(\d+)%/.exec(dexec('pactl get-sink-volume cdtest_sink'))[1]);
+    dexec('pactl set-sink-volume cdtest_sink 100% && pactl set-default-sink cdtest_sink');
+    await until(() => vol() === 40, 10000, '40 % auf dem neuen Standardausgang');
+    assert.match(dexec('wpctl get-volume @DEFAULT_AUDIO_SINK@'), /Volume: 0\.40/); // wie auf Hexmax gemessen: pactl 60 % = wpctl 0.60
+    await evaluate(9333, "cd.call('sys:setVolume', 70).then(() => true)");
+    await sleep(7000);
+    assert.equal(vol(), 70, 'eigene Einstellung bleibt');
+    assert.match(appLog(), /Startlautstärke cdtest_sink: 40/);
   });
   await step('Kein Fehler im Protokoll (UI-Fehler, Unbehandelt, Sandbox)', async () => {
     const bad = appLog().split('\n').filter((l) => /Unbehandelt|UI-Fehler|TypeError|ReferenceError|FATAL|sandbox/i.test(l));

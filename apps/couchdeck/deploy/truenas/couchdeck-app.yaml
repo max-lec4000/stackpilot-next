@@ -33,7 +33,8 @@ services:
     device_cgroup_rules:
       - "c 13:* rmw"
     tmpfs:
-      - /tmp
+      # ausführbar: yt-dlp entpackt sich beim Start nach /tmp (Docker-tmpfs ist sonst noexec)
+      - /tmp:exec,mode=1777
       - /run/couchdeck:uid=568,gid=568,mode=0700
     environment:
       COUCHDECK_JELLYFIN_URL: http://127.0.0.1:<JELLYFIN_PORT>

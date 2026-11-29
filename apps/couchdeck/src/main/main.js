@@ -243,6 +243,7 @@ player.on('mpv-key', (k, args = []) => {
   else if (k === 'volume-step') volumeStep(Number(args[0]) || 0);
   else if (k === 'toggle-mute') system.toggleMute().then(publishVolume).catch(() => {});
   else if (k === 'set-sink') system.setDefaultSink(args[0]).then(async () => {
+    await applyStartVolumeOnce(args[0]);
     applyDelay().catch(() => {});
     const { sinks } = await system.listSinks();
     const s = sinks.find((x) => x.name === args[0]);
@@ -447,6 +448,25 @@ jf.on('log', log);
 
 const CONTAINER = process.env.COUCHDECK_CONTAINER === '1';
 
+/**
+ * Startlautstärke je Ausgang einmal pro Start: für den beim Start aktiven Ausgang und für jeden, der
+ * danach zum ersten Mal Standard wird (Wechsel im Menü oder durch WirePlumber, z. B. ein später
+ * auftauchender AirPlay-Lautsprecher). Danach bleibt, was eingestellt wurde. Läuft ein Jam, bestimmt
+ * er die Lautstärke.
+ */
+const startVolumeDone = new Set();
+async function applyStartVolumeOnce(sinkName) {
+  const startVolume = config.get().audio.startVolume;
+  if (!sinkName || startVolumeDone.has(sinkName) || windowed) return;
+  startVolumeDone.add(sinkName);
+  if (startVolume == null || jam.active) return;
+  try {
+    const v = await system.setVolume(startVolume);
+    log(`Startlautstärke ${sinkName}:`, v.volume);
+    publishVolume(v);
+  } catch { /* Ausgang weg */ }
+}
+
 const handlers = {
   'app:state': () => ({
     auth: jf.authState(),
@@ -497,6 +517,7 @@ const handlers = {
   'sys:sinks': () => system.listSinks(),
   'sys:setSink': async (name) => {
     await system.setDefaultSink(name);
+    await applyStartVolumeOnce(name);
     const { sinks } = await system.listSinks();
     const s = sinks.find((x) => x.name === name);
     // Wahl merken, damit sie nach Neustart wieder greift
@@ -783,12 +804,14 @@ app.whenReady().then(async () => {
   // Im Fenster-/Entwicklungsmodus den Standard-Audioausgang des Rechners nicht anfassen
   if (!windowed) {
     // Läuft ein Jam weiter, bleibt seine Lautstärke (keine Startlautstärke)
-    const startVolume = jam.active ? null : config.get().audio.startVolume;
-    const setStartVolume = () => (startVolume != null
-      ? system.setVolume(startVolume).then((v) => log('Startlautstärke:', v.volume)).catch(() => {}) : null);
-    setStartVolume();
+    // Startlautstärke auf jedem Ausgang, der in dieser Sitzung zum ersten Mal Standard wird – auch wenn
+    // WirePlumber ihn selbst wählt (z. B. AirPlay-Lautsprecher, der erst nach dem Start erscheint und
+    // mit der zuletzt gemerkten Lautstärke als Standard zurückkommt).
+    const watchDefaultSink = () => system.listSinks().then(({ default: def }) => applyStartVolumeOnce(def)).catch(() => {});
+    watchDefaultSink();
+    setInterval(watchDefaultSink, 3000);
     // Sobald der bevorzugte Ausgang (WiiM) da ist, auch dort die Startlautstärke setzen
-    system.applyPreferredSink().then((s) => { if (s) { log('Audioausgang:', s.description); setStartVolume(); } });
+    system.applyPreferredSink().then((s) => { if (s) { log('Audioausgang:', s.description); applyStartVolumeOnce(s.name); } });
   }
   // Diagnose: COUCHDECK_SCREENSHOT=/pfad.png speichert nach ein paar Sekunden ein Bild der Oberfläche
   if (process.env.COUCHDECK_SCREENSHOT) {

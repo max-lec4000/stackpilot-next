@@ -1576,7 +1576,7 @@ function controlsScreen() {
     ['Steuerkreuz / Stick', 'Navigieren'], ['A', 'Auswählen · im Banner: abspielen'], ['B', 'Zurück · auf der Startseite: nach oben, dann Bereichsleiste'],
     ['X', 'Kurzinfo zur Kachel (Tastatur: löschen)'], ['Y', 'Suche im aktuellen Bereich (Tastatur: Leerzeichen)'],
     ['LB / RB', 'Bereich wechseln: Kino · YouTube · Musik'], ['LT / RT', 'Schnell springen (6 Kacheln bzw. 3 Zeilen)'],
-    ['☰ Start', 'Menü (Lautstärke, Ausgang, Bluetooth, Einstellungen)'], ['⧉ View', 'Bereichsleiste öffnen'], ['Xbox-Taste', 'Startseite des Bereichs · dort: Menü'],
+    ['☰ Start', S.container ? 'Menü (Lautstärke, Ausgang, Einstellungen)' : 'Menü (Lautstärke, Ausgang, Bluetooth, Einstellungen)'], ['⧉ View', 'Bereichsleiste öffnen'], ['Xbox-Taste', 'Startseite des Bereichs · dort: Menü'],
   ];
   const PLAY = [
     ['A (kurz)', 'Pause · Intro/Werbung überspringen'], ['B', 'Leiste zeigen · nochmal B: beenden'],

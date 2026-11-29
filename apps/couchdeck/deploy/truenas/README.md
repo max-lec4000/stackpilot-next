@@ -35,8 +35,10 @@ Token als Passwort an und baut nur CONNECT-Tunnel zu YouTube/Google auf Port 443
 Couchdeck wechselt nicht und meldet keinen Fehler.
 
 ## Was im Container anders ist
-- Kein Ein/Aus des Servers und kein Bluetooth im Menü (das gehört dem NAS). Controller über USB oder per Bluetooth
-  am NAS gekoppelt funktionieren (Eingabegeräte werden als Ordner eingebunden, neue erscheinen sofort).
+- Kein Ein/Aus des Servers und kein Bluetooth im Menü. Der TrueNAS-Kern hat kein Bluetooth und keinen
+  Xbox-Treiber (xpad): Controller per USB oder eigenem 2,4-GHz-Empfänger (z. B. PlayStation per Kabel, Switch Pro/8BitDo
+  im Switch-/D-Input-Modus). Eingabegeräte werden als Ordner eingebunden, neue (auch Maus) erscheinen sofort.
+- `/tmp` muss ausführbar sein (`/tmp:exec,mode=1777`): yt-dlp entpackt sich beim Start dorthin.
 - Ohne StackPilot fehlen: Einzelfolgen/Staffeln suchen, pausieren, löschen und die Filmgrößen-Grenze.
 - Chromium läuft ohne eigene Sandbox (im Container gibt es weder setuid noch Benutzer-Namensräume); der Container
   selbst ist abgeschottet (nur lesend, keine Capabilities nach dem Start, no_new_privs).

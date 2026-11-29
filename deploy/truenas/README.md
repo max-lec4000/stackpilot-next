@@ -182,6 +182,21 @@ gemeinsamen Übergabeordner (`/var/lib/couchdeck`, Vorlage: `…/stackpilot/couc
 - Eine eigene Identitätssicherung (Datenbank-Export) gibt es auf TrueNAS nicht: Authentiks Daten inklusive Datenbank liegen
   im App-Dataset und sind über die ZFS-Schnappschüsse, die Spiegelung und die externe Sicherung des NAS gesichert.
 
+## Erfahrungen aus dem Umzug (29.11.2026)
+
+- **Hilfsskripte** liegen im Abbild unter `/app/scripts/truenas` (`docker exec <StackPilot> node scripts/truenas/…`).
+- **App-Daten übernehmen** (`migrate-app-data.sh`): HexOS-Datasets wie `Applications/jellyfin/config` haben `aclmode=restricted` –
+  Dateirechte lassen sich dort nicht setzen; das Skript kopiert deshalb nur Inhalte und Zeitstempel und setzt danach den Besitz 568.
+  Bazarr: HexOS bindet Serien dort als `/tv` ein, Sonarr als `/shows` – das Skript trägt die Pfadzuordnung in Bazarr ein.
+- **Anmeldung:** TrueNAS gibt App-Netzen IPv6; die Identitäts-App legt ihre Netze ohne IPv6 an (Authentik vertraut nur der
+  IPv4-Adresse des Gateways). Müssen die Netze neu angelegt werden, hält StackPilot `sp-backchannel`/`sp-media` kurz an.
+- **Tailscale-Gerät anmelden:** Der Anmeldelink wechselt, solange niemand angemeldet ist, etwa alle zwei Minuten – immer den aktuellen
+  Link aus dem Status nehmen und gleich bestätigen. Das erste HTTPS-Zertifikat (Let's Encrypt über Tailscale) dauert oft über 30 s.
+- **Tailnet-Zugriff:** neues Gerät in den Zugriffsregeln (Ports 443/8443) neben dem alten Server eintragen, sonst ist es nur per Ping
+  erreichbar.
+- Auf TrueNAS mit `sudo log_subcmds`: lange `midclt`-Argumente (ganze App-Beschreibungen) scheitern – dafür die Python-Bibliothek
+  `truenas_api_client` nutzen; `app.config` fremder/eigener Apps nie ausgeben (enthält Geheimnisse).
+
 ## Noch offen (nächste Etappen)
 
 Couchdeck-App,

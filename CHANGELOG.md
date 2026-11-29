@@ -38,6 +38,15 @@
   YouTube-Tunnel nie denselben Mullvad-Schlüssel nutzt; die Musik-Ansicht liest
   das Musik-Dataset. Neues Skript, um ein Mullvad-Profil Datei-zu-Datei in den
   Tresor zu übernehmen (`scripts/truenas/import-vpn-profile.mjs`).
+- Aus dem echten Umzug: Die Anmeldung (Authentik) läuft auf TrueNAS in Netzen
+  ohne IPv6 – sonst sah Authentik das Gateway zeitweise nicht als vertrauten
+  Proxy, meldete „http://…“ als Aussteller und Jellyfins SSO brach ab. Ändern
+  sich dabei die Netze, hält StackPilot Rückkanal und Jellyfin-Schutz kurz an.
+  „Nicht Sie?“ auf der Anmeldeseite führt nicht mehr ins Leere. Das
+  Tailscale-Zertifikat darf beim ersten Abruf länger dauern. Das Skript zum
+  Übernehmen der App-Daten kopiert ohne Dateirechte (HexOS-Datasets erlauben
+  sie nicht) und trägt in Bazarr die Pfadzuordnung zu Sonarr/Radarr ein. Die
+  Hilfsskripte liegen im Abbild (`/app/scripts/truenas`).
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

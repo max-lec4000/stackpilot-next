@@ -69,5 +69,16 @@ test("Identitäts-App: absolute Pfade, Benutzer 568, Prüfung besteht", () => {
   assert.equal(JSON.stringify(c).includes("./"), false, "keine relativen Pfade");
   assert.deepEqual(checkCompose(c, policyFor("sp-identity", ["/mnt/fast/Applications/stackpilot"])), []);
   assert.deepEqual(identityPorts(c), { gateway: 19080, admin: 19000 });
+  // Umzugstag: TrueNAS-Netze hätten sonst IPv6 → Authentik sähe das Gateway nicht als vertrauten Proxy
+  assert.equal(c.networks.identity.enable_ipv6, false);
+  assert.equal(c.networks.identity.internal, true);
+  assert.equal(c.networks.ingress.enable_ipv6, false);
   assert.throws(() => identityAppCompose(original, { hostDir: "/var/lib/x" }), /Host-Pfad/);
+});
+
+test("Anmelde-Gateway: „Nicht Sie?“ (/flows/-/cancel/) erlaubt, alles andere weiter 404", async () => {
+  const { publicLoginGateway } = await import("../identity/config.js");
+  const conf = publicLoginGateway({ hostname: "hexmedia.example.ts.net", uid: 1000, gid: 1000 });
+  assert.ok(conf.includes("location = /flows/-/cancel/ {"), "Abbruch-Pfad");
+  assert.ok(/location \/ \{ return 404; \}/.test(conf), "Rest bleibt gesperrt");
 });

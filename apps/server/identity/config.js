@@ -219,6 +219,7 @@ http {
     location ~ ^/api/v3/flows/executor/stackpilot-(authentication|authorization|invalidation)/$ { include /etc/nginx/proxy_params_unused; }
     location = /api/v3/core/brands/current/ { include /etc/nginx/proxy_params_unused; }
     location = /api/v3/root/config/ { include /etc/nginx/proxy_params_unused; }
+    location = /flows/-/cancel/ { include /etc/nginx/proxy_params_unused; }
     location = /application/o/authorize/ { include /etc/nginx/proxy_params_unused; }
     location = /application/o/token/ { include /etc/nginx/proxy_params_unused; }
     location = /application/o/userinfo/ { include /etc/nginx/proxy_params_unused; }

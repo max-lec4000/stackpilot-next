@@ -59,7 +59,7 @@ export class TailscaleLocalApi {
   constructor(socketPath, request = http.request) {
     this.socketPath = socketPath; this.request = request;
   }
-  #send(method, path, body, headers = {}) {
+  #send(method, path, body, headers = {}, timeout = 15000) {
     return new Promise((resolve, reject) => {
       const data = body === undefined ? undefined : JSON.stringify(body);
       const req = this.request({
@@ -70,7 +70,7 @@ export class TailscaleLocalApi {
         res.on("data", (c) => (t += c));
         res.on("end", () => resolve({ status: res.statusCode, text: t, etag: res.headers?.etag }));
       });
-      req.setTimeout?.(15000, () => req.destroy(Error("Tailscale antwortet nicht.")));
+      req.setTimeout?.(timeout, () => req.destroy(Error("Tailscale antwortet nicht.")));
       req.on("error", (e) => reject(Error(`Tailscale nicht erreichbar: ${e.message}`)));
       if (data) req.write(data);
       req.end();
@@ -79,7 +79,8 @@ export class TailscaleLocalApi {
   /** Zertifikat + Schlüssel für den eigenen Tailnet-Namen (TS_PERMIT_CERT_UID erlaubt das StackPilot). */
   async certPair(domain) {
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+\.ts\.net$/.test(domain)) throw Error("Ungültiger Tailnet-Name.");
-    const r = await this.#send("GET", `/localapi/v0/cert/${domain}?type=pair`);
+    // Erster Abruf holt das Zertifikat bei Let's Encrypt (dns-01 über Tailscale) – dauert oft 30 s und mehr
+    const r = await this.#send("GET", `/localapi/v0/cert/${domain}?type=pair`, undefined, {}, 180000);
     if (r.status !== 200) throw Error(r.status === 403 ? "Tailscale verweigert den Zertifikatsabruf (TS_PERMIT_CERT_UID)." : `Zertifikat: ${r.status}`);
     const key = r.text.match(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----\n?/)?.[0];
     const cert = r.text.replace(key || "", "").trim() + "\n";

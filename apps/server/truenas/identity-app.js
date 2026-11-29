@@ -20,7 +20,9 @@ export function identityAppCompose(compose, { hostDir, uid = 568, gid = 568 }) {
     if (!src.startsWith("./")) return v;
     return [path.posix.join(hostDir, src.slice(2)), ...rest].join(":");
   };
-  const out = { services: {}, networks: compose.networks };
+  // TrueNAS gibt App-Netzen zusätzlich IPv6 (fdd0:…). Authentik vertraut X-Forwarded-Proto nur von der IPv4 des Gateways
+  // (172.30.248.10) – liefe die Verbindung über IPv6, meldete Authentik „http://…“ als Aussteller und Jellyfins SSO bricht ab.
+  const out = { services: {}, networks: ipv4Only(compose.networks) };
   for (const [name, svc] of Object.entries(compose.services)) {
     const s = structuredClone(svc);
     if (s.user) s.user = `${uid}:${gid}`;
@@ -29,6 +31,11 @@ export function identityAppCompose(compose, { hostDir, uid = 568, gid = 568 }) {
     out.services[name] = s;
   }
   return out;
+}
+
+/** Eigene (nicht externe) Netze ohne IPv6 anlegen – wie bisher unter Docker. */
+export function ipv4Only(networks = {}) {
+  return Object.fromEntries(Object.entries(networks || {}).map(([k, n]) => [k, n?.external ? n : { ...(n || {}), enable_ipv6: false }]));
 }
 
 /** Ports des Gateways (Anmeldung, Verwaltung) aus der Beschreibung – beide nur auf 127.0.0.1. */
@@ -71,7 +78,7 @@ export function managedStackCompose(compose, { stateDir, stateHost, hostDir = nu
       const target = networks[n.name];
       if (!target) throw Error(`Kein TrueNAS-Netz für ${n.name}.`);
       out.networks[key] = { external: true, name: target };
-    } else out.networks[key] = n;
+    } else out.networks[key] = { ...(n || {}), enable_ipv6: false };
   }
   return out;
 }

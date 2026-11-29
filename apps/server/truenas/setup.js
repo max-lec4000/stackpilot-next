@@ -236,7 +236,22 @@ export class TrueNasSetup {
     const apps = this.platform.apps();
     const reasons = await apps.validate(IDENTITY_APP, compose);
     if (reasons.length) throw userFacing(`Identitäts-App abgelehnt: ${reasons.join("; ")}`);
-    const app = (await apps.get(IDENTITY_APP)) ? await apps.update(IDENTITY_APP, compose) : await apps.create(IDENTITY_APP, compose);
+    if (!(await apps.get(IDENTITY_APP))) return { app: await apps.create(IDENTITY_APP, compose), ports: identityPorts(compose) };
+    let app;
+    try {
+      app = await apps.update(IDENTITY_APP, compose);
+    } catch (e) {
+      // Ändern sich die Netze, kann Docker sie nicht neu anlegen, solange Rückkanal/Jellyfin-Schutz daran hängen
+      // („active endpoints“): beide kurz anhalten, Anmeldung starten, beide wieder starten.
+      if (!/active endpoints|Failed 'up'/i.test(String(e.message))) throw e;
+      const paused = [];
+      for (const name of [BACKCHANNEL_APP, MEDIA_APP]) {
+        const a = await apps.get(name).catch(() => null);
+        if (a && a.state !== "STOPPED") { await apps.stop(name); paused.push(name); }
+      }
+      try { app = await apps.start(IDENTITY_APP); }
+      finally { for (const name of paused) await apps.start(name).catch(() => {}); }
+    }
     return { app, ports: identityPorts(compose) };
   }
 

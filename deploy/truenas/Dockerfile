@@ -10,6 +10,7 @@ COPY apps/server apps/server
 COPY apps/web apps/web
 COPY apps/docker-guard apps/docker-guard
 COPY packages packages
+COPY scripts/truenas scripts/truenas
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund && rm -rf apps/web/src apps/web/testing
 # wireproxy für den eigenen YouTube-Tunnel (WireGuard im Benutzerraum, keine Rechte nötig) – gleiche Version und
 # Prüfsumme wie install.sh auf dem bisherigen Server

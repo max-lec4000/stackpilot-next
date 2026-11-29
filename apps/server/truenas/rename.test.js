@@ -54,3 +54,19 @@ test("Umbenennen: Serve-Routen, Namensprüfung, Zertifikatsabruf", async () => {
   assert.ok(pair.key.includes("PRIVATE KEY") && !pair.cert.includes("PRIVATE KEY"));
   await assert.rejects(new TailscaleLocalApi("/x.sock", req).certPair("evil.com"), /Ungültiger/);
 });
+
+test("Tailscale-Zertifikat: langes Zeitlimit (ACME dauert oft > 15 s), übrige Abfragen kurz", async () => {
+  const seen = [];
+  const req = (opts, cb) => {
+    const r = { setTimeout: (ms) => seen.push([opts.path, ms]), on: () => r, write: () => {}, end: () => {
+      const res = { statusCode: 200, headers: {}, on: (ev, f) => { if (ev === "data") f("{}"); if (ev === "end") f(); return res; } };
+      cb(res);
+    } };
+    return r;
+  };
+  const api = new TailscaleLocalApi("/x.sock", req);
+  await api.certPair(NEW).catch(() => {});
+  await api.status().catch(() => {});
+  assert.ok(seen.find(([p]) => p.includes("/cert/"))[1] >= 120000);
+  assert.equal(seen.find(([p]) => p.includes("/status"))[1], 15000);
+});

@@ -169,3 +169,33 @@ test("Einrichtung VPN nach dem Umzug: qBittorrent-Anmeldung mit StackPilots Zuga
     assert.equal(text.includes("geheim-qbit"), false, "Passwort nur als Hash");
   } finally { rmSync(w.tmp, { recursive: true, force: true }); }
 });
+
+test("Anmeldung neu aufbauen: Netzänderung scheitert an angehängten Apps → Rückkanal/Schutz kurz anhalten", async () => {
+  const { identityCompose } = await import("../identity/config.js");
+  const dir = mkdtempSync(path.join(tmpdir(), "sp-ident-"));
+  try {
+    const idDir = path.join(dir, "identity-secrets", "abc");
+    for (const d of ["secrets", "config"]) mkdirSync(path.join(idDir, d), { recursive: true });
+    writeFileSync(path.join(idDir, "compose.json"), JSON.stringify(identityCompose({ hostname: "hexmedia.example.ts.net", uid: 1000, gid: 1000 })));
+    const calls = [];
+    const state = { "sp-identity": "RUNNING", "sp-backchannel": "RUNNING", "sp-media": "RUNNING" };
+    const apps = {
+      validate: async () => [],
+      get: async (n) => (state[n] ? { name: n, state: state[n] } : null),
+      update: async (n, c) => { calls.push(`update ${n}`); assert.equal(c.networks.identity.enable_ipv6, false); state[n] = "STOPPED";
+        throw Error("Failed 'up' action for 'sp-identity' app: network ix-sp-identity_ingress has active endpoints"); },
+      stop: async (n) => { calls.push(`stop ${n}`); state[n] = "STOPPED"; return { name: n, state: "STOPPED" }; },
+      start: async (n) => { calls.push(`start ${n}`); state[n] = "RUNNING"; return { name: n, state: "RUNNING" }; },
+    };
+    const platform = { enabled: true, env: { STACKPILOT_STATE_HOST_DIR: "/mnt/fast/Applications/stackpilot/state" }, apps: () => apps };
+    const store = new Map([["identity-preparation:r", { directory: idDir }]]);
+    const vault = { get: (k) => store.get(k), set: (k, v) => store.set(k, v) };
+    const engine = () => ({ current: () => ({ plan: { rootId: "r" } }), store: { directory: dir } });
+    const r = await new TrueNasSetup({ platform, vault: () => vault, engine }).ensureIdentity();
+    assert.equal(r.app.state, "RUNNING");
+    assert.deepEqual(calls, ["update sp-identity", "stop sp-backchannel", "stop sp-media", "start sp-identity", "start sp-backchannel", "start sp-media"]);
+    // andere Fehler werden nicht verschluckt
+    apps.update = async () => { throw Error("Abbild nicht gefunden"); };
+    await assert.rejects(new TrueNasSetup({ platform, vault: () => vault, engine }).ensureIdentity(), /Abbild/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

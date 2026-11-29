@@ -86,3 +86,10 @@ test("Jellyfin-Schutz und Rückkanal: Host-Pfade, Netz der HexOS-Jellyfin-App, s
   assert.ok(checkCompose(bc, policyFor(MEDIA_APP, ROOTS, { jellyfinNetwork: "ix-jellyfin_default" })).some((x) => x.includes(IDENTITY_INGRESS)), "Identitäts-Netz nur für den Rückkanal");
   assert.throws(() => managedStackCompose(backchannelCompose(bcRec), { stateDir: "/state", stateHost: STATE_HOST, networks: {} }), /Kein TrueNAS-Netz/);
 });
+
+test("Umzugstag: eigene Netze der Zusatzdienste ohne IPv6, externe Netze unverändert", () => {
+  const c = managedStackCompose({ services: { a: { image: "x" } }, networks: { own: { internal: true }, ext: { external: true, name: "alt" } } },
+    { stateDir: "/state", stateHost: STATE_HOST, networks: { alt: "ix-neu" } });
+  assert.deepEqual(c.networks.own, { internal: true, enable_ipv6: false });
+  assert.deepEqual(c.networks.ext, { external: true, name: "ix-neu" });
+});

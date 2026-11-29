@@ -245,3 +245,21 @@ test("Nach dem Umzug: offene ARR-Anmeldung wird erzwungen, Bazarr-Schlüssel aus
   assert.equal(readBazarrKey("general:\n  port: 6767\nauth:\n  type: null\n  apikey: " + "a1".repeat(16) + "\n  password: ''\n"), "a1".repeat(16));
   assert.throws(() => readBazarrKey("general:\n  apikey: x\n"), /Kein API-Schlüssel/);
 });
+
+test("Prowlarr-Anwendungen: fehlende NAS-Apps abschalten, nachinstallierte wieder einschalten", async () => {
+  const plan = { ...truenasPlan, spec: { ...truenasPlan.spec, selected: ["Prowlarr", "Lidarr", "Radarr"] } };
+  const s = new Services(plan, vaultOf());
+  let apps = [
+    { id: 1, name: "StackPilot Lidarr", syncLevel: "disabled" },
+    { id: 2, name: "StackPilot Sonarr", syncLevel: "fullSync" },
+    { id: 3, name: "StackPilot Radarr", syncLevel: "fullSync" },
+    { id: 4, name: "Fremde App", syncLevel: "disabled" },
+  ];
+  s.arr = async (name, route, o = {}) => {
+    if (route === "/applications") return structuredClone(apps);
+    if (o.method === "PUT") { apps = apps.map((a) => "/applications/" + a.id === route ? o.body : a); return {}; }
+    return {};
+  };
+  await s.alignProwlarrApps();
+  assert.deepEqual(apps.map((a) => a.syncLevel), ["fullSync", "disabled", "fullSync", "disabled"]);
+});

@@ -51,6 +51,8 @@
   auf die neuen Medienordner um.
   Die Übernahme erkennt Streamystats als eigene App (ohne Katalog-App) und
   Lidarrs Konfiguration wird in der App-Vorlage lesend eingebunden.
+  Wird eine App wie Lidarr später auf dem NAS nachinstalliert, schaltet
+  StackPilot die zuvor abgeschaltete Prowlarr-Verbindung wieder ein.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

@@ -652,15 +652,24 @@ export class Services {
           await this.arr("Prowlarr", "/applications", { method: "POST", body });
         }
       }
-    // Umzug: Prowlarr-Anwendungen für Apps, die es auf dem NAS nicht (mehr) gibt, abschalten statt löschen
-    if (this.plan.platform === "truenas" && this.plan.spec.selected.includes("Prowlarr")) {
-      for (const app of await this.arr("Prowlarr", "/applications")) {
-        const m = /^StackPilot (Sonarr|Radarr|Lidarr)$/.exec(app.name || "");
-        if (m && !this.plan.spec.selected.includes(m[1]) && app.syncLevel !== "disabled")
-          await this.arr("Prowlarr", "/applications/" + app.id, { method: "PUT", body: { ...app, syncLevel: "disabled" } });
-      }
-    }
+    await this.alignProwlarrApps();
     await this.additional.connect();
+  }
+  /**
+   * TrueNAS: Prowlarr-Anwendungen für Apps, die es auf dem NAS nicht (mehr) gibt, abschalten statt löschen –
+   * und wieder einschalten, sobald die App (z. B. Lidarr) auf dem NAS nachinstalliert ist.
+   */
+  async alignProwlarrApps() {
+    if (this.plan.platform !== "truenas" || !this.plan.spec.selected.includes("Prowlarr")) return;
+    for (const app of await this.arr("Prowlarr", "/applications")) {
+      const m = /^StackPilot (Sonarr|Radarr|Lidarr)$/.exec(app.name || "");
+      if (!m) continue;
+      const wanted = this.plan.spec.selected.includes(m[1]);
+      if (!wanted && app.syncLevel !== "disabled")
+        await this.arr("Prowlarr", "/applications/" + app.id, { method: "PUT", body: { ...app, syncLevel: "disabled" } });
+      else if (wanted && app.syncLevel === "disabled")
+        await this.arr("Prowlarr", "/applications/" + app.id, { method: "PUT", body: { ...app, syncLevel: "fullSync" } });
+    }
   }
   async verifyQbit() {
     const p = await this.qbit("/app/preferences");

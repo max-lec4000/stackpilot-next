@@ -174,11 +174,20 @@ export function vpnNeedsRestart(prev, app) {
 }
 
 export class VpnWatchdog {
-  constructor(apps, { name = VPN_APP, log = () => {} } = {}) {
-    this.apps = apps; this.name = name; this.log = log; this.seen = null;
+  constructor(apps, { name = VPN_APP, log = () => {}, now = () => Date.now(), retryMs = 10 * 60000 } = {}) {
+    this.apps = apps; this.name = name; this.log = log; this.seen = null; this.now = now; this.retryMs = retryMs; this.lastStart = -Infinity;
   }
   async tick() {
     const app = await this.apps.get(this.name);
+    // Nach einem NAS-Neustart kann ein Dienst im Netz von Gluetun (z. B. vpn-probe) fehlen → TrueNAS meldet CRASHED.
+    // Dann die App starten (höchstens alle 10 Minuten, damit ein echter Fehler nicht in einer Schleife endet).
+    if (app?.state === "CRASHED" && this.apps.start && this.now() - this.lastStart >= this.retryMs) {
+      this.lastStart = this.now();
+      this.log("VPN-App ist abgestürzt (z. B. nach einem NAS-Neustart) – wird neu gestartet.");
+      const fresh = await this.apps.start(this.name);
+      this.seen = vpnNeedsRestart(null, fresh).seen;
+      return true;
+    }
     const { restart, seen } = vpnNeedsRestart(this.seen, app);
     if (restart) {
       this.log("Gluetun wurde neu erstellt – VPN-App wird neu gestartet, damit qBittorrent wieder über den Tunnel läuft.");

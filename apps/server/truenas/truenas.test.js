@@ -151,6 +151,15 @@ test("VPN-Wächter: Neustart nur, wenn Gluetun allein neu ist", async () => {
   assert.equal(await w.tick(), true);
   assert.equal(await w.tick(), false);
   assert.equal(restarts, 1);
+  // nach einem NAS-Neustart: App CRASHED (vpn-probe fehlt) → starten, aber nicht öfter als alle 10 Minuten
+  let now = 0, starts = 0;
+  const crashed = new VpnWatchdog({ get: async () => app("g4", "q4", "CRASHED"), restart: async () => {}, start: async () => { starts++; return app("g5", "q5"); } },
+    { now: () => now });
+  assert.equal(await crashed.tick(), true);
+  assert.equal(await crashed.tick(), false, "nicht gleich noch einmal");
+  now = 10 * 60000;
+  assert.equal(await crashed.tick(), true);
+  assert.equal(starts, 2);
 });
 
 test("Tailscale: Operator, Serve nur auf 127.0.0.1", async () => {

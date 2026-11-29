@@ -53,6 +53,9 @@
   Lidarrs Konfiguration wird in der App-Vorlage lesend eingebunden.
   Wird eine App wie Lidarr später auf dem NAS nachinstalliert, schaltet
   StackPilot die zuvor abgeschaltete Prowlarr-Verbindung wieder ein.
+  Der VPN-Wächter startet eine nach einem NAS-Neustart abgestürzte VPN-App
+  (Prüfdienst nicht wieder im Netz von Gluetun) selbst neu, höchstens alle
+  10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

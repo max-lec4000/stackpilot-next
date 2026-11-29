@@ -102,7 +102,8 @@ export class TrueNasPlatform {
   /** Hintergrund: VPN-Wächter (Gluetun neu → App neu starten). */
   start(intervalMs = 60000) {
     if (!this.enabled || this.timer) return;
-    const watchdog = new VpnWatchdog({ get: (n) => this.#connect().get(n), restart: (n) => this.#connect().restart(n) }, { log: this.log });
+    const watchdog = new VpnWatchdog({ get: (n) => this.#connect().get(n), restart: (n) => this.#connect().restart(n),
+      start: (n) => this.#connect().start(n) }, { log: this.log });
     this.timer = setInterval(() => watchdog.tick().catch(() => {}), intervalMs);
     this.timer.unref?.();
   }

@@ -17,7 +17,7 @@ import { VPN_APP } from "./vpn-app.js";
 /** HexOS-App-Name → StackPilot-Katalogname */
 export const HEXOS_TO_CATALOG = {
   jellyfin: "Jellyfin", radarr: "Radarr", sonarr: "Sonarr", prowlarr: "Prowlarr",
-  lidarr: "Lidarr", bazarr: "Bazarr", seerr: "Seerr",
+  lidarr: "Lidarr", bazarr: "Bazarr", seerr: "Seerr", streamystats: "Streamystats",
 };
 const ARR = new Set(["Radarr", "Sonarr", "Prowlarr", "Lidarr"]);
 const catalogNames = new Set(Object.keys(catalog.services));

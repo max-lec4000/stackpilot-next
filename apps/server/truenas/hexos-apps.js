@@ -37,6 +37,8 @@ export const HEXOS_APPS = {
   lidarr: { container: 8686, kind: "arr" },
   bazarr: { container: 6767, kind: "bazarr" },
   seerr: { container: 5055, kind: "seerr" },
+  // keine Katalog-App: beim Umzug als eigene App „streamystats“ (gleiches Abbild, Daten aus dem bisherigen Server)
+  streamystats: { container: 3000, kind: "streamystats" },
 };
 
 /** Aus der App-Liste (summarize) die HexOS-Medien-Apps mit lokaler Adresse ermitteln. */

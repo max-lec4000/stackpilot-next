@@ -99,3 +99,10 @@ test("Couchdeck-App: Bildschirm-Rechte nur für sp-couchdeck", () => {
   const writable = { services: { couchdeck: { ...compose.services.couchdeck, volumes: ["/run/udev:/run/udev"] } } };
   assert.ok(checkCompose(writable, policyFor("sp-couchdeck", roots)).some((x) => x.includes("/run/udev")), "/run/udev nur lesend");
 });
+
+test("Übernahme: Streamystats als eigene App (ohne Katalog) wird erkannt, ohne Schlüssel", async () => {
+  const r = await discoverAdoption([...hexApps, app("streamystats", 3000, 30330, "/mnt/fast/Applications/streamystats/database")], { readText });
+  assert.equal(r.services.Streamystats.port, 30330);
+  assert.equal(r.services.Streamystats.keyFound, null);
+  assert.ok(!r.problems.some((p) => p.startsWith("streamystats")));
+});

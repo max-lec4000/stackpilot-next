@@ -49,6 +49,8 @@
   Hilfsskripte liegen im Abbild (`/app/scripts/truenas`).
   Beim Umstellen des Bestands ziehen auch Radarr-Sammlungen und Importlisten
   auf die neuen Medienordner um.
+  Die Übernahme erkennt Streamystats als eigene App (ohne Katalog-App) und
+  Lidarrs Konfiguration wird in der App-Vorlage lesend eingebunden.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

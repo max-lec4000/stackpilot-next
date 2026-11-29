@@ -45,3 +45,4 @@ services:
       - /mnt/<POOL>/Applications/prowlarr/config:/mnt/<POOL>/Applications/prowlarr/config:ro
       - /mnt/<POOL>/Applications/seerr/config:/mnt/<POOL>/Applications/seerr/config:ro
       - /mnt/<POOL>/Applications/bazarr/config:/mnt/<POOL>/Applications/bazarr/config:ro
+      - /mnt/<POOL>/Applications/lidarr/config:/mnt/<POOL>/Applications/lidarr/config:ro

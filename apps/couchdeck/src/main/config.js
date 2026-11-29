@@ -110,6 +110,12 @@ const DEFAULTS = {
     volumeLimit: 70, // Gäste dürfen höchstens so laut stellen (Prozent)
     libraries: [], // durchsuchbare Jellyfin-Musikbibliotheken (leer = alle)
   },
+  // Entdecken-Feed (YouTube): Quellen einzeln abschaltbar, eigene Playlists ergänzbar (docs/entdecken.md)
+  discovery: {
+    sources: { hn: true, tksst: true, reddit: false, playlists: true, topics: true },
+    playlists: [], // [{ url: 'https://www.youtube.com/playlist?list=…', title: 'Museum …', category: 'culture' }]
+    languages: ['de', 'en'],
+  },
   ui: {
     screensaverMin: 5, // Bildschirmschoner nach X Minuten ohne Eingabe (0 = aus)
     accent: 'violett',

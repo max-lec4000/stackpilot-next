@@ -9,6 +9,7 @@ const { Gamepads } = require('./gamepad');
 const system = require('./system');
 const { Seerr } = require('./seerr');
 const { YouTube } = require('./youtube');
+const { Discovery } = require('./discovery');
 const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
@@ -25,6 +26,13 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 config.get();
 const jf = new Jellyfin();
 const yt = new YouTube();
+// Entdecken-Feed: menschliche Quellen + Themensuche, nie YouTubes eigene Empfehlungen (docs/entdecken.md)
+const discovery = new Discovery({
+  file: path.join(config.DIR, 'discovery.json'), yt,
+  settings: () => config.get().discovery,
+  watched: () => new Set(Object.keys(yt.settings.watched || {})),
+  log: (...a) => log(...a),
+});
 const player = new Player(jf, yt);
 const pads = new Gamepads();
 const seerr = new Seerr(jf);
@@ -539,6 +547,20 @@ const handlers = {
   'yt:playlist': async (fav) => { const r = await yt.playlist(fav); return { ...r, entries: yt.decorate(r.entries) }; },
   'yt:feed': async () => yt.decorate(await yt.feed()),
   'yt:history': () => yt.decorate(yt.settings.history),
+  // Entdecken: sofort aus dem Zwischenspeicher; abgelaufene Quellen im Hintergrund (beim ersten Mal abwarten)
+  'yt:discover': async ({ filter, newMix, peek } = {}) => {
+    if (discovery.empty && peek) { if (!discovery.refreshing) discovery.refresh().catch(() => {}); return { items: [], filters: [], status: discovery.status() }; }
+    if (discovery.empty) await Promise.race([discovery.refresh().catch(() => {}), new Promise((r) => setTimeout(r, 90000))]);
+    else if (discovery.staleSources().length && !discovery.refreshing) {
+      discovery.refresh().then(() => send('discovery', { updated: true })).catch(() => {});
+    }
+    const r = discovery.feed({ filter, newMix: newMix === true });
+    discovery.verify(r.items.map((e) => e.id)).then((changed) => { if (changed) send('discovery', { verified: true }); }).catch(() => {});
+    return { ...r, items: yt.decorate(r.items), status: discovery.status() };
+  },
+  'yt:discover-feedback': ({ entry, kind }) => discovery.feedbackFor(entry, kind),
+  'yt:discover-reset': () => discovery.resetFeedback(),
+  'yt:discover-channels': () => discovery.hiddenChannels(),
   'yt:continue': () => yt.continueWatching(),
   'yt:watchLater': () => yt.decorate(yt.settings.watchLater),
   'yt:toggleWatchLater': (entry) => yt.toggleWatchLater(entry),

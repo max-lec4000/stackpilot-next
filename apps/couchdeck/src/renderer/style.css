@@ -380,6 +380,9 @@ body[data-section="music"] #motif {
 .card .img .fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; text-align: center; color: var(--muted); font-weight: 600; }
 .card .title { margin-top: 0.55rem; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.2s ease; }
 .card .sub { font-size: 0.9rem; color: rgba(235, 238, 248, 0.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .why { font-size: 0.8rem; color: var(--accent, #b9a3ff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.9; }
+.discover-tabs { padding: 0 0 0.6rem; flex-wrap: wrap; }
+.discover-info { margin: 0 0 0.8rem; font-size: 0.85rem; color: rgba(235, 238, 248, 0.6); }
 .card.focused .title { color: #fff; }
 .card.focused .sub { color: #c9cfdb; }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 0.35rem; background: rgba(0, 0, 0, 0.5); }

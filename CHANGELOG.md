@@ -58,6 +58,18 @@
   10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
+### Entdecken für YouTube (Couchdeck 0.5.0)
+
+- Neuer Bereich „Entdecken“ unter YouTube (auch als Reihe auf der Startseite): Funde aus
+  Hacker News, The Kid Should See This, optional Reddit und gepflegten Playlists sowie
+  gezielte Themensuchen aus einem Pool von rund 230 Themen – **ohne YouTubes eigene
+  Empfehlungen**. Filter nach Themen, „Gerade im Gespräch“ und „Deutscher Sprachraum“,
+  Herkunft auf jeder Karte, Rückmeldungen (Mehr/Weniger davon, Nicht interessiert, Kanal
+  ausblenden) bleiben lokal und lassen sich zurücksetzen.
+- Sparsam: Quellen werden höchstens alle 6–12 Stunden und nur beim Öffnen abgefragt,
+  höchstens 3 YouTube-Suchen je Aktualisierung; gesperrte Quellen pausieren still.
+  Details: `apps/couchdeck/docs/entdecken.md`.
+
 ### Couchdeck 0.4.1 (NAS-App nach dem ersten TV-Test)
 
 - Startlautstärke (40 %) gilt nach jedem Start auf jedem Ausgang, der zum ersten Mal

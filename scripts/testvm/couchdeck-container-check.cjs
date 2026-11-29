@@ -74,7 +74,9 @@ async function evaluate(port, expression) {
   sudo('install', '-d', '-o', '568', '-g', '568', '-m', '0700', data, path.join(data, '.config'), path.join(data, '.config', 'couchdeck'));
   // Startlautstärke für den Test an (in der VM gibt es nur stumme Ausgänge, kein AirPlay)
   const testCfg = path.join(T, 'config.json');
-  fs.writeFileSync(testCfg, JSON.stringify({ ...cfg, audio: { ...cfg.audio, startVolume: 40 } }), { mode: 0o600 });
+  // Entdecken: echte Quellen, aber sparsam – höchstens 1 YouTube-Suche und 5 oEmbed-Abfragen, keine Playlists
+  const discoverySettings = { sources: { playlists: false, reddit: false }, searchesPerRefresh: 1, oembedPerHour: 5 };
+  fs.writeFileSync(testCfg, JSON.stringify({ ...cfg, audio: { ...cfg.audio, startVolume: 40 }, discovery: discoverySettings }), { mode: 0o600 });
   sudo('install', '-o', '568', '-g', '568', '-m', '0600', testCfg, path.join(data, '.config', 'couchdeck', 'config.json'));
   sudo('install', '-d', '-o', '568', '-g', '568', '-m', '2770', link, ctl);
 
@@ -107,6 +109,25 @@ async function evaluate(port, expression) {
     assert.match(menu.t, /Medienspeicher/, 'Speicher aus dem Medienordner');
     const electron = dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo ok || echo nein");
     assert.match(electron, /ok/, 'Beenden-Muster passt auf den Electron-Hauptprozess');
+  });
+  await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {
+    await evaluate(9333, 'push(ytDiscoverScreen()) && true');
+    const cards = await until(() => evaluate(9333, "(() => { const c = [...document.querySelectorAll('.screen:not([hidden]) .grid .card.yt')]; return c.length >= 8 && c.map((n) => n.querySelector('.why')?.textContent || ''); })()"), 120000, 'Entdecken-Karten');
+    assert.ok(cards.every((w) => w.length > 0), 'jede Karte mit Herkunft');
+    const st = JSON.parse(rd(path.join(data, '.config', 'couchdeck', 'discovery.json')));
+    console.log('   Quellen:', Object.entries(st.sources).map(([k, v]) => `${k}=${v.lastError || `ok (${v.count})`}`).join(', '), '· Vorrat', Object.keys(st.videos).length);
+    assert.ok(st.sources.hn?.lastSuccess, 'Hacker News erreichbar');
+    assert.ok(st.sources.tksst?.lastSuccess, 'TKSST erreichbar');
+    assert.equal(st.sources.playlists, undefined, 'Playlists aus');
+    assert.ok((st.oembed || []).length <= 5, 'oEmbed gedeckelt');
+    const text = await evaluate(9333, "document.querySelector('.screen:not([hidden])').innerText");
+    assert.match(text, /Gerade im Gespräch/);
+    assert.match(text, /Deutscher Sprachraum/);
+    assert.doesNotMatch(text, /StackPilot/);
+    // Rückmeldung „Nicht interessiert“ blendet die erste Karte aus
+    const first = await evaluate(9333, "(async () => { const card = document.querySelector('.screen:not([hidden]) .grid .card.yt'); const e = card.ytItem; await cd.call('yt:discover-feedback', { entry: e, kind: 'hide' }); const d = await cd.call('yt:discover', { newMix: true }); return { id: e.id, again: d.items.some((x) => x.id === e.id) }; })()");
+    assert.equal(first.again, false);
+    await evaluate(9333, 'pop() && true');
   });
   await step('Startlautstärke gilt auch für einen später auftauchenden Ausgang – einmal je Start', async () => {
     // Stummer Testausgang (gibt nichts aus), mit gemerkter Lautstärke 100 % und von außen zum

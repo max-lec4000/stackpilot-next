@@ -2030,7 +2030,8 @@ function ytCard(e, list = null) {
       isVid && e.progress ? h('div', { class: 'progress' }, h('i', { style: { width: `${Math.round(e.progress * 100)}%` } })) : null),
     h('div', { class: 'title' }, e.title),
     h('div', { class: 'sub' }, isVid ? [e.channel, fmtViews(e.views), fmtAgo(e.timestamp)].filter(Boolean).join(' · ')
-      : e.kind === 'channel' ? 'Kanal' : e.channel || ''));
+      : e.kind === 'channel' ? 'Kanal' : e.channel || ''),
+    e.discovery?.why ? h('div', { class: 'why' }, e.discovery.why) : null);
   node.ytItem = e;
   // Schneller Start: nach kurzem Verweilen die Stream-Adressen im Hintergrund vorbereiten
   if (isVid) {
@@ -2241,6 +2242,7 @@ function ytHomeScreen() {
     const keepId = keepFocus && focused && node.contains(focused) ? focused.ytItem?.id || focused.textContent : null;
     const nav = h('div', { class: 'navrow' },
       h('button', { class: 'chip focusable', oncdselect: () => push(ytSearchScreen()) }, h('span', { class: 'ci' }, '🔍'), 'Suchen'),
+      h('button', { class: 'chip focusable', oncdselect: () => push(ytDiscoverScreen()) }, h('span', { class: 'ci' }, '🧭'), 'Entdecken'),
       h('button', { class: 'chip focusable', oncdselect: () => push(ytWatchLaterScreen()) }, h('span', { class: 'ci' }, '🕒'), 'Später ansehen'),
       h('button', { class: 'chip focusable', oncdselect: openMenu }, h('span', { class: 'ci' }, '☰'), 'Menü'));
     if (!st.available) { content.textContent = ''; content.append(nav, ytMissing()); focusFirst(screen); return; }
@@ -2250,10 +2252,12 @@ function ytHomeScreen() {
     const [history, cont, later] = await Promise.all([
       call('yt:history').catch(() => []), call('yt:continue').catch(() => []), call('yt:watchLater').catch(() => [])]);
     const feedHost = h('div', {});
+    const discoverHost = h('div', {});
     content.textContent = '';
     append(content, nav,
       ytRow('▶ Weiterschauen', cont),
       ytRow('🕒 Später ansehen', later.slice(0, 20)),
+      discoverHost,
       chans.length ? feedHost : null,
       ytRow('Deine Kanäle', chans),
       ytRow('Deine Playlists', lists),
@@ -2265,6 +2269,15 @@ function ytHomeScreen() {
       if (again) setFocus(again, { scroll: false }); else if (!node.contains(focused)) focusFirst(screen);
     };
     refocus();
+    // Entdecken-Vorschau nur aus dem Zwischenspeicher (füllt sich beim ersten Öffnen von „Entdecken“)
+    cd.call('yt:discover', { peek: true }).then((d) => {
+      const items = (d.items || []).slice(0, 14);
+      if (!items.length) return;
+      const r = ytRow('🧭 Entdecken', items);
+      r.querySelector('.row-items').append(h('button', { class: 'card wide more-card focusable', tabindex: -1, oncdselect: () => push(ytDiscoverScreen()) },
+        h('div', { class: 'img' }, h('div', { class: 'fallback' }, 'Mehr entdecken ›')), h('div', { class: 'title' }, 'Entdecken'), h('div', { class: 'sub' }, 'Filter, neue Mischung')));
+      discoverHost.textContent = ''; discoverHost.append(r); refocus();
+    }).catch(() => {});
     if (chans.length) {
       try {
         const feed = cleanFeed(await cd.call('yt:feed'));
@@ -2418,6 +2431,7 @@ function showYtInfo(card) {
           const r = await call('yt:toggleFavorite', e); closeOverlay();
           toast(r.favorite ? `„${e.title}“ gemerkt` : `„${e.title}“ entfernt`);
         } }, '★ Merken / entfernen') : null,
+        ...(e.discovery ? discoveryButtons(e) : []),
         h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen'))));
   showOverlay(box, {
     centered: true,
@@ -2426,6 +2440,120 @@ function showYtInfo(card) {
   });
   // Beschriftung passend zum Listenstatus
   if (e.kind === 'video') cd.call('yt:isWatchLater', e.id).then((on) => { const b = box.querySelector('.wl-btn'); if (b && on) b.textContent = '🕒 Von „Später ansehen“ entfernen'; }).catch(() => {});
+}
+
+// ---------- Entdecken (YouTube) ----------
+// Funde aus menschlichen Quellen und Themensuchen – nie YouTubes eigene Empfehlungen (docs/entdecken.md).
+
+const discoveryWatchers = new Set();
+cd.on('discovery', (msg) => { for (const fn of discoveryWatchers) fn(msg); });
+
+const DISCOVERY_FEEDBACK = [
+  ['more', '👍 Mehr davon', 'Mehr in dieser Richtung'],
+  ['less', '👎 Weniger davon', 'Weniger in dieser Richtung'],
+  ['hide', '✕ Nicht interessiert', 'Video ausgeblendet'],
+  ['hideChannel', '⊘ Kanal ausblenden', 'Kanal ausgeblendet'],
+];
+
+async function discoveryFeedback(e, kind) {
+  try {
+    await cd.call('yt:discover-feedback', { entry: e, kind });
+    toast(DISCOVERY_FEEDBACK.find(([k]) => k === kind)?.[2] || 'Gemerkt');
+    S.stack.at(-1)?.onFeedback?.(e, kind);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function discoveryButtons(e) {
+  return DISCOVERY_FEEDBACK.filter(([k]) => k !== 'hideChannel' || e.channelId || e.channel).map(([kind, label]) =>
+    h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); discoveryFeedback(e, kind); } }, label));
+}
+
+function discoveryFeedbackDialog(e) {
+  showOverlay(h('div', { class: 'dialog' }, h('h2', {}, e.title),
+    e.discovery?.why ? h('p', { class: 'muted' }, e.discovery.why) : null,
+    h('div', { class: 'actions' }, ...discoveryButtons(e),
+      h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
+}
+
+function ytDiscoverScreen() {
+  const node = h('div', { class: 'screen' });
+  const tabs = h('div', { class: 'tabs discover-tabs' });
+  const grid = h('div', { class: 'grid wide-grid' }, h('div', { class: 'spinner' }));
+  const info = h('p', { class: 'discover-info' });
+  let filter = 'all'; let seq = 0;
+  const actions = h('div', { class: 'navrow' },
+    h('button', { class: 'chip focusable', oncdselect: () => load({ newMix: true }) }, h('span', { class: 'ci' }, '✨'), 'Neue Entdeckungen'),
+    h('button', { class: 'chip focusable', oncdselect: openHiddenChannels }, h('span', { class: 'ci' }, '⊘'), 'Ausgeblendete Kanäle'),
+    h('button', { class: 'chip focusable', oncdselect: () => confirmDialog('Rückmeldungen zurücksetzen?',
+      'Alle „Mehr/Weniger davon“, ausgeblendeten Videos und Kanäle werden vergessen. Der Feed startet wieder neutral.', 'Zurücksetzen', async () => {
+        await cd.call('yt:discover-reset'); toast('Rückmeldungen zurückgesetzt'); load({ newMix: true });
+      }) }, h('span', { class: 'ci' }, '↺'), 'Zurücksetzen'));
+  node.append(h('div', { class: 'scroll' },
+    sectionHead('🧭', 'Entdecken', 'Funde aus Communities, Kuratierung und neuen Themen – ohne YouTube-Empfehlungen'),
+    actions, tabs, info, grid));
+
+  function sourceInfo(st) {
+    const names = { hn: 'Hacker News', tksst: 'The Kid Should See This', reddit: 'Reddit', playlists: 'Playlists', topics: 'Themensuche' };
+    const bad = st.sources.filter((s) => s.enabled && s.lastError).map((s) => `${names[s.key]}: ${s.lastError}`);
+    return [st.refreshing ? 'Neue Funde werden gesucht …' : `${st.pool} Funde im Vorrat`, ...bad].join(' · ');
+  }
+
+  async function load({ newMix = false, keepFocus = false } = {}) {
+    const my = ++seq;
+    const keepId = keepFocus && focused && node.contains(focused) ? focused.ytItem?.id : null;
+    if (!keepFocus) { grid.textContent = ''; grid.append(h('div', { class: 'spinner' })); }
+    let d;
+    try { d = await cd.call('yt:discover', { filter, newMix }); } catch (e) {
+      if (my !== seq) return;
+      grid.textContent = ''; grid.append(h('div', { class: 'empty' }, 'Entdecken nicht verfügbar: ' + e.message)); return;
+    }
+    if (my !== seq) return;
+    tabs.textContent = '';
+    for (const f of d.filters) {
+      tabs.append(h('button', { class: `tab focusable${f.key === filter ? ' active' : ''}`, oncdselect: () => { if (filter !== f.key) { filter = f.key; load(); } } }, f.label));
+    }
+    info.textContent = sourceInfo(d.status);
+    grid.textContent = '';
+    for (const e of d.items) grid.append(ytCard(e, d.items));
+    if (!d.items.length) grid.append(h('div', { class: 'empty' }, d.status.refreshing ? 'Neue Funde werden gesucht – gleich nochmal öffnen.'
+      : filter === 'all' ? 'Noch keine Funde. Später erneut öffnen (die Quellen werden sparsam abgefragt).' : 'In diesem Filter gerade nichts – anderen Filter wählen oder „Neue Entdeckungen“.'));
+    const again = keepId && [...grid.querySelectorAll('.focusable')].find((n) => n.ytItem?.id === keepId);
+    if (again) setFocus(again, { scroll: false }); else if (!keepFocus || !node.contains(focused)) focusFirst(screen);
+  }
+
+  const onMsg = () => { if (S.stack.at(-1) === screen && !S.overlay) load({ keepFocus: true }); };
+  const screen = {
+    node, render: () => { discoveryWatchers.add(onMsg); return load(); },
+    destroy: () => discoveryWatchers.delete(onMsg),
+    onFeedback: (e, kind) => {
+      if (kind === 'hide' || kind === 'hideChannel') {
+        for (const card of [...grid.children]) {
+          const x = card.ytItem;
+          if (x && (x.id === e.id || (kind === 'hideChannel' && ((e.channelId && x.channelId === e.channelId) || (e.channel && x.channel === e.channel))))) card.remove();
+        }
+        if (!node.contains(focused)) focusFirst(screen);
+      }
+    },
+    onAction(a) {
+      if (a === 'north' && focused?.ytItem?.discovery && node.contains(focused)) { discoveryFeedbackDialog(focused.ytItem); return true; }
+      return false;
+    },
+    hints: () => [['A', 'a', 'Abspielen'], ['X', 'x', 'Info'], ['Y', 'y', 'Mehr/Weniger davon'], ['B', 'b', 'Zurück']],
+  };
+  return screen;
+}
+
+async function openHiddenChannels() {
+  const list = await cd.call('yt:discover-channels').catch(() => []);
+  const box = h('div', { class: 'dialog' }, h('h2', {}, 'Ausgeblendete Kanäle'));
+  if (!list.length) box.append(h('p', {}, 'Keine Kanäle ausgeblendet.'));
+  for (const c of list) {
+    box.append(h('button', { class: 'action focusable', oncdselect: async () => {
+      await cd.call('yt:discover-feedback', { entry: { key: c.key }, kind: 'unhideChannel' }); closeOverlay(); toast(`„${c.name}“ wieder sichtbar`);
+    } }, `↺ ${c.name} wieder zeigen`));
+  }
+  box.append(h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen'));
+  showOverlay(box, { centered: true });
 }
 
 // ---------- Musik ----------

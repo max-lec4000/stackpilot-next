@@ -31,7 +31,7 @@ class Seerr {
     // Zugang von StackPilot (integration.json) hat Vorrang; seerr.json bleibt der Weg ohne StackPilot.
     const link = config.integration()?.seerr;
     const k = link?.url ? link : readKeyFile();
-    return { url: (k?.url || 'http://127.0.0.1:5055').replace(/\/$/, ''), apiKey: k?.apiKey || null, personal: k?.personalSession === true };
+    return { url: (k?.url || process.env.COUCHDECK_SEERR_URL || 'http://127.0.0.1:5055').replace(/\/$/, ''), apiKey: k?.apiKey || null, personal: k?.personalSession === true };
   }
 
   get configured() { return this.settings.personal || !!this.settings.apiKey; }
@@ -225,7 +225,9 @@ class Seerr {
    * API-Schlüssel an und darf das.) Fremde Anfragen bleiben tabu.
    */
   canCancel(me, req) {
-    return !!req && req.requestedBy?.id === me.id; // nur eigene Anfragen
+    if (!req || req.requestedBy?.id !== me.id) return false; // nur eigene Anfragen
+    // Mit eigener Seerr-Sitzung (ohne API-Schlüssel) zieht nur StackPilot freigegebene Anfragen zurück
+    return !(this.settings.personal && req.status !== REQ_PENDING && !this.managed);
   }
 
   async cancelRequest(requestId, expected) {
@@ -235,7 +237,7 @@ class Seerr {
     if (expected && !requestMatches(req, expected)) throw new Error('Die Anfrage wurde inzwischen geändert. Erneut auswählen.');
     if (this.settings.personal && req.status !== REQ_PENDING) {
       const result = await this.managedMedia({ action: 'request-cancel', requestId, confirmation: 'OK', expected });
-      if (!result) throw new Error('StackPilot ist für dieses Konto nicht verbunden');
+      if (!result) throw new Error('Freigegebene Anfragen lassen sich nur in Seerr selbst zurückziehen');
     } else await this.request('DELETE', `/request/${Number(requestId)}`);
     return { ok: true, wasApproved: req.status !== REQ_PENDING };
   }
@@ -284,7 +286,8 @@ class Seerr {
       if (!Array.isArray(data?.episodes)) throw new Error('Seerr meldet keine Folgenliste');
       const metadata = data.episodes.map(episode => ({
         number: episode.episodeNumber, title: episode.name || '', airDate: episode.airDate || episode.air_date || null,
-        searchBlocker: confirmed ? 'Sonarr meldet diese Folge noch nicht.' :
+        // Ohne StackPilot gibt es keine Einzelfolgen-Downloads – dann auch keinen Hinweis darauf.
+        searchBlocker: confirmed ? 'Sonarr meldet diese Folge noch nicht.' : !this.managed ? null :
           'Für den Einzelfolgen-Download braucht diese Serie eine genehmigte eigene Anfrage im verwalteten Stack.',
       }));
       if (!confirmed) return metadata;

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Seerr mit der Couchdeck-App verbinden: API-Schlüssel verdeckt abfragen, prüfen und in
+# /data/.config/couchdeck/seerr.json speichern (nur für Couchdeck lesbar). Auf dem NAS:
+#   sudo docker exec -it -u 568 <couchdeck-container> /opt/couchdeck/set-seerr-key
+# Adresse: COUCHDECK_SEERR_URL der App (oder SEERR_URL=… davor). An Seerr wird nichts verändert.
+set -euo pipefail
+URL="${SEERR_URL:-${COUCHDECK_SEERR_URL:-http://127.0.0.1:5055}}"
+URL="${URL%/}"
+[[ "$URL" =~ ^https?://[A-Za-z0-9.:_-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "Ungültige Seerr-Adresse: $URL"; exit 1; }
+DEST="${HOME:-/data}/.config/couchdeck/seerr.json"
+[ "$(id -u)" = "${COUCHDECK_UID:-568}" ] || { echo "Bitte mit -u ${COUCHDECK_UID:-568} ausführen."; exit 1; }
+
+read -r -s -p "Seerr API-Schlüssel (Seerr → Einstellungen → Allgemein; Eingabe unsichtbar): " KEY; echo
+KEY=$(printf '%s' "$KEY" | tr -d '[:space:]')
+[ -n "$KEY" ] || { echo "Kein Schlüssel eingegeben."; exit 1; }
+case "$KEY" in *[!A-Za-z0-9=+/_-]*) echo "Der Schlüssel enthält unerwartete Zeichen."; exit 1 ;; esac
+
+HDR=$(mktemp); chmod 600 "$HDR"; trap 'rm -f "$HDR"' EXIT
+printf 'X-Api-Key: %s\n' "$KEY" > "$HDR"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -H @"$HDR" "$URL/api/v1/auth/me" || true)
+[ "$CODE" = 200 ] || { echo "Seerr unter $URL lehnt den Schlüssel ab (HTTP $CODE)."; exit 1; }
+
+mkdir -p "$(dirname "$DEST")"
+umask 077
+printf '{"url":"%s","apiKey":"%s"}\n' "$URL" "$KEY" > "$DEST.tmp"
+mv "$DEST.tmp" "$DEST"
+echo "Seerr ist verbunden. In Couchdeck unter „＋ Anfragen“ verfügbar (kein Neustart nötig)."

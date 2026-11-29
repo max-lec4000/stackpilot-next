@@ -1,0 +1,185 @@
+// Couchdeck als TrueNAS-App (Container) in der Test-VM prüfen – ohne StackPilot-Übergabe, ohne Ton.
+//   sudo docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:cdtest .
+//   node scripts/testvm/couchdeck-jam-fixture.mjs setup <lauf>        (Testmusik + config.json)
+//   node scripts/testvm/couchdeck-container-check.cjs <lauf> [abbild]
+// Prüft: Rechte (568, keine Capabilities), Oberfläche in cage auf der virtuellen GPU der VM,
+// Menü ohne Server-Ein/Aus und Bluetooth, Jam ohne Bild, Jam übersteht „App-Update“ (docker stop/start),
+// Start ohne Übergabeordner. Räumt Container und Ordner am Ende auf (Testmusik: fixture cleanup).
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+assert.equal(os.hostname(), 'sp-test', 'Nur in der Test-VM');
+const run = process.argv[2];
+const IMAGE = process.argv[3] || 'couchdeck:cdtest';
+const cfgFile = path.join(run || '', 'config.json');
+assert.ok(run && fs.existsSync(cfgFile), 'Zuerst couchdeck-jam-fixture.mjs setup');
+const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+assert.ok(cfg.player.extraArgs.includes('--ao=null'), 'Ton muss aus sein');
+
+const NAME = 'cd-container-test';
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-ct-'));
+const sudo = (...a) => execFileSync('sudo', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const docker = (...a) => sudo('docker', ...a);
+const dexec = (cmd) => docker('exec', '-u', '568', NAME, 'bash', '-c', cmd);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms, what) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* weiter */ } await sleep(400); }
+  throw new Error(`${what} nicht erreicht`);
+}
+const results = [];
+async function step(name, fn) {
+  try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', e.message); }
+}
+const data = path.join(T, 'data'); const link = path.join(T, 'link'); const ctl = path.join(link, 'control');
+const rd = (p) => sudo('cat', p);
+const appLog = () => { try { return rd(path.join(data, 'session.log')); } catch { return ''; } };
+const status = () => JSON.parse(rd(path.join(ctl, 'status.json')));
+
+function start({ display, withLink, flags = '' }) {
+  try { docker('rm', '-f', NAME); } catch { /* keiner da */ }
+  const args = ['run', '-d', '--name', NAME, '--network', 'host', '--read-only', '--stop-timeout', '30',
+    '--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--security-opt', 'no-new-privileges:true',
+    '--tmpfs', '/tmp', '--tmpfs', '/run/couchdeck:uid=568,gid=568,mode=0700',
+    '-v', `${data}:/data`, '-v', '/run/udev:/run/udev:ro', '-e', 'COUCHDECK_MEDIA_DIRS=/media/Music',
+    '-v', `${T}:/media/Music:ro`];
+  args.push('-v', '/dev/input:/dev/input', '--device-cgroup-rule', 'c 13:* rmw');
+  if (display) args.push('--device', '/dev/dri:/dev/dri');
+  else args.push('--tmpfs', '/sys/class/drm:ro');   // kein Bildschirm (Fernseher aus)
+  if (withLink) args.push('-v', `${link}:/var/lib/couchdeck`);
+  if (flags) args.push('-e', `COUCHDECK_ELECTRON_FLAGS=${flags}`);
+  docker(...args, IMAGE);
+}
+
+/** Text der Oberfläche über das Chromium-Debugging (nur 127.0.0.1, nur in diesem Test). */
+async function evaluate(port, expression) {
+  const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const page = list.find((p) => p.type === 'page' && /index\.html/.test(p.url));
+  assert.ok(page, 'Oberflächenseite nicht gefunden');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  const answer = new Promise((r) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result?.result?.value); }; });
+  ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+  const v = await Promise.race([answer, sleep(10000).then(() => { throw new Error('keine Antwort'); })]);
+  ws.close();
+  return v;
+}
+
+(async () => {
+  sudo('install', '-d', '-o', '568', '-g', '568', '-m', '0700', data, path.join(data, '.config'), path.join(data, '.config', 'couchdeck'));
+  sudo('install', '-o', '568', '-g', '568', '-m', '0600', cfgFile, path.join(data, '.config', 'couchdeck', 'config.json'));
+  sudo('install', '-d', '-o', '568', '-g', '568', '-m', '2770', link, ctl);
+
+  // 1) Fernseher an: Oberfläche in cage (virtuelle GPU der VM), ohne StackPilot-Übergabe
+  start({ display: true, withLink: false, flags: '--remote-debugging-port=9333' });
+  await step('Start als 568 ohne Capabilities, no_new_privs, PipeWire läuft', async () => {
+    await until(() => /Couchdeck-App startet/.test(appLog()), 20000, 'Startmeldung');
+    const st = dexec('grep -E "^(Uid|CapEff|CapPrm|NoNewPrivs)" /proc/$(pgrep -o -f /opt/couchdeck/run.sh)/status');
+    assert.match(st, /Uid:\s+568\s+568\s+568\s+568/);
+    assert.match(st, /CapEff:\s+0+\n/);
+    assert.match(st, /CapPrm:\s+0+\n/);
+    assert.match(st, /NoNewPrivs:\s+1/);
+    await until(() => dexec('pgrep -x pipewire && pgrep -x wireplumber && pgrep -x dbus-daemon && echo ok').includes('ok'), 15000, 'PipeWire');
+    await sleep(4000);
+    assert.equal((appLog().match(/disconnected from pipewire/g) || []).length, 0, 'WirePlumber stabil');
+    const users = docker('top', NAME, '-eo', 'pid,uid,comm').split('\n').slice(1).filter(Boolean);
+    const foreign = users.filter((l) => !/^\s*\d+\s+568\s/.test(l));
+    assert.deepEqual(foreign, [], 'kein Prozess als root');
+  });
+  await step('Oberfläche startet in cage: angemeldet, ohne Server-Ein/Aus und Bluetooth, kein StackPilot-Hinweis', async () => {
+    await until(() => dexec('pgrep -x cage >/dev/null && echo ok').includes('ok'), 30000, 'cage');
+    const text = await until(() => evaluate(9333, 'document.body.innerText.length > 50 && document.body.innerText'), 40000, 'Oberfläche');
+    assert.doesNotMatch(text, /Anmelden mit|Quick Connect/, 'sollte angemeldet sein');
+    const menu = await evaluate(9333, '(async () => { openMenu(); await new Promise((r) => setTimeout(r, 1500)); const t = document.body.innerText; closeOverlay(); return { t, container: S.container }; })()');
+    assert.equal(menu.container, true);
+    assert.doesNotMatch(menu.t, /Server herunterfahren|Server neu starten|Bluetooth-Geräte/);
+    assert.doesNotMatch(menu.t, /StackPilot/);
+    assert.match(menu.t, /Medienspeicher/, 'Speicher aus dem Medienordner');
+    const electron = dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo ok || echo nein");
+    assert.match(electron, /ok/, 'Beenden-Muster passt auf den Electron-Hauptprozess');
+  });
+  await step('Kein Fehler im Protokoll (UI-Fehler, Unbehandelt, Sandbox)', async () => {
+    const bad = appLog().split('\n').filter((l) => /Unbehandelt|UI-Fehler|TypeError|ReferenceError|FATAL|sandbox/i.test(l));
+    assert.deepEqual(bad.slice(0, 5), []);
+  });
+
+  // 2) Fernseher aus, „Jam starten“ über den (StackPilot-)Steuerordner → Jam ohne Bild
+  docker('stop', NAME);
+  sudo('sh', '-c', `date -Is > ${ctl}/jam-start && chown 568:568 ${ctl}/jam-start`);
+  start({ display: false, withLink: true });
+  let base = null; let cookie = null; let firstTitle = null; let token = null;
+  const guest = async (p, body) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  await step('Ohne Bild: Jam startet, Gast hängt zwei Songs an, Wiedergabe läuft (ohne Ton)', async () => {
+    const st = await until(() => { const s = status(); return s.jam?.active && s; }, 60000, 'Jam aktiv');
+    assert.equal(st.mode, 'headless');
+    token = st.jam.qrUrl.match(/\/j\/([A-Za-z0-9_-]+)\//)[1];
+    base = `http://127.0.0.1:${st.jam.port}/j/${token}/`;
+    assert.equal((await guest('api/join', { name: 'Anna' })).status, 200);
+    const found = (await guest('api/search?q=Ton')).body;
+    for (const t of found.tracks.filter((x) => /Erster|Zweiter/.test(x.title)).sort((a, b) => a.title.localeCompare(b.title)))
+      assert.equal((await guest('api/action', { type: 'add', trackId: t.id })).status, 200);
+    firstTitle = (await guest('api/state')).body.state.current.title;
+    await until(() => guest('api/state').then((r) => r.body.state.progress?.pos > 1), 15000, 'Wiedergabe');
+  });
+  await step('App-Update (docker stop): Jam gesichert, Wiedergabe an Jellyfin abgemeldet', async () => {
+    await sleep(1500);
+    docker('stop', NAME);
+    const saved = JSON.parse(rd(path.join(data, '.config', 'couchdeck', 'jam-state.json')));
+    assert.equal(saved.keepAlive, true);
+    if (!(saved.position >= 1)) console.log(appLog().split('\n').filter((l) => /Jam|beend|Beend|SIGTERM|abgemeldet|===/.test(l)).slice(-15).join('\n'));
+    assert.ok(saved.position >= 1, 'Position ' + saved.position);
+    assert.match(appLog(), /App wird beendet/);
+    assert.equal(docker('inspect', '-f', '{{.State.ExitCode}}', NAME).trim(), '0');
+    const r = await fetch(cfg.jellyfinUrl.replace(/\/$/, '') + '/Sessions', { headers: { Authorization: `MediaBrowser Token="${cfg.auth.token}"` } });
+    assert.equal((await r.json()).find((x) => x.DeviceId === cfg.deviceId)?.NowPlayingItem ?? null, null);
+  });
+  await step('Nach dem Update: gleicher Link, Gast angemeldet, gleicher Song läuft weiter', async () => {
+    docker('start', NAME);
+    await until(() => guest('api/state').then((r) => r.status === 200 && r.body.state.progress?.pos > 1), 60000, 'Jam fortgesetzt');
+    const s = (await guest('api/state')).body.state;
+    assert.equal(s.you?.name, 'Anna');
+    assert.equal(s.current.title, firstTitle);
+  });
+  {
+    const id = crypto.randomUUID();
+    const tmp = path.join(T, `req-${id}.json`);
+    fs.writeFileSync(tmp, JSON.stringify({ id, action: 'jam-stop', args: {}, at: new Date().toISOString() }));
+    sudo('install', '-o', '568', '-g', '568', '-m', '0640', tmp, path.join(ctl, `request-${id}.json`));
+    await step('Jam beenden über den Steuerordner: Antwort, Sicherung weg, Container wartet ohne Bild', async () => {
+      const answer = await until(() => JSON.parse(rd(path.join(ctl, `response-${id}.json`))), 20000, 'Antwort');
+      assert.equal(answer.ok, true);
+      await until(() => !dexec("pgrep -f '^/opt/couchdeck/electron/electron' >/dev/null && echo läuft || true").includes('läuft'), 20000, 'Electron beendet');
+      assert.equal(docker('inspect', '-f', '{{.State.Running}}', NAME).trim(), 'true');
+      assert.throws(() => rd(path.join(data, '.config', 'couchdeck', 'jam-state.json')));
+    });
+  }
+
+  // 3) Ohne Übergabeordner (kein StackPilot): startet und wartet still
+  start({ display: false, withLink: false });
+  await step('Ohne StackPilot-Übergabe: Container läuft, wartet auf den Bildschirm', async () => {
+    await until(() => (appLog().match(/Couchdeck-App startet/g) || []).length >= 4, 20000, 'Start');
+    await until(() => /Kein Bildschirm – warte/.test(appLog().split('Couchdeck-App startet').at(-1)), 20000, 'Warten');
+    await sleep(5000);
+    assert.equal(docker('inspect', '-f', '{{.State.Running}}', NAME).trim(), 'true');
+  });
+
+  try { docker('rm', '-f', NAME); } catch { /* weg */ }
+  sudo('rm', '-rf', T);
+  const ok = results.filter(Boolean).length;
+  console.log(`\n${ok}/${results.length} Schritte ok`);
+  process.exit(ok === results.length ? 0 : 1);
+})().catch((e) => {
+  console.error('Abbruch:', e.message);
+  try { docker('rm', '-f', NAME); } catch { /* weg */ }
+  try { sudo('rm', '-rf', T); } catch { /* weg */ }
+  process.exit(2);
+});

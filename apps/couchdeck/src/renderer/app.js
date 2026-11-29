@@ -2809,7 +2809,7 @@ async function openMenu() {
       h('button', { class: 'chip focusable close', oncdselect: closeOverlay }, '✕ Schließen')),
     h('h3', {}, 'Lautstärke'), volRow,
     h('h3', {}, 'Audioausgang'), audioBox,
-    h('h3', {}, 'Geräte'), btRow,
+    ...(S.container ? [] : [h('h3', {}, 'Geräte'), btRow]),
     h('h3', {}, 'Wiedergabe'),
     toggle('Nächste Folge automatisch', 'player', 'autoplayNext'),
     toggle('Intro automatisch überspringen', 'player', 'autoSkipIntro'),
@@ -2823,12 +2823,13 @@ async function openMenu() {
     h('button', { class: 'setting focusable', oncdselect: () => confirmDialog('Abmelden?', `Couchdeck wird von ${S.auth.userName} abgemeldet.`, 'Abmelden', () => cd.call('jf:logout')) },
       h('span', {}, '⎋ Abmelden'), h('span', { class: 'val' }, S.auth.userName || '')),
     h('button', { class: 'setting focusable', oncdselect: () => cd.call('app:restart') }, h('span', {}, '↻ Couchdeck neu starten')),
-    h('button', { class: 'setting danger focusable', oncdselect: () => confirmDialog('Server neu starten?',
-      'Der Server startet neu. Jellyfin und alle anderen Dienste sind für ein paar Minuten nicht erreichbar.', 'Neu starten', () => cd.call('sys:power', 'reboot')) },
-    h('span', {}, '⟲ Server neu starten')),
-    h('button', { class: 'setting danger focusable', oncdselect: () => confirmDialog('Server herunterfahren?',
-      'Der Server wird ausgeschaltet. Jellyfin und alle anderen Dienste sind dann nicht mehr erreichbar.', 'Herunterfahren', () => cd.call('sys:power', 'poweroff')) },
-    h('span', {}, '⏻ Server herunterfahren')),
+    ...(S.container ? [] : [
+      h('button', { class: 'setting danger focusable', oncdselect: () => confirmDialog('Server neu starten?',
+        'Der Server startet neu. Jellyfin und alle anderen Dienste sind für ein paar Minuten nicht erreichbar.', 'Neu starten', () => cd.call('sys:power', 'reboot')) },
+      h('span', {}, '⟲ Server neu starten')),
+      h('button', { class: 'setting danger focusable', oncdselect: () => confirmDialog('Server herunterfahren?',
+        'Der Server wird ausgeschaltet. Jellyfin und alle anderen Dienste sind dann nicht mehr erreichbar.', 'Herunterfahren', () => cd.call('sys:power', 'poweroff')) },
+      h('span', {}, '⏻ Server herunterfahren'))]),
     h('button', { class: 'setting focusable', oncdselect: () => confirmDialog('Couchdeck ausschalten?',
       'Die Oberfläche wird beendet, der Server läuft weiter. Wieder einschalten: Controller aus- und wieder einschalten oder Bildschirm aus und wieder an.',
       'Ausschalten', () => cd.call('app:off')) },
@@ -3078,6 +3079,7 @@ setInterval(() => { cd.call('app:heartbeat', { rafAge: Math.round(performance.no
   const st = await cd.call('app:state');
   S.auth = st.auth;
   S.settings = st.settings;
+  S.container = st.container === true;
   buildSectionBar();
   S.section = 'kino';
   markSection();

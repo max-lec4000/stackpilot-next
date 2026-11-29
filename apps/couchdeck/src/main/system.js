@@ -243,6 +243,39 @@ async function disks() {
   return out;
 }
 
+/**
+ * Belegung der Medienordner ohne StackPilot (statfs auf die eingebundenen Ordner), im selben
+ * Format wie StackPilots Antwort: { media: { totalBytes, usedBytes, freeBytes, state }, system, shared }.
+ * Ordner: config media.dirs oder COUCHDECK_MEDIA_DIRS (durch „:“ getrennt). Mehrere Ordner auf
+ * demselben Dateisystem zählen einmal; ZFS-Datasets eines Pools (gleicher freier Platz) teilen
+ * sich den freien Platz, ihre Belegung wird addiert.
+ */
+async function mediaStorage(dirs = mediaDirs()) {
+  const seen = new Set(); const pools = new Map(); let used = 0; let n = 0;
+  for (const dir of dirs) {
+    let st, dev;
+    try { [st, dev] = await Promise.all([fs.promises.statfs(dir), fs.promises.stat(dir).then((x) => x.dev)]); } catch { continue; }
+    if (seen.has(dev)) continue;
+    seen.add(dev);
+    const total = st.blocks * st.bsize; const free = st.bavail * st.bsize;
+    used += Math.max(0, total - free);
+    pools.set(`${st.type}:${free}`, free);
+    n += 1;
+  }
+  if (!n) return null;
+  const freeBytes = [...pools.values()].reduce((a, b) => a + b, 0);
+  const totalBytes = used + freeBytes;
+  const share = totalBytes ? freeBytes / totalBytes : 1;
+  const media = { totalBytes, usedBytes: used, freeBytes, state: share < 0.05 ? 'critical' : share < 0.1 ? 'warning' : 'ok' };
+  return { media, shared: false, local: true };
+}
+
+function mediaDirs() {
+  const fromConfig = config.get().media?.dirs;
+  const list = Array.isArray(fromConfig) && fromConfig.length ? fromConfig : String(process.env.COUCHDECK_MEDIA_DIRS || '').split(':');
+  return list.map((d) => String(d).trim()).filter((d) => d.startsWith('/'));
+}
+
 async function serverStatus() {
   const [l1, l5] = os.loadavg();
   return {
@@ -284,5 +317,5 @@ module.exports = {
   listSinks, setDefaultSink, applyPreferredSink,
   getVolume, setVolume, changeVolume, toggleMute,
   btDevices, btScan, btConnect, btDisconnect, btRemove,
-  serverStatus, serviceStatus, power,
+  serverStatus, serviceStatus, power, mediaStorage, mediaDirs,
 };

@@ -1,0 +1,56 @@
+# Vorlage: Couchdeck als TrueNAS-Custom-App (Apps → Discover → ⋮ → Install via YAML, App-Name „couchdeck“).
+# Couchdeck läuft ohne StackPilot: Jellyfin, Seerr und die Medienordner direkt.
+# Platzhalter: <BESITZER> (GitHub-Besitzer des Abbilds), <POOL> (Pool der App-Daten), <MEDIEN> (Pool der Medien),
+# Ports der HexOS-Apps (Jellyfin, Seerr, …) wie in TrueNAS angezeigt.
+# Vorher anlegen: Dataset/Ordner <POOL>/Applications/couchdeck/data, Besitzer 568:568 (Benutzer „apps“), Rechte 0700.
+# Seerr verbinden (einmalig, Schlüssel wird verdeckt abgefragt):
+#   sudo docker exec -it -u 568 $(sudo docker ps -qf name=couchdeck) /opt/couchdeck/set-seerr-key
+# Jellyfin-Anmeldung: am Fernseher mit Quick Connect (Konto „wohnzimmer“).
+services:
+  couchdeck:
+    # Fertiges Abbild aus dem Bau-Workflow (.github/workflows/images.yml). Nur :stable bekommt freigegebene Stände;
+    # HexOS/TrueNAS meldet neue Fassungen als „Update“. Beim Update wird Couchdeck sauber beendet, ein Musik-Jam
+    # wird gesichert und läuft danach weiter.
+    image: ghcr.io/<BESITZER>/couchdeck:stable
+    restart: unless-stopped
+    # Kein „init: true“: tini liefe als root ohne Rechte, Signale an 568 weiterzugeben. run.sh ist selbst Prozess 1
+    # und beendet Couchdeck beim Stoppen sauber.
+    network_mode: host          # Jam-Gastseite (Port 8765), AirPlay, Jellyfin/Seerr über 127.0.0.1
+    read_only: true
+    stop_grace_period: 30s
+    # Startet als root nur, um die Gerätegruppen zu ermitteln; wechselt dann ohne Sonderrechte zu 568:568
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/dri:/dev/dri       # Bild und Hardware-Dekodierung (AMD/Intel)
+      - /dev/snd:/dev/snd       # HDMI-Ton
+    # Controller kommen und gehen (Bluetooth/USB): Eingabegeräte als Ordner einbinden und zulassen
+    device_cgroup_rules:
+      - "c 13:* rmw"
+    tmpfs:
+      - /tmp
+      - /run/couchdeck:uid=568,gid=568,mode=0700
+    environment:
+      COUCHDECK_JELLYFIN_URL: http://127.0.0.1:<JELLYFIN_PORT>
+      COUCHDECK_SEERR_URL: http://127.0.0.1:<SEERR_PORT>
+      COUCHDECK_MEDIA_DIRS: /media/Movies:/media/Shows:/media/Music
+      # Statusanzeige im Menü (nur lesende Pings)
+      COUCHDECK_SERVICES: Jellyfin=http://127.0.0.1:<JELLYFIN_PORT>/health,Seerr=http://127.0.0.1:<SEERR_PORT>/api/v1/status,Radarr=http://127.0.0.1:<RADARR_PORT>/ping,Sonarr=http://127.0.0.1:<SONARR_PORT>/ping
+      # AirPlay-Lautsprecher fest nach Adresse (Name=IPv4[:Port], mehrere mit Komma), z. B. WiiM=<IP>
+      # COUCHDECK_AIRPLAY: WiiM=<IP>
+      TZ: Europe/Vienna
+    volumes:
+      - /mnt/<POOL>/Applications/couchdeck/data:/data
+      - /run/udev:/run/udev:ro
+      - /dev/input:/dev/input
+      - /mnt/<MEDIEN>/Movies:/media/Movies:ro
+      - /mnt/<MEDIEN>/Shows:/media/Shows:ro
+      - /mnt/<MEDIEN>/Music:/media/Music:ro
+      # YouTube-Ausweg über VPN: Ordner mit youtube-vpn.json {version:1, proxy, token} (Besitzer 568, 0600), nur lesend.
+      # Ohne VPN-Proxy die Zeile weglassen (der Ordner muss sonst existieren).
+      - /mnt/<POOL>/Applications/couchdeck/link:/var/lib/couchdeck:ro

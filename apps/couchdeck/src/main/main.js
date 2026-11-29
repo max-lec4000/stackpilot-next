@@ -445,6 +445,8 @@ jf.on('log', log);
 
 // ---------- IPC für die Oberfläche ----------
 
+const CONTAINER = process.env.COUCHDECK_CONTAINER === '1';
+
 const handlers = {
   'app:state': () => ({
     auth: jf.authState(),
@@ -453,6 +455,8 @@ const handlers = {
     player: player.publicState(),
     socket: jf.ws?.readyState === 1,
     pads: pads.connectedNames(),
+    // Als App auf dem NAS (Container): kein Ein/Aus des Servers, kein Bluetooth vom Host
+    container: CONTAINER,
     settings: { player: config.get().player, audio: config.get().audio, ui: config.get().ui,
       youtube: { maxHeight: yt.settings.maxHeight, sponsorAuto: yt.settings.sponsorAuto } },
   }),
@@ -580,15 +584,12 @@ const handlers = {
   'sound:remove': (id) => { const r = sound.remove(id); if (player.active) player.applySound(sound.activeProfile()); return r; },
   'sound:reset': (id) => { const p = sound.reset(id); if (player.active && sound.activeProfile().id === id) player.applySound(p); return p; },
   'sys:status': async () => {
-    const [status, storage] = await Promise.all([
-      system.serverStatus(),
-      seerr.managedMedia({ action: 'storage' }).catch(() => null),
-    ]);
+    const [status, storage] = await Promise.all([system.serverStatus(), mediaStorage().catch(() => null)]);
     return { ...status, storage };
   },
-  'sys:media-storage': () => seerr.managedMedia({ action: 'storage' }),
+  'sys:media-storage': () => mediaStorage(),
   'sys:services': () => system.serviceStatus(),
-  'sys:power': (action) => system.power(action),
+  'sys:power': (action) => { if (CONTAINER) throw new Error('Auf dem NAS nicht verfügbar'); return system.power(action); },
   'sys:setting': ({ section, key, value }) => {
     config.update({ [section]: { [key]: value } });
     return config.get()[section];
@@ -726,6 +727,15 @@ const watchdog = {
   },
 };
 setInterval(() => watchdog.check(), 10000);
+
+/** Belegung der Medien: mit StackPilot von dort, sonst direkt aus den eingebundenen Medienordnern. */
+async function mediaStorage() {
+  if (seerr.managed) {
+    const managed = await seerr.managedMedia({ action: 'storage' }).catch(() => null);
+    if (managed) return managed;
+  }
+  return system.mediaStorage();
+}
 
 // ---------- Fernsteuerung und Diagnose durch StackPilot (Phase 7.6) ----------
 

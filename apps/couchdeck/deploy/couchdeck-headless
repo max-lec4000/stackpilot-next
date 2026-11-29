@@ -8,4 +8,5 @@ exec /opt/couchdeck/electron/electron /opt/couchdeck/app \
   --ozone-platform=headless \
   --disable-gpu \
   --headless-jam \
+  ${COUCHDECK_ELECTRON_FLAGS:-} \
   "$@"

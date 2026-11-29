@@ -32,15 +32,15 @@ done
 EOF
 chmod +x "$T/cage-stub" "$T/headless-stub"
 
-sed -e 's|^if \[ -z "${WAYLAND_DISPLAY:-}" \] && \[ "$(tty)" = "/dev/tty1" \]; then|if true; then|' \
-    -e "s|LOG=/var/log/couchdeck/session.log|LOG=$T/session.log|" \
+sed -e 's|^if \[ -z "${WAYLAND_DISPLAY:-}" \] && { \[ "$(tty)" = "/dev/tty1" \] .*; then|if true; then|' \
+    -e "s|LOG=\${COUCHDECK_LOG:-/var/log/couchdeck/session.log}|LOG=$T/session.log|" \
     -e "s|has_display() { grep -qsx connected /sys/class/drm/card\*-\*/status; }|has_display() { [ -f $T/display ]; }|" \
     -e "s|CTL=/var/lib/couchdeck/control|CTL=$T/control|" \
     -e "s|cage -d -s -- /opt/couchdeck/couchdeck-session|$T/cage-stub|" \
     -e "s|/opt/couchdeck/couchdeck-headless|$T/headless-stub|" \
     -e "s|pkill -TERM -u \"\$(id -u)\" -f '^/opt/couchdeck/electron/electron --ozone' 2>/dev/null|kill -TERM \"\$CAGE\" 2>/dev/null|" \
     "$SRC" > "$T/loop.sh"
-for pat in "$T/display" "$T/control" "$T/cage-stub" "$T/headless-stub" 'kill -TERM "$CAGE"' 'if true; then'; do
+for pat in "LOG=$T/session.log" "$T/display" "$T/control" "$T/cage-stub" "$T/headless-stub" 'kill -TERM "$CAGE"' 'if true; then'; do
   grep -qF -- "$pat" "$T/loop.sh" || { echo "Ersetzung fehlt: $pat"; exit 2; }
 done
 

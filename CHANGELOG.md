@@ -58,6 +58,20 @@
   10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
+### Couchdeck als NAS-App ohne StackPilot (Couchdeck 0.4.0)
+
+- Couchdeck gibt es als TrueNAS/HexOS-App (`apps/couchdeck/deploy/truenas`): eigenes
+  Abbild mit Electron, cage, mpv, PipeWire und yt-dlp, Vorlage für „Install via YAML“,
+  Updates über HexOS wie bei den anderen Apps. Läuft als 568:568 ohne Sonderrechte;
+  ein Musik-Jam übersteht App-Updates.
+- Ohne StackPilot: Jellyfin- und Seerr-Adresse aus der App-Umgebung, Speicheranzeige
+  direkt aus den eingebundenen Medienordnern, AirPlay-Lautsprecher fest nach Adresse.
+  StackPilot-Zusatzfunktionen (Einzelfolgen, Staffelpakete, Filmgrößen-Grenze) und ihre
+  Hinweise erscheinen dann nicht; im Container auch kein Server-Ein/Aus und kein Bluetooth.
+- YouTube-Ausweg über einen einfachen VPN-Proxy ohne Profilwechsel (z. B. Gluetun):
+  kein Fehler mehr, wenn der Proxy `POST /next` nicht kennt.
+- GPU-Treiber für die Hardware-Dekodierung wird im Container passend gewählt (AMD/Intel).
+
 ### Updates trotz gestörtem Ubuntu-Spiegel
 
 - Liefert ein Paketspiegel Fehler (z. B. 404), bricht das Update von

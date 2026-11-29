@@ -128,7 +128,11 @@ class RouteProxy {
     upstream.pipe(socket);
   }
 
-  /** StackPilot bitten, den YouTube-Tunnel auf das nächste VPN-Profil umzustellen. */
+  /**
+   * StackPilot bitten, den YouTube-Tunnel auf das nächste VPN-Profil umzustellen. Ein reiner
+   * HTTP-Proxy ohne Profilwechsel (z. B. der eingebaute von Gluetun) kennt POST /next nicht:
+   * jede Antwort außer 200 heißt „kein Wechsel“, ohne Fehler.
+   */
   rotateVpn() {
     const v = this.vpn();
     if (!this.vpnAvailable) return Promise.resolve({ rotated: false, profiles: 0 });
@@ -138,6 +142,7 @@ class RouteProxy {
         host: up.hostname, port: Number(up.port), method: 'POST', path: '/next', timeout: 40000,
         headers: { Authorization: 'Basic ' + Buffer.from('couchdeck:' + v.token).toString('base64'), 'Content-Length': 0 },
       }, (res) => {
+        if (res.statusCode !== 200) { res.resume(); resolve({ rotated: false, profiles: 0 }); return; }
         let body = '';
         res.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });
         res.on('end', () => { try { resolve(JSON.parse(body)); } catch { reject(new Error('Ungültige Antwort')); } });

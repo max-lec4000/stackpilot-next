@@ -1,8 +1,9 @@
 # Couchdeck: auf tty1 automatisch die Vollbild-Oberfläche starten –
 # aber nur, solange ein Bildschirm angeschlossen und eingeschaltet ist.
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+# Als App auf dem NAS (Container) startet das Einstiegsskript dieselbe Schleife mit COUCHDECK_LOOP=1.
+if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDECK_LOOP:-}" = 1 ]; }; then
   umask 0027
-  LOG=/var/log/couchdeck/session.log   # Gruppe adm darf mitlesen
+  LOG=${COUCHDECK_LOG:-/var/log/couchdeck/session.log}   # Gruppe adm darf mitlesen
 
   # Uhrzeit: der Server läuft auf UTC – Couchdeck zeigt Ortszeit (Wien)
   export TZ="${COUCHDECK_TZ:-Europe/Vienna}"
@@ -10,7 +11,7 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
   # Bild friert gelegentlich ein ("Atomic commit failed: Device or resource busy"):
   # wlroots/cage bekommt vom Intel-Treiber ein EBUSY und wartet dann ewig auf den nächsten
   # Bildwechsel. Die ältere (legacy) KMS-Schnittstelle hat dieses Problem nicht.
-  export WLR_DRM_NO_ATOMIC=1
+  export WLR_DRM_NO_ATOMIC="${WLR_DRM_NO_ATOMIC:-1}"
   log() { echo "=== $* $(date -Is) ===" >> "$LOG"; }
 
   # Ein Bildschirm gilt als da, wenn irgendein Grafikausgang "connected" meldet.

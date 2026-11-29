@@ -62,6 +62,25 @@ function applyIntegration(c) {
   return changed;
 }
 
+/**
+ * Betrieb ohne StackPilot (z. B. als TrueNAS-App): Adressen aus der Umgebung.
+ *   COUCHDECK_JELLYFIN_URL=http://192.0.2.10:30013
+ *   COUCHDECK_SERVICES=Jellyfin=http://…/health,Seerr=http://…/api/v1/status
+ * Gilt bei jedem Start; eine Übergabe von StackPilot (integration.json) hat Vorrang.
+ */
+function applyEnvironment(c, env = process.env) {
+  let changed = false;
+  const url = env.COUCHDECK_JELLYFIN_URL?.trim().replace(/\/$/, '');
+  if (isHttpUrl(url) && c.jellyfinUrl !== url) { c.jellyfinUrl = url; changed = true; }
+  if (env.COUCHDECK_SERVICES) {
+    const list = env.COUCHDECK_SERVICES.split(',').map((x) => x.trim()).filter((x) => x.includes('='))
+      .map((x) => [x.slice(0, x.indexOf('=')).trim(), x.slice(x.indexOf('=') + 1).trim()])
+      .filter(([name, u]) => /^[\w .-]{1,40}$/.test(name) && isHttpUrl(u));
+    if (list.length) c.services = Object.fromEntries(list);
+  }
+  return changed;
+}
+
 const DEFAULTS = {
   jellyfinUrl: 'http://127.0.0.1:8096',
   deviceName: 'Couchdeck',
@@ -136,7 +155,8 @@ function load() {
   try { stored = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { /* erster Start */ }
   current = merge(DEFAULTS, stored);
   migrate(current);
-  let dirty = applyIntegration(current);
+  let dirty = applyEnvironment(current);
+  dirty = applyIntegration(current) || dirty;
   if (!current.deviceId) {
     current.deviceId = 'couchdeck-' + crypto.randomBytes(8).toString('hex');
     dirty = true;
@@ -160,4 +180,4 @@ function update(patch) {
   return current;
 }
 
-module.exports = { get, update, save, integration, youtubeVpn, DIR, CONTROL_DIR };
+module.exports = { get, update, save, integration, youtubeVpn, applyEnvironment, DIR, CONTROL_DIR, LINK_DIR };

@@ -178,6 +178,7 @@ test("Bestand nach dem Umzug: Datenbank vom bisherigen Server auf /movies umstel
       { id: 3, title: "C", path: "/movies/C (2003)", hasFile: true },
     ];
     let roots = [{ id: 7, path: "/data/media/movies" }];
+    let cols = [{ id: 4, title: "Heat Collection", rootFolderPath: "/data/media/movies" }, { id: 5, title: "X", rootFolderPath: "/movies" }];
     const calls = [];
     s.pollMs = 0;
     s.fs = { stat: async (p) => { calls.push(["stat", p]); if (!existing.includes(p)) throw Error("ENOENT"); return { isDirectory: () => true }; },
@@ -192,9 +193,12 @@ test("Bestand nach dem Umzug: Datenbank vom bisherigen Server auf /movies umstel
       if (route === "/command" && o.method === "POST") return { id: 99 };
       if (route === "/command/99") return { status: "completed" };
       if (route === "/config/mediamanagement" && !o.method) return { id: 1, recycleBin: "/data/papierkorb/filme" };
+      if (route === "/collection" && !o.method) return cols;
+      if (route.startsWith("/collection/") && o.method === "PUT") { cols = cols.map((c) => "/collection/" + c.id === route ? o.body : c); return {}; }
+      if (route === "/importlist" && !o.method) return [];
       return {};
     };
-    return { s, calls, movies: () => movies, roots: () => roots };
+    return { s, calls, movies: () => movies, roots: () => roots, cols: () => cols };
   };
   // Ordner von A fehlt → nichts umgestellt
   const bad = make([]);
@@ -209,6 +213,7 @@ test("Bestand nach dem Umzug: Datenbank vom bisherigen Server auf /movies umstel
   assert.ok(ok.calls.some(([m, r, b]) => m === "POST" && r === "/command" && b.name === "RescanMovie"));
   assert.deepEqual(ok.movies().map((m) => m.path), ["/movies/A (2001)", "/movies/B (2002)", "/movies/C (2003)"]);
   assert.deepEqual(ok.roots().map((r) => r.path), ["/movies"]);
+  assert.deepEqual(ok.cols().map((c) => c.rootFolderPath), ["/movies", "/movies"], "Sammlungen umgestellt (Umzug 29.11.)");
   const mm = ok.calls.find(([m, r]) => m === "PUT" && r === "/config/mediamanagement/1")[2];
   assert.equal(mm.recycleBin, "/movies/.stackpilot-papierkorb");
   assert.ok(ok.calls.some(([m, p]) => m === "mkdir" && p === "/mnt/HDDs/Movies/.stackpilot-papierkorb"));

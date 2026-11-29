@@ -347,6 +347,14 @@ export class Services {
     const items = await this.arr(name, list);
     const stale = items.filter((i) => typeof i.path === "string" && i.path.startsWith(old + "/"));
     const dropOldRoots = async () => {
+      // Radarr-Sammlungen und Importlisten tragen eigene Medienordner – sonst meldet Radarr „Missing root folder“
+      const moved = (p) => { const v = String(p || "").replace(/\/+$/, ""); return v === old || v.startsWith(old + "/") ? root + v.slice(old.length) : null; };
+      const refs = [...(name === "Radarr" ? [["/collection"]] : []), ["/importlist"]];
+      for (const [route] of refs)
+        for (const row of [].concat(await this.arr(name, route).catch(() => [])).filter((r) => r && r.id != null)) {
+          const to = moved(row.rootFolderPath);
+          if (to) await this.arr(name, `${route}/${row.id}`, { method: "PUT", body: { ...row, rootFolderPath: to } });
+        }
       for (const r of await this.arr(name, "/rootfolder"))
         if (String(r.path || "").replace(/\/+$/, "") === old) await this.arr(name, "/rootfolder/" + r.id, { method: "DELETE" });
       const mm = await this.arr(name, "/config/mediamanagement").catch(() => null);

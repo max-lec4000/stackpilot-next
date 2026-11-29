@@ -47,6 +47,8 @@
   Übernehmen der App-Daten kopiert ohne Dateirechte (HexOS-Datasets erlauben
   sie nicht) und trägt in Bazarr die Pfadzuordnung zu Sonarr/Radarr ein. Die
   Hilfsskripte liegen im Abbild (`/app/scripts/truenas`).
+  Beim Umstellen des Bestands ziehen auch Radarr-Sammlungen und Importlisten
+  auf die neuen Medienordner um.
 - Details: `deploy/truenas/README.md`.
 
 ### Updates trotz gestörtem Ubuntu-Spiegel

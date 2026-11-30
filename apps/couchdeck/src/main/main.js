@@ -11,6 +11,7 @@ const { Seerr } = require('./seerr');
 const { YouTube } = require('./youtube');
 const { Discovery } = require('./discovery');
 const { CastReceiver } = require('./cast');
+const { Pip } = require('./pip');
 const { guestAddresses } = require('./jam-server');
 const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
@@ -41,6 +42,16 @@ const seerr = new Seerr(jf);
 let win = null;
 // Musik-Jam: Gäste hängen über eine Webseite Songs an (läuft nur, solange ein Jam aktiv ist)
 const jam = new JamHost({ jf, player, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json') });
+// Bild-in-Bild (nur unter sway): mpv klein in der rechten Spalte, Oberfläche rückt nach links
+const pip = new Pip({ log: (...a) => log(...a) });
+function publishPip() { send('pip', pip.state()); }
+async function togglePip(on = !pip.active) {
+  if (on && (!player.active || audioOnly())) return pip.state();
+  try { if (on) await pip.enter(); else await pip.exit(); } catch (e) { if (player.active) player.osd(e.message, 4000); else toast(e.message); }
+  player.osc('pip', pip.active ? 'yes' : 'no');
+  publishPip();
+  return pip.state();
+}
 // YouTube vom Handy streamen (wie an einen Smart-TV); Musik-Jam hat Vorrang
 const cast = new CastReceiver({
   player, system, settings: () => config.get().cast, dataFile: path.join(config.DIR, 'cast.json'),
@@ -135,7 +146,7 @@ function orphanInput(action) {
 pads.on('action', (action) => {
   if (!player.active && !player.loading && player.state.idle === false) { orphanInput(action); return; }
   if (player.loading) { send('input', action.replace(/^stick-/, '')); return; } // Ladeanzeige: B bricht ab
-  if (player.active && !audioOnly()) {
+  if (player.active && !audioOnly() && !pip.active) {
     if (action === 'select') { aHold.down = true; aHold.seeked = false; return; }
     player.osc('input', action); // Bedienleiste entscheidet (Menü offen?) und schickt sonst "pad" zurück
   } else send('input', action.replace(/^stick-/, '')); // in der Oberfläche navigiert der Stick wie das Kreuz
@@ -143,7 +154,7 @@ pads.on('action', (action) => {
 pads.on('action-up', (action) => {
   if (action !== 'select' || !aHold.down) return;
   aHold.down = false;
-  if (!aHold.seeked && player.active && !audioOnly()) player.osc('input', 'select');
+  if (!aHold.seeked && player.active && !audioOnly() && !pip.active) player.osc('input', 'select');
 });
 pads.on('connected', (name) => toast(`Controller verbunden: ${name}`));
 pads.on('disconnected', (name) => toast(`Controller getrennt: ${name}`));
@@ -223,7 +234,7 @@ function handlePlayerInput(action) {
     case 'left': case 'voldown': volumeStep(-5); break;
     case 'right': case 'volup': volumeStep(5); break;
     case 'down': player.osc('open-outputs'); break;
-    case 'up': break; // reserviert für eine spätere Funktion
+    case 'up': togglePip(true); break; // Bild-in-Bild: Video klein nach rechts, Oberfläche bedienbar
     // Linker Stick: ←/→ spulen
     case 'stick-left': seek(-1); break;
     case 'stick-right': seek(1); break;
@@ -284,6 +295,8 @@ player.on('mpv-key', (k, args = []) => {
 
 player.on('state', (s) => { send('player-state', s); cast.onPlayerState(s); });
 player.on('started', (s) => {
+  // Neue Wiedergabe gestartet: wieder im Vollbild
+  if (pip.active) togglePip(false);
   send('player-state', s);
   system.getVolume().then(publishVolume).catch(() => {});
   player.applySound(sound.activeProfile());
@@ -344,7 +357,7 @@ function cycleSleep() {
   player.osc('sleep', sleepLabel());
   player.osd(v ? `Schlaf-Timer: ${sleepLabel()}` : 'Schlaf-Timer aus');
 }
-player.on('ended', (ev) => { cast.onPlayerEnded(ev).catch(() => {}); });
+player.on('ended', (ev) => { cast.onPlayerEnded(ev).catch(() => {}); if (pip.active) { pip.reset(); player.osc('pip', 'no'); publishPip(); } });
 player.on('ended', () => {
   if (SLEEP_STEPS[sleep.step] === 'end') { sleep.step = 0; } send('player-state', player.publicState()); send('refresh'); if (win) win.focus(); });
 player.on('error', (msg) => toast(msg, 'error'));
@@ -569,6 +582,9 @@ const handlers = {
     discovery.verify(r.items.map((e) => e.id)).then((changed) => { if (changed) send('discovery', { verified: true }); }).catch(() => {});
     return { ...r, items: yt.decorate(r.items), status: discovery.status() };
   },
+  'pip:status': () => pip.state(),
+  'pip:enter': () => togglePip(true),
+  'pip:exit': () => togglePip(false),
   'cast:status': () => cast.status(),
   'cast:set': async (on) => {
     config.update({ cast: { enabled: on === true } });
@@ -782,7 +798,7 @@ const watchdog = {
       return;
     }
     // Bild steht? Nur prüfen, wenn kein Film läuft (dann ist mpv vorne und Couchdeck verdeckt)
-    if (!player.active && this.rafAge > 20000) {
+    if ((!player.active || pip.active) && this.rafAge > 20000) {
       this.stuckChecks += 1;
       if (this.stuckChecks >= 2) { this.stuckChecks = -1000; restartSession(`seit ${Math.round(this.rafAge / 1000)} s kein neues Bild – starte Anzeige neu`); }
     } else this.stuckChecks = 0;

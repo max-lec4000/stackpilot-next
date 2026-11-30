@@ -13,7 +13,7 @@ FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -q \
  && apt-get install -y --no-install-recommends \
-      cage mpv xwayland \
+      cage sway mpv xwayland \
       pipewire pipewire-audio pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-modules libpipewire-0.3-modules \
       dbus dbus-user-session \
       mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri intel-media-va-driver-non-free vainfo \
@@ -47,13 +47,14 @@ COPY apps/couchdeck/deploy /opt/couchdeck/app/deploy
 RUN set -eu; cd /opt/couchdeck/app/deploy; \
     install -m 755 couchdeck-session couchdeck-headless truenas/entrypoint.sh truenas/run.sh /opt/couchdeck/; \
     install -m 644 bash_profile /opt/couchdeck/loop.sh; \
+    install -m 644 sway.conf /opt/couchdeck/sway.conf; \
     install -d -m 755 /opt/couchdeck/pipewire.conf.d; \
     install -m 755 truenas/set-seerr-key /opt/couchdeck/set-seerr-key; \
     chown -R root:root /opt/couchdeck; \
     groupadd -g 568 apps; useradd -u 568 -g 568 -d /data -M -s /bin/bash -c "Couchdeck (TrueNAS apps)" apps
 
 # Benutzer „apps“ von TrueNAS; das Einstiegsskript wechselt nach dem Einrichten der Gerätegruppen dorthin
-ENV HOME=/data COUCHDECK_CONTAINER=1 COUCHDECK_LOOP=1 COUCHDECK_LOG=/data/session.log \
+ENV HOME=/data COUCHDECK_CONTAINER=1 COUCHDECK_LOOP=1 COUCHDECK_COMPOSITOR=sway COUCHDECK_LOG=/data/session.log \
     COUCHDECK_LINK_DIR=/var/lib/couchdeck COUCHDECK_UID=568 COUCHDECK_GID=568 \
     XDG_RUNTIME_DIR=/run/couchdeck LIBSEAT_BACKEND=noop TZ=Europe/Vienna
 LABEL org.opencontainers.image.title="Couchdeck"

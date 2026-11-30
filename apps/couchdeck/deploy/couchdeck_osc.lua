@@ -95,6 +95,7 @@ local function show(secs)
 end
 
 local function bar_visible()
+  if S.pip then return false end -- Bild-in-Bild: Bedienung läuft über die Oberfläche
   return S.menu or mp.get_property_native('pause') or mp.get_time() < S.visible_until
 end
 
@@ -529,6 +530,11 @@ mp.register_script_message('skip', function(label)
 end)
 
 mp.register_script_message('show', function() show(3); render() end)
+mp.register_script_message('pip', function(v)
+  S.pip = (v == 'yes')
+  if S.pip then S.menu = false end
+  render()
+end)
 mp.register_script_message('duration', function(v)
   local d = tonumber(v)
   S.dur = (d and d > 0) and d or nil

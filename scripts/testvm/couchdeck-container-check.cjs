@@ -99,7 +99,7 @@ async function evaluate(port, expression) {
     assert.deepEqual(foreign, [], 'kein Prozess als root');
   });
   await step('Oberfläche startet in cage: angemeldet, ohne Server-Ein/Aus und Bluetooth, kein StackPilot-Hinweis', async () => {
-    await until(() => dexec('pgrep -x cage >/dev/null && echo ok').includes('ok'), 30000, 'cage');
+    await until(() => dexec('(pgrep -x sway || pgrep -x cage) >/dev/null && echo ok').includes('ok'), 30000, 'sway/cage');
     const text = await until(() => evaluate(9333, 'document.body.innerText.length > 50 && document.body.innerText'), 40000, 'Oberfläche');
     assert.doesNotMatch(text, /Anmelden mit|Quick Connect/, 'sollte angemeldet sein');
     const menu = await evaluate(9333, '(async () => { openMenu(); await new Promise((r) => setTimeout(r, 1500)); const t = document.body.innerText; closeOverlay(); return { t, container: S.container }; })()');
@@ -115,9 +115,37 @@ async function evaluate(port, expression) {
     assert.equal(st.name, 'Couchdeck');
     // DIAL-Port 8099 (hex 1FA3) lauscht (ohne ss im Abbild: direkt aus /proc)
     assert.match(dexec("grep -ci ':1FA3 [0-9A-F:]* 0A ' /proc/net/tcp /proc/net/tcp6 | awk -F: '{s+=$2} END {print s}'"), /^[1-9]/);
+    // … aber nur an der Heimnetz-Adresse, nicht auf allen Schnittstellen (0.0.0.0 / ::)
+    assert.equal(dexec("grep -ciE ' (00000000|0{32}):1FA3 [0-9A-F:]* 0A ' /proc/net/tcp /proc/net/tcp6 | awk -F: '{s+=$2} END {print s}'").trim(), '0');
     const text = await evaluate(9333, "(async () => { openCastDialog(); await new Promise((r) => setTimeout(r, 800)); const t = document.querySelector('#overlay').innerText; closeOverlay(); return t; })()");
     assert.match(text, /Bereit als „Couchdeck“/);
     assert.doesNotMatch(appLog(), /Cast: (Start fehlgeschlagen|yt-cast-receiver fehlt)/);
+  });
+  await step('Bild-in-Bild unter sway: Video schwebend in der rechten Spalte, Fokus bei der Oberfläche, zurück ins Vollbild', async () => {
+    const sw = 'export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/couchdeck/sway-ipc.*.sock | head -1); ';
+    const tree = () => JSON.parse(dexec(sw + 'swaymsg -t get_tree -r'));
+    const find = (n, pred) => (pred(n) ? n : (n.nodes || []).concat(n.floating_nodes || []).map((c) => find(c, pred)).find(Boolean));
+    const elPid = Number(dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone'").trim());
+    assert.ok(find(tree(), (n) => n.pid === elPid), 'Oberfläche als Fenster unter sway');
+    // Testbild (kein Ton, kein Netz) mit derselben Fensterkennung wie der Couchdeck-Player
+    docker('exec', '-d', '-u', '568', NAME, 'bash', '-c', sw + 'exec mpv --no-config --ao=null --fullscreen --wayland-app-id=couchdeck-mpv --loop=inf av://lavfi:testsrc=size=640x360:rate=10');
+    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.fullscreen_mode === 1), 20000, 'Testvideo im Vollbild');
+    // Echter Steuerbaustein (pip.js) gegen das echte sway
+    const pipJs = (method) => dexec(sw + `ELECTRON_RUN_AS_NODE=1 /opt/couchdeck/electron/electron -e "const { Pip } = require('/opt/couchdeck/app/src/main/pip.js'); new Pip({ pid: ${elPid} }).${method}().then((s) => console.log(JSON.stringify(s)))"`);
+    const st = JSON.parse(pipJs('enter').trim().split('\n').at(-1));
+    assert.equal(st.active, true);
+    const out = JSON.parse(dexec(sw + 'swaymsg -t get_outputs -r')).find((o) => o.active).rect;
+    const win = await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.type === 'floating_con'), 10000, 'schwebendes Video');
+    assert.ok(Math.abs(win.rect.width - st.rect.w) <= 2 && Math.abs(win.rect.x + win.rect.width + st.rect.margin - out.width) <= 2, JSON.stringify(win.rect));
+    assert.ok(win.rect.width < out.width * 0.35, 'klein');
+    assert.equal(find(tree(), (n) => n.focused)?.pid, elPid, 'Fokus bei der Oberfläche');
+    // Oberfläche rückt nach links (Spaltenbreite aus der Geometrie)
+    const css = await evaluate(9333, `(() => { const b = document.body; b.classList.add('pip'); b.style.setProperty('--pip-col', '${st.rect.column}px');
+      const w = document.getElementById('screens').getBoundingClientRect().width; b.classList.remove('pip'); return { w, full: innerWidth }; })()`);
+    assert.ok(Math.abs(css.full - css.w - st.rect.column) <= 2, JSON.stringify(css));
+    pipJs('exit');
+    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.fullscreen_mode === 1), 10000, 'zurück im Vollbild');
+    dexec("pkill -f 'lavfi[:]testsrc' || true");
   });
   await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {
     await evaluate(9333, 'push(ytDiscoverScreen()) && true');

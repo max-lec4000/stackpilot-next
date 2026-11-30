@@ -50,7 +50,7 @@ ensure_packages() {
 }
 # Pakete sicherstellen (Ende)
 ensure_packages \
-  cage mpv \
+  cage sway mpv \
   pipewire pipewire-audio pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-modules libpipewire-0.3-modules \
   avahi-daemon libnss-mdns \
   intel-media-va-driver-non-free vainfo \
@@ -116,6 +116,12 @@ fi
 rm -rf "$PREFIX/app.new" "$PREFIX/electron.new"
 mkdir -p "$PREFIX/app.new"
 cp -a "$SRC/package.json" "$SRC/src" "$SRC/deploy" "$PREFIX/app.new/"
+cp "$SRC/package-lock.json" "$PREFIX/app.new/"
+( cd "$PREFIX/app.new"
+  export PATH="/opt/stackpilot/node/bin:$PATH"
+  npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+)
+install -m 644 "$SRC/deploy/sway.conf" "$PREFIX/sway.conf"
 cp -a "$ELECTRON_DIR" "$PREFIX/electron.new"
 [ -n "$TMP_EL" ] && rm -rf "$TMP_EL"
 rm -rf "$PREFIX/app" "$PREFIX/electron"

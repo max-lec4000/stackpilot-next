@@ -187,7 +187,8 @@ function move(dir) {
   }
   if (best) setFocus(best);
   else if (dir === 'up' && !S.overlay) enterBar(); // ganz oben: in die Bereichsleiste
-  else if (dir === 'down' && !S.overlay) enterMini(); // ganz unten: in den Mini-Player (falls Musik läuft)
+  else if (dir === 'down' && !S.overlay && !S.pip?.active) enterMini(); // ganz unten: in den Mini-Player (falls Musik läuft)
+  else if (dir === 'right' && !S.overlay && S.pip?.active) enterMini(); // ganz rechts: zur Bild-in-Bild-Spalte
 }
 
 // ---------- Screens ----------
@@ -2724,22 +2725,29 @@ const mini = { el: null, btns: [] };
 
 function drawMini(p) {
   mini.el ||= document.getElementById('mini');
-  const show = p?.active && p.audio;
+  const pip = !!(p?.active && !p.audio && S.pip?.active);
+  const show = p?.active && (p.audio || pip);
   mini.el.hidden = !show;
   if (!show) { if (focused && mini.el.contains(focused)) leaveMini(); return; }
-  if (!mini.btns.length) {
-    const ctl = (label, cmd) => {
-      const b = h('button', { class: 'mini-btn', onclick: (e) => { e.stopPropagation(); cd.call('player:control', cmd); } }, label);
-      b.addEventListener('cdselect', () => cd.call('player:control', cmd));
+  if (!mini.audioBtns) {
+    const ctl = (label, cmd, title) => {
+      const run = () => (cmd === 'pip-exit' ? cd.call('pip:exit') : cd.call('player:control', cmd));
+      const b = h('button', { class: 'mini-btn', title, onclick: (e) => { e.stopPropagation(); run(); } }, label);
+      b.addEventListener('cdselect', run);
       return b;
     };
     mini.title = h('div', { class: 'mini-title' });
     mini.time = h('div', { class: 'mini-time' });
     mini.bar = h('i');
-    mini.btns = [ctl('⏮', 'prev'), ctl('⏯', 'toggle'), ctl('⏭', 'next'), ctl('⏹', 'stop')];
+    mini.audioBtns = [ctl('⏮', 'prev'), ctl('⏯', 'toggle'), ctl('⏭', 'next'), ctl('⏹', 'stop')];
+    mini.pipBtns = [ctl('⤢', 'pip-exit', 'Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹', 'stop', 'Beenden')];
+    mini.btnBox = h('div', { class: 'mini-btns' });
     mini.el.append(h('div', { class: 'mini-eq' }, [1, 2, 3, 4].map(() => h('i'))),
-      h('div', { class: 'mini-info' }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), h('div', { class: 'mini-btns' }, mini.btns));
+      h('div', { class: 'mini-info' }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);
   }
+  const want = pip ? mini.pipBtns : mini.audioBtns;
+  if (mini.btns !== want) { mini.btns = want; mini.btnBox.replaceChildren(...want); }
+  mini.el.classList.toggle('pip', pip);
   mini.title.textContent = p.title || '';
   mini.time.textContent = `${fmtDur(p.pos)} / ${fmtDur(p.duration)}${p.paused ? ' · Pause' : ''}`;
   mini.bar.style.width = p.duration ? `${(p.pos / p.duration) * 100}%` : '0%';
@@ -2749,7 +2757,7 @@ function drawMini(p) {
 function enterMini() {
   if (mini.el?.hidden !== false) return false;
   mini.back = focused;
-  setFocus(mini.btns[1]);
+  setFocus(mini.el.classList.contains('pip') ? mini.btns[0] : mini.btns[1]);
   return true;
 }
 
@@ -2762,10 +2770,12 @@ function leaveMini() {
 function miniAction(a) {
   const i = mini.btns.indexOf(focused);
   if (i < 0) return false;
+  const pip = mini.el.classList.contains('pip');
+  if (pip && a === 'left' && i === 0) { leaveMini(); return true; } // Bild-in-Bild: links zurück in die Oberfläche
   if (a === 'left' || a === 'right') { setFocus(mini.btns[Math.max(0, Math.min(mini.btns.length - 1, i + (a === 'right' ? 1 : -1)))]); return true; }
-  if (a === 'up' || a === 'back') { leaveMini(); return true; }
+  if ((a === 'up' && !pip) || a === 'back') { leaveMini(); return true; }
   if (a === 'select') { focused.dispatchEvent(new CustomEvent('cdselect')); return true; }
-  if (a === 'down') return true;
+  if (a === 'down' || a === 'up') return true;
   return false;
 }
 
@@ -3215,6 +3225,21 @@ cd.on('auth', (a) => {
   if (!a.loggedIn && was) { closeOverlay(); resetAllSections(); bar.el.hidden = true; void updateMediaFree(); replaceRoot(loginScreen()); }
 });
 cd.on('player-state', (p) => { S.player = p; drawMini(p); if (p.active) stopSaver(); else resetIdle(); });
+// Bild-in-Bild: Oberfläche rückt nach links, rechts steht oben das kleine Video, darunter die Leiste
+cd.on('pip', (st) => {
+  S.pip = st;
+  const on = !!st?.active && !!st.rect;
+  document.body.classList.toggle('pip', on);
+  if (on) {
+    const r = st.rect; const st2 = document.body.style;
+    st2.setProperty('--pip-col', `${r.column}px`); st2.setProperty('--pip-w', `${r.w}px`);
+    st2.setProperty('--pip-top', `${r.margin + r.h + 16}px`); st2.setProperty('--pip-margin', `${r.margin}px`);
+  }
+  drawMini(S.player);
+  if (!on && focused && mini.el?.contains(focused)) leaveMini();
+  // Fenster wurde schmaler: Fokus sichtbar halten
+  if (focused && !mini.el?.contains(focused)) focused.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+});
 cd.on('volume', (v) => { document.querySelectorAll('.setting.volume').forEach((n) => n.showVolume?.(v)); });
 let refreshTimer = null;
 cd.on('refresh', () => {

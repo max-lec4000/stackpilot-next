@@ -58,6 +58,15 @@
   10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
+### Bild-in-Bild (Couchdeck 0.7.0)
+
+- Im Film/Video Kreuz ↑: das Video wird klein und steht rechts in einer eigenen Spalte,
+  die Oberfläche rückt nach links – nichts wird verdeckt, Kino/Musik/YouTube bleiben
+  bedienbar. Darunter eine Leiste (⤢ Vollbild, ⏯, ⏹), erreichbar mit → am rechten Rand.
+  Eine neue Wiedergabe startet wieder im Vollbild. Geht im NAS-Abbild (sway statt cage).
+- Streamen vom Handy: der DIAL-Webserver (Port 8099) lauscht jetzt nur an der
+  Heimnetz-Adresse (vorher auf allen Schnittstellen, auch Tailscale).
+
 ### YouTube vom Handy streamen (Couchdeck 0.6.0)
 
 - Couchdeck erscheint in der YouTube-App im selben WLAN als Fernseher („Streamen“ →

@@ -107,7 +107,12 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
     state running
     log Start
     # -d: keine Fensterrahmen, -s: Wechsel auf andere Konsolen (Strg+Alt+F2) erlauben
-    cage -d -s -- /opt/couchdeck/couchdeck-session >> "$LOG" 2>&1 &
+    # NAS-Abbild: sway (zwei Fenster für Bild-in-Bild); sonst cage (ein Vollbildfenster)
+    if [ "${COUCHDECK_COMPOSITOR:-sway}" = sway ] && command -v sway >/dev/null; then
+      sway -c /opt/couchdeck/sway.conf >> "$LOG" 2>&1 &
+    else
+      cage -d -s -- /opt/couchdeck/couchdeck-session >> "$LOG" 2>&1 &
+    fi
     CAGE=$!
 
     # Wächter: Bildschirm weg oder ausgeschaltet (Menü/StackPilot) -> Couchdeck sauber beenden

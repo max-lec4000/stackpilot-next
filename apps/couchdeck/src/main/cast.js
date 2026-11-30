@@ -4,7 +4,7 @@
 // wird mit dem vorhandenen YouTube-Player (yt-dlp/mpv, SponsorBlock, Bot-Ausweg).
 // Keine YouTube-Empfehlungen: „Als Nächstes“ kommt nur aus der Warteschlange am Handy, Autoplay aus.
 const fs = require('fs');
-const path = require('path');
+const http = require('http');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -118,6 +118,16 @@ class CastReceiver {
     receiver.on('senderConnect', (sender) => this.notify(`📱 ${sender?.name || 'Handy'} verbunden`));
     receiver.on('senderDisconnect', (sender) => this.notify(`📱 ${sender?.name || 'Handy'} getrennt`));
     receiver.on('error', (e) => this.log('Cast: ' + (e?.message || e)));
+    // Die Bibliothek bindet nur SSDP an die Heimnetz-Adresse; ihren DIAL-Webserver (express) startet sie
+    // ohne Adresse – also auf allen Schnittstellen (auch Tailscale). Für diesen einen Start die Adresse
+    // mitgeben.
+    const origListen = http.Server.prototype.listen;
+    if (bind.length) {
+      http.Server.prototype.listen = function listen(port, ...rest) {
+        if (port === s.port && (typeof rest[0] === 'function' || rest.length === 0)) return origListen.call(this, port, bind[0], ...rest);
+        return origListen.call(this, port, ...rest);
+      };
+    }
     try {
       await receiver.start();
     } catch (e) {
@@ -125,6 +135,7 @@ class CastReceiver {
       this.log('Cast: Start fehlgeschlagen – ' + e.message);
       return this.status();
     }
+    finally { http.Server.prototype.listen = origListen; }
     this.receiver = receiver;
     this.castPlayer = castPlayer;
     this.lastError = null;

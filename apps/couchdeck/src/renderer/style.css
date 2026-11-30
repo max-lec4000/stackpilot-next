@@ -749,3 +749,14 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
 .jam-chip.active { box-shadow: inset 0 0 0 0.12rem var(--accent); }
 
 .cast-code { font-size: 2.4rem; letter-spacing: 0.12em; font-weight: 700; margin: 0.4rem 0 0.8rem; min-height: 1em; }
+
+/* Bild-in-Bild: rechte Spalte gehört dem kleinen Video (schwebendes mpv-Fenster) und der Leiste darunter */
+body.pip #screens { width: calc(100% - var(--pip-col)); }
+body.pip #topbar, body.pip #hints, body.pip #overlay { right: var(--pip-col); }
+body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
+#mini.pip {
+  left: auto; bottom: auto; right: var(--pip-margin); top: var(--pip-top); width: var(--pip-w); max-width: none;
+  box-sizing: border-box; flex-direction: column; align-items: stretch; gap: 0.7rem;
+}
+#mini.pip .mini-eq { display: none; }
+#mini.pip .mini-btns { justify-content: center; }

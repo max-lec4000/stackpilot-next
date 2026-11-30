@@ -73,6 +73,27 @@ test('Start: Autoplay aus, eigene Warteschlange, DIAL nur im Heimnetz, Name „C
   assert.equal(fs.statSync(cast.dataFile).mode & 0o777, 0o600);
 });
 
+test('DIAL-Webserver lauscht nur an der Heimnetz-Adresse (nicht auf allen Schnittstellen)', async () => {
+  const http = require('http');
+  const log = {};
+  const lib = fakeLib(log);
+  lib.default = class extends lib.default {
+    async start() { this.server = http.createServer(() => {}); await new Promise((r) => this.server.listen(this.options.dial.port, r)); }
+    async stop() { this.server.close(); }
+  };
+  const cast = new CastReceiver({ player: {}, system: {}, dataFile: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cd-cast-')), 'c.json'),
+    settings: () => ({ port: 0 }), lanAddresses: () => ['127.0.0.1'], load: async () => lib });
+  // Port 0 = beliebig; die Bindung erkennt den eigenen Port
+  await cast.start();
+  assert.equal(log.receiver.server.address().address, '127.0.0.1');
+  // Danach ist listen() wieder unverändert
+  const other = http.createServer(() => {});
+  await new Promise((r) => other.listen(0, r));
+  assert.notEqual(other.address().address, '127.0.0.1');
+  other.close();
+  await cast.stop();
+});
+
 test('Abspielen vom Handy: Titel über oEmbed, Startstelle übernommen, Steuerung nur für das eigene Video', async () => {
   const { cast, log, player } = setup();
   await cast.start();

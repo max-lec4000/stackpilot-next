@@ -10,6 +10,8 @@ const system = require('./system');
 const { Seerr } = require('./seerr');
 const { YouTube } = require('./youtube');
 const { Discovery } = require('./discovery');
+const { CastReceiver } = require('./cast');
+const { guestAddresses } = require('./jam-server');
 const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
@@ -39,6 +41,14 @@ const seerr = new Seerr(jf);
 let win = null;
 // Musik-Jam: Gäste hängen über eine Webseite Songs an (läuft nur, solange ein Jam aktiv ist)
 const jam = new JamHost({ jf, player, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json') });
+// YouTube vom Handy streamen (wie an einen Smart-TV); Musik-Jam hat Vorrang
+const cast = new CastReceiver({
+  player, system, settings: () => config.get().cast, dataFile: path.join(config.DIR, 'cast.json'),
+  blocked: () => (jam.active ? 'Musik-Jam läuft – erst den Jam beenden, dann streamen' : null),
+  notify: (msg) => { toast(msg); if (player.active) player.osd(msg, 3000); },
+  lanAddresses: () => [guestAddresses().lan].filter(Boolean),
+  log: (...a) => log(...a),
+});
 if (headless) player.mpv.headless = true;
 
 /** Merker „Couchdeck ausschalten“ (gleiche Regel wie in bash_profile). */
@@ -272,7 +282,7 @@ player.on('mpv-key', (k, args = []) => {
 
 // ---------- Player-Ereignisse ----------
 
-player.on('state', (s) => send('player-state', s));
+player.on('state', (s) => { send('player-state', s); cast.onPlayerState(s); });
 player.on('started', (s) => {
   send('player-state', s);
   system.getVolume().then(publishVolume).catch(() => {});
@@ -334,6 +344,7 @@ function cycleSleep() {
   player.osc('sleep', sleepLabel());
   player.osd(v ? `Schlaf-Timer: ${sleepLabel()}` : 'Schlaf-Timer aus');
 }
+player.on('ended', (ev) => { cast.onPlayerEnded(ev).catch(() => {}); });
 player.on('ended', () => {
   if (SLEEP_STEPS[sleep.step] === 'end') { sleep.step = 0; } send('player-state', player.publicState()); send('refresh'); if (win) win.focus(); });
 player.on('error', (msg) => toast(msg, 'error'));
@@ -558,6 +569,14 @@ const handlers = {
     discovery.verify(r.items.map((e) => e.id)).then((changed) => { if (changed) send('discovery', { verified: true }); }).catch(() => {});
     return { ...r, items: yt.decorate(r.items), status: discovery.status() };
   },
+  'cast:status': () => cast.status(),
+  'cast:set': async (on) => {
+    config.update({ cast: { enabled: on === true } });
+    if (on === true) await cast.start(); else await cast.stop();
+    return cast.status();
+  },
+  'cast:pair': () => { cast.pairingCode((code) => send('cast-code', code)); return true; },
+  'cast:pair-stop': () => { cast.stopPairing(); return true; },
   'yt:discover-feedback': ({ entry, kind }) => discovery.feedbackFor(entry, kind),
   'yt:discover-reset': () => discovery.resetFeedback(),
   'yt:discover-channels': () => discovery.hiddenChannels(),
@@ -816,6 +835,8 @@ app.whenReady().then(async () => {
   }
   if (!headless) pads.start();
   if (jf.loggedIn) jf.connectSocket();
+  // Streamen vom Handy (YouTube-App → „Couchdeck“), nur mit Bildschirm und nicht im Entwicklungsmodus
+  if (!headless && !windowed) cast.start().catch((e) => log('Cast: ' + e.message));
   await player.ensureMpv().catch((e) => toast('mpv konnte nicht gestartet werden: ' + e.message, 'error'));
   // Laufender Jam von vorhin (Fernseher aus/an, Neustart) oder Startwunsch von StackPilot
   if (!windowed) {
@@ -872,6 +893,7 @@ app.on('before-quit', (event) => {
   }
   playbackReleased = true;
   jam.shutdown().catch(() => {});
+  cast.stop().catch(() => {});
   player.shutdown();
   pads.stop();
   jf.disconnectSocket();

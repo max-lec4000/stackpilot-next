@@ -110,6 +110,8 @@ const DEFAULTS = {
     volumeLimit: 70, // Gäste dürfen höchstens so laut stellen (Prozent)
     libraries: [], // durchsuchbare Jellyfin-Musikbibliotheken (leer = alle)
   },
+  // YouTube vom Handy streamen (DIAL nur im Heimnetz, Port frei wählbar)
+  cast: { enabled: true, name: 'Couchdeck', port: 8099 },
   // Entdecken-Feed (YouTube): Quellen einzeln abschaltbar, eigene Playlists ergänzbar (docs/entdecken.md)
   discovery: {
     sources: { hn: true, tksst: true, reddit: false, playlists: true, topics: true },

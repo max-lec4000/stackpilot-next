@@ -2942,6 +2942,9 @@ async function openMenu() {
     toggle('Nächste Folge automatisch', 'player', 'autoplayNext'),
     toggle('Intro automatisch überspringen', 'player', 'autoSkipIntro'),
     h('h3', {}, 'Server'), statBox, svcBox,
+    h('h3', {}, 'Vom Handy'),
+    h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); openCastDialog(); } },
+      h('span', {}, '📱 YouTube vom Handy streamen'), h('span', { class: 'val' }, 'Einrichten, TV-Code')),
     h('h3', {}, 'Konto & System'),
     h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); push(settingsScreen()); } },
       h('span', {}, '⚙ Einstellungen'), h('span', { class: 'val' }, 'Ton, Wiedergabe, Aussehen')),
@@ -2974,6 +2977,34 @@ async function openMenu() {
   await loadAudio();
   loadStatus();
   timer = setInterval(loadStatus, 5000);
+}
+
+// ---------- YouTube vom Handy streamen ----------
+
+let castCodeTarget = null;
+cd.on('cast-code', (code) => { if (castCodeTarget) castCodeTarget.textContent = code || 'Kein Code – später nochmal'; });
+
+async function openCastDialog() {
+  const st = await cd.call('cast:status').catch(() => ({ enabled: false, running: false }));
+  const code = h('div', { class: 'cast-code' }, '');
+  const state = st.running ? `Bereit als „${st.name}“${st.senders?.length ? ' · verbunden: ' + st.senders.join(', ') : ''}`
+    : st.enabled ? `Nicht bereit${st.error ? ' (' + st.error + ')' : ''}` : 'Ausgeschaltet';
+  const box = h('div', { class: 'dialog' },
+    h('h2', {}, '📱 YouTube vom Handy streamen'),
+    h('p', {}, `Im selben WLAN in der YouTube-App auf „Streamen“ tippen und „${st.name || 'Couchdeck'}“ wählen. Das Handy bleibt Fernbedienung; abgespielt wird nur, was du dort auswählst – keine YouTube-Vorschläge.`),
+    h('p', { class: 'muted' }, state),
+    code,
+    h('div', { class: 'actions' },
+      st.running ? h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: async () => {
+        castCodeTarget = code; code.textContent = 'Code wird geholt …';
+        await cd.call('cast:pair').catch((e) => { code.textContent = e.message; });
+      } }, 'Mit TV-Code verbinden') : null,
+      h('button', { class: 'action focusable', oncdselect: async () => {
+        const r = await cd.call('cast:set', !st.enabled).catch((e) => ({ error: e.message }));
+        closeOverlay(); toast(r.running ? 'Streamen vom Handy ist an' : r.error && st.enabled === false ? 'Streamen: ' + r.error : 'Streamen vom Handy ist aus');
+      } }, st.enabled ? 'Ausschalten' : 'Einschalten'),
+      h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen')));
+  showOverlay(box, { centered: true, destroy: () => { castCodeTarget = null; cd.call('cast:pair-stop').catch(() => {}); } });
 }
 
 // ---------- Lautstärke ----------

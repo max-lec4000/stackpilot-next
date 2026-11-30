@@ -316,7 +316,8 @@ class Player extends EventEmitter {
     this.setLoading(true, id && typeof id === 'object' ? id.title : '');
     if (this.mpvTainted) await this.restartMpv('vorige YouTube-Wiedergabe hing').catch(() => {});
     await this.ensureMpv();
-    if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id);
+    // startAt: Startstelle (z. B. vom Handy übernommen, das gerade bei 3:20 war)
+    if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
     const item = await this.jf.item(id);
     const resumeTicks = opts.startTicks ?? (item.UserData?.PlaybackPositionTicks || 0);
     const info = await this.jf.playbackInfo(id, {

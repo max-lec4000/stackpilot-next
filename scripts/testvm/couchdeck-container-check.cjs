@@ -110,6 +110,15 @@ async function evaluate(port, expression) {
     const electron = dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo ok || echo nein");
     assert.match(electron, /ok/, 'Beenden-Muster passt auf den Electron-Hauptprozess');
   });
+  await step('Streamen vom Handy: Empfänger läuft (DIAL im Heimnetz), Menü zeigt ihn', async () => {
+    const st = await until(() => evaluate(9333, "cd.call('cast:status').then((s) => s.running && s)"), 30000, 'Cast-Empfänger');
+    assert.equal(st.name, 'Couchdeck');
+    // DIAL-Port 8099 (hex 1FA3) lauscht (ohne ss im Abbild: direkt aus /proc)
+    assert.match(dexec("grep -ci ':1FA3 [0-9A-F:]* 0A ' /proc/net/tcp /proc/net/tcp6 | awk -F: '{s+=$2} END {print s}'"), /^[1-9]/);
+    const text = await evaluate(9333, "(async () => { openCastDialog(); await new Promise((r) => setTimeout(r, 800)); const t = document.querySelector('#overlay').innerText; closeOverlay(); return t; })()");
+    assert.match(text, /Bereit als „Couchdeck“/);
+    assert.doesNotMatch(appLog(), /Cast: (Start fehlgeschlagen|yt-cast-receiver fehlt)/);
+  });
   await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {
     await evaluate(9333, 'push(ytDiscoverScreen()) && true');
     const cards = await until(() => evaluate(9333, "(() => { const c = [...document.querySelectorAll('.screen:not([hidden]) .grid .card.yt')]; return c.length >= 8 && c.map((n) => n.querySelector('.why')?.textContent || ''); })()"), 120000, 'Entdecken-Karten');

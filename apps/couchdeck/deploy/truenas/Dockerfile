@@ -2,6 +2,12 @@
 # Enthalten: Electron, cage (Wayland-Kiosk), mpv, PipeWire, yt-dlp, VA-API-Treiber für AMD und Intel.
 # Läuft im Host-Netz mit /dev/dri, /dev/input, /dev/snd und /run/udev (lesend); siehe couchdeck-app.yaml.
 # Bauen im Repo-Wurzelordner:  docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:test .
+# Laufzeit-Abhängigkeiten (Streamen vom Handy: yt-cast-receiver) genau nach package-lock.json, ohne Paket-Skripte
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS deps
+WORKDIR /deps
+COPY apps/couchdeck/package.json apps/couchdeck/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -36,6 +42,7 @@ RUN set -eu; B=https://github.com/yt-dlp/yt-dlp/releases/latest/download; mkdir 
 
 COPY apps/couchdeck/package.json /opt/couchdeck/app/package.json
 COPY apps/couchdeck/src /opt/couchdeck/app/src
+COPY --from=deps /deps/node_modules /opt/couchdeck/app/node_modules
 COPY apps/couchdeck/deploy /opt/couchdeck/app/deploy
 RUN set -eu; cd /opt/couchdeck/app/deploy; \
     install -m 755 couchdeck-session couchdeck-headless truenas/entrypoint.sh truenas/run.sh /opt/couchdeck/; \

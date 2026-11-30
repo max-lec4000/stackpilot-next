@@ -58,6 +58,15 @@
   10 Minuten.
 - Details: `deploy/truenas/README.md`.
 
+### YouTube vom Handy streamen (Couchdeck 0.6.0)
+
+- Couchdeck erscheint in der YouTube-App im selben WLAN als Fernseher („Streamen“ →
+  „Couchdeck“). Abgespielt wird mit dem eigenen Player (SponsorBlock, Bot-Ausweg),
+  das Handy bleibt Fernbedienung, die Startstelle wird übernommen. Keine YouTube-
+  Vorschläge: Autoplay aus, nur die Warteschlange vom Handy. „Mit TV-Code verbinden“
+  als Rückfall; Musik-Jam hat Vorrang. Grundlage: yt-cast-receiver. Details:
+  `apps/couchdeck/docs/streamen-vom-handy.md`.
+
 ### Entdecken für YouTube (Couchdeck 0.5.0)
 
 - Neuer Bereich „Entdecken“ unter YouTube (auch als Reihe auf der Startseite): Funde aus

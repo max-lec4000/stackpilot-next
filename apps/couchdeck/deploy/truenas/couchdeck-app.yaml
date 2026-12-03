@@ -40,6 +40,8 @@ services:
       COUCHDECK_JELLYFIN_URL: http://127.0.0.1:<JELLYFIN_PORT>
       COUCHDECK_SEERR_URL: http://127.0.0.1:<SEERR_PORT>
       COUCHDECK_MEDIA_DIRS: /media/Movies:/media/Shows:/media/Music
+      # Musik über Navidrome (Profile „Wer hört?“, Mixe, Rückblick); ohne diese Zeile Musik über Jellyfin
+      COUCHDECK_NAVIDROME_URL: http://127.0.0.1:<NAVIDROME_PORT>
       # Statusanzeige im Menü (nur lesende Pings)
       COUCHDECK_SERVICES: Jellyfin=http://127.0.0.1:<JELLYFIN_PORT>/health,Seerr=http://127.0.0.1:<SEERR_PORT>/api/v1/status,Radarr=http://127.0.0.1:<RADARR_PORT>/ping,Sonarr=http://127.0.0.1:<SONARR_PORT>/ping
       # AirPlay-Lautsprecher fest nach Adresse (Name=IPv4[:Port], mehrere mit Komma), z. B. WiiM=<IP>

@@ -51,6 +51,27 @@ test('Speicher: eingebundene Medienordner, gleiches Dateisystem zählt einmal', 
   delete process.env.COUCHDECK_MEDIA_DIRS;
 });
 
+test('Speicher: ZFS-Datasets eines Pools (freier Platz weicht um ~1 MB ab) zählen einmal – Werte von Hexmax', async () => {
+  const fake = {
+    '/media/Movies': { type: 0x2fc12fc1, bsize: 1, blocks: 7139169927168, bavail: 7091631685632 },
+    '/media/Shows': { type: 0x2fc12fc1, bsize: 1, blocks: 7191012573184, bavail: 7091631685632 },
+    '/media/Music': { type: 0x2fc12fc1, bsize: 1, blocks: 7501182533632, bavail: 7091632603136 },
+  };
+  const fs2 = require('fs');
+  const realStat = fs2.promises.stat;
+  let dev = 60;
+  fs2.promises.stat = async () => ({ dev: (dev += 1) }); // je Dataset ein eigenes Gerät, wie bei ZFS
+  try {
+    const st = await system.mediaStorage(Object.keys(fake), async (d) => fake[d]);
+    assert.equal(st.media.freeBytes, 7091631685632, 'freier Platz nur einmal (~7,09 TB, nicht 14,2)');
+    assert.equal(st.media.usedBytes, 47538241536 + 99380887552 + 409549930496);
+    assert.deepEqual(st.media.parts.map((p) => p.dir), Object.keys(fake));
+    // zwei wirklich getrennte Speicher werden weiter addiert
+    const two = await system.mediaStorage(['/media/Movies', '/x'], async (d) => fake[d] || { type: 1, bsize: 1, blocks: 1000e9, bavail: 400e9 });
+    assert.equal(two.media.freeBytes, 7091631685632 + 400e9);
+  } finally { fs2.promises.stat = realStat; }
+});
+
 test('VPN-Proxy ohne Profilwechsel (z. B. Gluetun): POST /next → kein Wechsel, kein Fehler', async () => {
   const srv = http.createServer((req, res) => { res.writeHead(req.method === 'POST' ? 405 : 400); res.end('nein'); });
   const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));

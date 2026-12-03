@@ -65,6 +65,7 @@ function applyIntegration(c) {
 /**
  * Betrieb ohne StackPilot (z. B. als TrueNAS-App): Adressen aus der Umgebung.
  *   COUCHDECK_JELLYFIN_URL=http://192.0.2.10:30013
+ *   COUCHDECK_NAVIDROME_URL=http://192.0.2.10:30043   (Musik über Navidrome, Profile am TV)
  *   COUCHDECK_SERVICES=Jellyfin=http://…/health,Seerr=http://…/api/v1/status
  * Gilt bei jedem Start; eine Übergabe von StackPilot (integration.json) hat Vorrang.
  */
@@ -72,6 +73,8 @@ function applyEnvironment(c, env = process.env) {
   let changed = false;
   const url = env.COUCHDECK_JELLYFIN_URL?.trim().replace(/\/$/, '');
   if (isHttpUrl(url) && c.jellyfinUrl !== url) { c.jellyfinUrl = url; changed = true; }
+  const nd = env.COUCHDECK_NAVIDROME_URL?.trim().replace(/\/$/, '');
+  if (isHttpUrl(nd) && c.navidrome?.url !== nd) { c.navidrome = { ...(c.navidrome || {}), url: nd }; changed = true; }
   if (env.COUCHDECK_SERVICES) {
     const list = env.COUCHDECK_SERVICES.split(',').map((x) => x.trim()).filter((x) => x.includes('='))
       .map((x) => [x.slice(0, x.indexOf('=')).trim(), x.slice(x.indexOf('=') + 1).trim()])
@@ -111,7 +114,11 @@ const DEFAULTS = {
     libraries: [], // durchsuchbare Jellyfin-Musikbibliotheken (leer = alle)
   },
   // Musik: Mischen und Wiederholen (off | one = Titel | all = Album/Liste | radio = offen gemischt aus aller Musik)
-  music: { shuffle: false, repeat: 'off' },
+  // afterVideo: was nach einem Video mit pausierter Musik passiert (offer | resume | stay, siehe playback.js)
+  music: { shuffle: false, repeat: 'off', afterVideo: 'offer', lyricsOnline: true },
+  // Musik über Navidrome (statt Jellyfin), je Profil ein Navidrome-Nutzer – siehe music-profiles.js.
+  // shares: Playlist-Freigaben je Navidrome-Nutzer (Ordner/Playlists des Admins als eigene Kopie).
+  navidrome: { url: null, profiles: [], active: null, shares: {}, dailyMixes: true },
   // YouTube vom Handy streamen (DIAL nur im Heimnetz, Port frei wählbar)
   cast: { enabled: true, name: 'Couchdeck', port: 8099 },
   // Entdecken-Feed (YouTube): Quellen einzeln abschaltbar, eigene Playlists ergänzbar (docs/entdecken.md)

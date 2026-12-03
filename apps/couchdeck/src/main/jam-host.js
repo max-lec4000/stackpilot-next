@@ -22,9 +22,13 @@ class JamHost extends EventEmitter {
   /**
    * @param stateFile Sicherung des laufenden Jams (überdauert Neustarts, z. B. Fernseher aus/an).
    */
-  constructor({ jf, player, system, config, log = () => {}, source = null, now = () => Date.now(), stateFile = null }) {
+  /**
+   * @param player      Musik-Player (eigener mpv, siehe playback.js)
+   * @param otherActive () => true, solange ein Video hörbar läuft – dann wartet der Jam
+   */
+  constructor({ jf, player, system, config, log = () => {}, source = null, now = () => Date.now(), stateFile = null, otherActive = () => false }) {
     super();
-    Object.assign(this, { jf, player, system, config, log, now, stateFile });
+    Object.assign(this, { jf, player, system, config, log, now, stateFile, otherActive });
     this.frozen = false; // nach suspend(): keine Ereignisse und keine Sicherung mehr
     this.jam = new Jam({ now });
     this.source = source || new JellyfinMusic(jf, { libraries: () => this.settings.libraries || [] });
@@ -78,11 +82,18 @@ class JamHost extends EventEmitter {
     const libraryChoice = JSON.stringify(this.settings.libraries || []);
     let tracks = [];
     let ids;
+    let skipped = 0;
     if (fromPlayer) {
       if (current?.item.Type !== 'Audio' || !current.started || current.endReason) throw new Error('Der Musiktitel ist noch nicht bereit.');
       ids = p.queue.slice(p.index);
       if (ids.length - 1 > this.jam.limits.queueMax) throw new Error('Der Albumrest ist zu groß für die Jam-Warteschlange.');
-      tracks = await this.source.allowedTracks(ids);
+      // Nicht freigegebene Titel der Warteschlange überspringen; nur der laufende Titel muss freigegeben sein
+      const checked = await this.source.allowedTracks(ids, { lenient: true });
+      if (!checked[0]) throw new Error('Der laufende Titel liegt in keiner für den Jam freigegebenen Bibliothek.');
+      const left = checked.map((t, i) => (t ? null : ids[i])).filter(Boolean);
+      skipped = left.length;
+      if (skipped) this.log(`Jam-Übernahme: ${skipped} Titel nicht freigegeben, übersprungen (${left.slice(0, 5).join(', ')}${skipped > 5 ? ' …' : ''})`);
+      tracks = checked.filter(Boolean);
     }
     await this.open(() => {
       if (fromPlayer && (p.current !== current || current.endReason || p.queue[p.index] !== current.item.Id ||
@@ -98,7 +109,7 @@ class JamHost extends EventEmitter {
     });
     this.log(`Jam gestartet (Port ${this.server.port})`);
     this.emit('changed');
-    return this.status();
+    return skipped ? { ...this.status(), skipped } : this.status();
   }
 
   /** Gastserver und Zeitgeber für einen (neuen oder wiederhergestellten) Jam starten. */
@@ -228,6 +239,7 @@ class JamHost extends EventEmitter {
 
   /** Läuft gerade etwas anderes als der Jam (Film, YouTube, Musik vom Fernseher)? */
   otherPlayback() {
+    if (!this.starting && this.otherActive()) return true; // Video läuft (eigener Player)
     if (this.starting || !(this.player.active || this.player.loading)) return false;
     // Der vorige Jam-Song läuft noch (z. B. beim Überspringen) → gehört zum Jam
     const id = this.player.current?.item?.Id;
@@ -283,6 +295,20 @@ class JamHost extends EventEmitter {
     if (this.jam.mode === 'interrupted') {
       setTimeout(() => { if (this.jam.active && this.jam.mode === 'interrupted' && !this.player.active) this.jam.resume(); }, 1500);
     }
+  }
+
+  /**
+   * Ein Video ist zu Ende. War der Jam unterbrochen (Song kam während des Videos), geht er nur bei
+   * „Musik läuft weiter“ von selbst weiter; sonst bleibt er unterbrochen (Fortsetzen im Jam-Bildschirm).
+   * Ein pausierter Jam-Song entscheidet playback.js.
+   */
+  afterVideo(mode) {
+    if (this.frozen || !this.jam.active || this.jam.mode !== 'interrupted') return;
+    if (mode === 'offer') this.emit('notice', 'Video zu Ende – der Jam wartet. Weiter im Jam-Bildschirm mit „Fortsetzen“.');
+    if (mode !== 'resume') return;
+    setTimeout(() => {
+      if (this.jam.active && this.jam.mode === 'interrupted' && !this.player.active && !this.otherActive()) this.jam.resume();
+    }, 1500);
   }
 
   onPlayerState(s) {

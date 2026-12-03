@@ -49,6 +49,7 @@ function img(id, type, tag, height) {
 }
 
 function posterUrl(it, height = 480) {
+  if (it.NdCover) return ndCover(it.NdCover, Math.min(900, height)); // Navidrome (music-nd.js)
   if (it.ImageTags?.Primary) return img(it.Id, 'Primary', it.ImageTags.Primary, height);
   if (it.SeriesPrimaryImageTag) return img(it.SeriesId, 'Primary', it.SeriesPrimaryImageTag, height);
   if (it.AlbumPrimaryImageTag) return img(it.AlbumId, 'Primary', it.AlbumPrimaryImageTag, height);
@@ -105,6 +106,15 @@ function bytes(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(i >= 3 ? 1 : 0)} ${u[i]}`;
 }
+
+/** Speicherplatz in Dezimal-Einheiten (wie auf Festplatten aufgedruckt: 8 TB = 8·10¹² Byte). */
+function bytesDec(n) {
+  if (n == null) return '–';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return `${n.toLocaleString('de-DE', { maximumFractionDigits: i >= 3 ? 1 : 0 })} ${u[i]}`;
+}
+const MEDIA_NAMES = { Movies: 'Filme', Shows: 'Serien', Music: 'Musik', Photos: 'Fotos' };
 
 function toast(text, kind = 'info') {
   const t = h('div', { class: `toast ${kind}` }, text);
@@ -442,7 +452,8 @@ function keyboard(onChange, getValue, { secretField = false, extraKeys = [] } = 
   function redraw() {
     for (const b of keyNodes) b.textContent = upper ? b.dataset.k.toUpperCase() : b.dataset.k;
     field.textContent = '';
-    field.append(secretField ? '•'.repeat(value.length) : value, h('span', { class: 'caret' }));
+    const secret = typeof secretField === 'function' ? secretField() : secretField;
+    field.append(secret ? '•'.repeat(value.length) : value, h('span', { class: 'caret' }));
   }
   function set(v) { value = v; redraw(); onChange(v); }
   const node = h('div', { class: 'osk' }, field, grid);
@@ -1760,6 +1771,7 @@ function settingsScreen() {
     settingRow({ label: 'Intro automatisch überspringen', section: 'player', key: 'autoSkipIntro', values: onOff }),
     settingRow({ label: 'Zurückspulen (LT / Stick ←)', section: 'player', key: 'seekBack', values: [5, 10, 15, 30].map((v) => [v, `${v} s`]) }),
     settingRow({ label: 'Vorspulen (RT / Stick →)', section: 'player', key: 'seekForward', values: [10, 15, 30, 60].map((v) => [v, `${v} s`]) }),
+    settingRow({ label: 'Pausierte Musik nach einem Video', section: 'music', key: 'afterVideo', values: [['offer', 'Fortsetzen anbieten'], ['resume', 'Läuft weiter'], ['stay', 'Bleibt pausiert']] }),
     h('h3', {}, 'YouTube'),
     settingRow({ label: 'Höchste Qualität', section: 'youtube', key: 'maxHeight', values: [[480, '480p (sparsam)'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '2160p (4K)']] }),
     settingRow({ label: 'Sponsor-Abschnitte automatisch überspringen', section: 'youtube', key: 'sponsorAuto', values: [[false, 'Aus (Knopf)'], [true, 'An']] }),
@@ -1882,7 +1894,7 @@ async function updateMediaFree() {
   mediaFreeReading = true;
   try {
     const free = (await cd.call('sys:media-storage'))?.media?.freeBytes;
-    label.textContent = Number.isFinite(free) && free >= 0 ? `${bytes(free)} frei` : '';
+    label.textContent = Number.isFinite(free) && free >= 0 ? `${bytesDec(free)} frei` : '';
   } catch { label.textContent = ''; }
   finally {
     mediaFreeReading = false;
@@ -2568,7 +2580,12 @@ const REPEAT = {
 };
 const REPEAT_NEXT = { off: 'one', one: 'all', all: 'radio', radio: 'off' };
 
-function nowPlayingScreen({ showQueue = false } = {}) {
+const NP_QUEUE_KEY = 'couchdeck.nowPlaying.queueOpen';
+function storedQueueOpen() { try { return localStorage.getItem(NP_QUEUE_KEY) === '1'; } catch { return false; } }
+function storeQueueOpen(on) { try { localStorage.setItem(NP_QUEUE_KEY, on ? '1' : '0'); } catch { /* ohne Speicher */ } }
+
+function nowPlayingScreen({ showQueue } = {}) {
+  if (showQueue === undefined) showQueue = storedQueueOpen(); // wie beim letzten Mal
   const node = h('div', { class: 'screen now-playing' });
   const cover = h('div', { class: 'np-cover' });
   const title = h('h1', { class: 'np-title' });
@@ -2582,28 +2599,56 @@ function nowPlayingScreen({ showQueue = false } = {}) {
     b.addEventListener('cdselect', fn);
     return b;
   };
-  const ctl = (cmd) => () => cd.call('player:control', cmd);
+  const ctl = (cmd) => () => cd.call('player:control', { cmd, target: 'music' });
   let q = null; let queueOpen = showQueue;
   const shuffleBtn = btn('⤮', () => call('player:shuffle', !q?.shuffle).then(applyQueue), '', 'Mischen');
   const repeatBtn = btn('➝', () => call('player:repeat', REPEAT_NEXT[q?.repeat || 'off']).then(applyQueue), '', 'Wiederholen');
   const playBtn = btn('⏯', ctl('toggle'), 'big', 'Pause/Weiter');
-  const queueBtn = btn('☰ Warteschlange', () => { queueOpen = !queueOpen; drawQueue(); }, 'wide');
+  const ndx = nowPlayingExtras({ onLyricsOpen: () => { queueOpen = false; drawQueue(); } });
+  const toggleQueue = () => { queueOpen = !queueOpen; storeQueueOpen(queueOpen); if (queueOpen) ndx.close(); drawQueue(); };
+  const queueBtn = btn('☰ Warteschlange', toggleQueue, 'wide');
   const jamBtn = btn('Jam starten', async () => {
-    try { S.jam = await call('jam:from-player'); push(jamScreen()); } catch { /* call zeigt den Fehler */ }
+    try {
+      S.jam = await call('jam:from-player');
+      if (S.jam?.skipped) toast(`${S.jam.skipped} Titel sind nicht für den Jam freigegeben und wurden übersprungen`);
+      push(jamScreen());
+    } catch { /* call zeigt den Fehler */ }
   }, 'wide');
   const controls = h('div', { class: 'np-controls' }, shuffleBtn, btn('⏮', ctl('prev'), '', 'Zurück'), playBtn, btn('⏭', ctl('next'), '', 'Weiter'), repeatBtn);
   const extra = h('div', { class: 'np-extra' }, queueBtn, jamBtn, btn('⏹ Beenden', ctl('stop'), 'wide'));
   const list = h('div', { class: 'np-queue' });
-  node.append(h('div', { class: 'scroll' }, h('div', { class: 'np-layout' },
+  // Hintergrund aus dem Albumcover (weichgezeichnet, abgedunkelt); zwei Ebenen für weiches Überblenden.
+  // Ohne Cover bleibt der normale Bereichshintergrund sichtbar.
+  const backLayers = [h('div', { class: 'np-backdrop' }), h('div', { class: 'np-backdrop' })];
+  let backUrl = null; let backFront = 0;
+  function setBackdrop(url) {
+    if (url === backUrl) return;
+    backUrl = url;
+    const next = backLayers[1 - backFront];
+    if (url) next.style.backgroundImage = `url("${url}")`;
+    next.classList.toggle('on', !!url);
+    backLayers[backFront].classList.remove('on');
+    backFront = 1 - backFront;
+    node.classList.toggle('has-backdrop', !!url);
+  }
+  const seek = seekBar(bar, time);
+  const vol = volumeControl();
+  vol.classList.add('np-volume');
+  node.append(...backLayers, h('div', { class: 'np-backdrop-shade' }), h('div', { class: 'scroll' }, h('div', { class: 'np-layout' },
     h('div', { class: 'np-left' }, cover),
-    h('div', { class: 'np-info' }, title, sub, h('div', { class: 'np-prog' }, bar), time, controls, mode, note, extra),
-    list)));
+    h('div', { class: 'np-info' }, title, sub, h('div', { class: 'np-prog' }, seek), time, controls, vol, mode, note, extra, h('div', { class: 'np-extra' }, ndx.buttons)),
+    h('div', { class: 'np-side' }, list, ndx.panel))));
+  // Mausrad irgendwo in der Ansicht = Lautstärke (außer über der Warteschlange: dort wird gescrollt)
+  node.addEventListener('wheel', (e) => { if (!list.contains(e.target) && !ndx.panel.contains(e.target)) { e.preventDefault(); wheelVolume(e); } }, { passive: false });
 
   function drawState(p) {
     if (!p?.active || !p.audio) { if (S.stack.at(-1) === screen && !S.overlay) pop(); return; }
-    bar.style.width = p.duration ? `${(p.pos / p.duration) * 100}%` : '0%';
-    time.textContent = `${fmtDur(p.pos)} / ${fmtDur(p.duration)}${p.paused ? ' · Pause' : ''}`;
+    if (!seek.dragging()) {
+      bar.style.width = p.duration ? `${(p.pos / p.duration) * 100}%` : '0%';
+      time.textContent = `${fmtDur(p.pos)} / ${fmtDur(p.duration)}${p.paused ? ' · Pause' : ''}`;
+    }
     playBtn.textContent = p.paused ? '▶' : '⏸';
+    ndx.state(p);
     if (!q || q.items?.[q.index]?.Id !== p.itemId) loadQueue();
   }
 
@@ -2644,7 +2689,9 @@ function nowPlayingScreen({ showQueue = false } = {}) {
       const url = posterUrl(it, 900);
       cover.style.backgroundImage = url ? `url("${url}")` : '';
       cover.classList.toggle('empty', !url);
+      setBackdrop(url ? posterUrl(it, 480) : null); // kleineres Bild reicht für den weichen Hintergrund
       title.textContent = it.Name || S.player?.title || '';
+      ndx.track(it);
       const artist = (it.Artists?.length ? it.Artists.join(', ') : it.AlbumArtist) || '';
       sub.textContent = [artist, it.Album].filter(Boolean).join(' · ');
     }
@@ -2666,7 +2713,7 @@ function nowPlayingScreen({ showQueue = false } = {}) {
   const screen = {
     node, nowPlaying: true,
     render() { playerWatchers.add(drawState); queueWatchers.add(onQueue); drawState(S.player); loadQueue(); },
-    destroy() { playerWatchers.delete(drawState); queueWatchers.delete(onQueue); },
+    destroy() { playerWatchers.delete(drawState); queueWatchers.delete(onQueue); ndx.destroy(); },
     onAction(a) {
       // X: Titel aus der Warteschlange nehmen
       if (a === 'west' && focused?.queueIndex != null && !q?.owner) {
@@ -2674,10 +2721,83 @@ function nowPlayingScreen({ showQueue = false } = {}) {
         call('player:queue-remove', i).then(() => toast('Aus der Warteschlange genommen')).catch(() => {});
         return true;
       }
-      if (a === 'north') { queueOpen = !queueOpen; drawQueue(); return true; } // Y: Warteschlange ein/aus
+      if (a === 'north') { toggleQueue(); return true; } // Y: Warteschlange ein/aus
       return false;
     },
-    hints: () => [['A', 'a', 'Auswählen'], ['X', 'x', 'Entfernen'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']],
+    hints: () => (focused === seek ? [['◀ ▶', 'left', 'Spulen −10/+30 s'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']]
+      : focused === vol ? [['◀ ▶', 'left', 'Lautstärke'], ['A', 'a', 'Stumm'], ['B', 'b', 'Zurück']]
+        : [['A', 'a', 'Auswählen'], ['X', 'x', 'Entfernen'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']]),
+  };
+  return screen;
+}
+
+// ---------- Musik: Mixe, Titellisten, Warteschlange per Rechtsklick/X ----------
+
+async function startRandomAll() {
+  toast('Zufallsmix aus aller Musik …');
+  try { await call('music:random-all'); push(nowPlayingScreen()); } catch { /* call zeigt den Fehler */ }
+}
+
+/** Dialog „In die Warteschlange“: als Nächstes oder ans Ende (läuft nichts, startet es sofort). */
+function queueDialog({ ids, title }) {
+  if (S.jam?.active) { toast('Im Jam: Musik über „Musik auswählen“ wünschen'); return; }
+  const run = async (next) => {
+    closeOverlay();
+    try {
+      const r = await call('music:enqueue', { ids, next });
+      toast(r.started ? 'Wird gespielt' : next ? 'Wird als Nächstes gespielt' : 'Ans Ende der Warteschlange');
+    } catch { /* call zeigt den Fehler */ }
+  };
+  showOverlay(h('div', { class: 'dialog queue-dialog' }, h('h2', {}, title || 'Titel'),
+    h('div', { class: 'actions vertical' },
+      h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => run(true) }, '⏭ Als Nächstes spielen'),
+      h('button', { class: 'action focusable', oncdselect: () => run(false) }, '＋ Ans Ende der Warteschlange'),
+      h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
+}
+
+/** Element kann per Rechtsklick (Maus) oder X (Controller, über queueAction) in die Warteschlange. */
+function queueable(node, payload) {
+  node.queuePayload = payload;
+  node.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); setFocus(node, { scroll: false }); queueDialog(payload()); });
+  return node;
+}
+function queueAction(a) {
+  if (a === 'west' && focused?.queuePayload && !S.overlay) { queueDialog(focused.queuePayload()); return true; }
+  return false;
+}
+const queueHints = () => [['A', 'a', 'Abspielen'], ['X', 'x', 'Warteschlange'], ['B', 'b', 'Zurück']];
+
+/** Titelliste eines Mixes (Stimmung, Genre, Playlist): abspielen, gemischt abspielen, ab Titel, in die Warteschlange. */
+function trackListScreen({ title, sub, kind, id, nd = false }) {
+  const node = h('div', { class: 'screen' });
+  const list = h('div', {}, h('div', { class: 'spinner' }));
+  let tracks = [];
+  const playAt = (index, shuffle = false) => call('music:play-ids', { ids: tracks.map((t) => t.Id), index, shuffle }).catch(() => {});
+  const actions = h('div', { class: 'actions' },
+    h('button', { class: 'action primary focusable', oncdselect: () => playAt(0) }, '▶ Abspielen'),
+    h('button', { class: 'action focusable', oncdselect: () => playAt(0, true) }, '⤮ Gemischt abspielen'),
+    h('button', { class: 'action focusable', oncdselect: () => tracks.length && queueDialog({ ids: tracks.map((t) => t.Id), title: `${title} (${tracks.length} Titel)` }) }, '＋ Alle in die Warteschlange'));
+  node.append(h('div', { class: 'scroll' }, sectionHead(kind === 'playlist' ? '☰' : '♫', title, sub || ''), actions, list));
+  const screen = {
+    node,
+    async render() {
+      try { tracks = nd ? (await call('nd:list-tracks', { kind, id })).map(ndItem) : await call('music:mix-tracks', { kind, id }); } catch (e) { list.textContent = e.message; return; }
+      if (nd && tracks.length && !actions.querySelector('.nd-pl')) {
+        actions.append(h('button', { class: 'action focusable nd-pl', oncdselect: () => addToPlaylistDialog(tracks.map((t) => t.Id), title) }, '☰ Zu einer Playlist'));
+      }
+      list.textContent = '';
+      if (!tracks.length) { list.append(h('div', { class: 'empty' }, 'Keine passenden Titel gefunden.')); return; }
+      tracks.forEach((t, i) => {
+        const artist = (t.Artists?.length ? t.Artists.join(', ') : t.AlbumArtist) || '';
+        const btn = h('button', { class: 'list-item focusable np-row', oncdselect: () => playAt(i) },
+          h('span', { class: 'np-thumb', style: posterUrl(t, 90) ? { backgroundImage: `url("${posterUrl(t, 90)}")` } : {} }),
+          h('span', { class: 'np-row-title' }, `${t.starred ? '♥ ' : ''}${t.Name || ''}`), h('span', { class: 'np-row-sub' }, [artist, t.Album, t.RunTimeTicks && fmtDur(t.RunTimeTicks / 1e7)].filter(Boolean).join(' · ')));
+        queueable(btn, () => ({ ids: [t.Id], title: t.Name }));
+        list.append(btn);
+      });
+      if (S.stack.at(-1) === screen) focusFirst(screen);
+    },
+    onAction: queueAction, hints: queueHints,
   };
   return screen;
 }
@@ -2714,7 +2834,9 @@ function albumScreen(item, sessionId = null) {
   };
   const start = h('button', { class: 'action primary focusable', oncdselect: () => select(null) }, '▶ Album abspielen');
   const actions = h('div', { class: 'actions' }, start);
-  if (!sessionId) actions.append(h('button', { class: 'action focusable', oncdselect: () => push(detailScreen(item)) }, 'Albumdetails'));
+  let albumTracks = [];
+  if (!sessionId && isNdId(item.Id)) actions.append(...ndAlbumActions(item, () => albumTracks));
+  else if (!sessionId) actions.append(h('button', { class: 'action focusable', oncdselect: () => push(detailScreen(item)) }, 'Albumdetails'));
   node.append(h('div', { class: 'scroll' }, sectionHead('♪', item.Name, item.AlbumArtist || ''), actions, list));
   let loaded = false;
   function update(st) { start.hidden = !loaded || !!sessionId || !!st?.active; }
@@ -2724,6 +2846,7 @@ function albumScreen(item, sessionId = null) {
     try {
       S.jam = await cd.call('jam:status');
       const { tracks } = await call('music:album', { albumId: item.Id, forJam: !!sessionId });
+      albumTracks = tracks;
       loaded = tracks.length > 0;
       update(S.jam);
       if (!loaded) list.textContent = 'Keine verfügbaren Titel.';
@@ -2732,12 +2855,15 @@ function albumScreen(item, sessionId = null) {
       for (const track of tracks) {
         if (multi && track.disc !== disc) list.append(h('h3', {}, 'CD ' + track.disc));
         disc = track.disc;
-        list.append(h('button', { class: 'list-item focusable', oncdselect: () => select(track) },
-          [track.number, track.title, track.duration && fmtDur(track.duration)].filter(Boolean).join(' · ')));
+        const rowBtn = h('button', { class: 'list-item focusable', oncdselect: () => select(track) },
+          [track.number, track.title, track.duration && fmtDur(track.duration)].filter(Boolean).join(' · '));
+        if (!sessionId) queueable(rowBtn, () => ({ ids: [track.id], title: track.title }));
+        list.append(rowBtn);
       }
       if (S.stack.at(-1) === screen) focusFirst(screen);
     } catch (e) { list.textContent = e.message; }
-  }, destroy() { jamWatchers.delete(update); } };
+  }, destroy() { jamWatchers.delete(update); },
+  onAction: queueAction, hints: queueHints };
   return screen;
 }
 
@@ -2773,14 +2899,17 @@ function jamPickerScreen(sessionId) {
 function musicHomeScreen() {
   const node = h('div', { class: 'screen' });
   const content = h('div', {}, h('div', { class: 'spinner' }));
-  node.append(h('div', { class: 'scroll' }, sectionHead('♪', 'Musik', 'Alben, Künstler und Playlists aus Jellyfin'), content));
+  const head = sectionHead('♪', 'Musik', 'Alben, Künstler und Playlists aus Jellyfin');
+  node.append(h('div', { class: 'scroll' }, head, content));
   const screen = {
     node,
     onAction: () => false,
     async render() {
+      if (await ndMusicHome(screen, content, head)) return; // Musik-Profil (Navidrome) eingerichtet
       const views = ((await call('jf:home').catch(() => ({ views: [] }))).views || []).filter((v) => v.CollectionType === 'music');
       content.textContent = '';
       const nav = h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: openMenu }, '☰ Menü'), jamChip());
+      if (S.nd?.configured) nav.append(h('button', { class: 'chip focusable', oncdselect: () => push(ndProfileAddScreen()) }, '👤 Musik-Profil einrichten (Navidrome)'));
       if (S.player?.active && S.player.audio) nav.append(h('button', { class: 'chip focusable', oncdselect: () => push(nowPlayingScreen()) }, '♪ Läuft gerade'),
         h('button', { class: 'chip focusable', oncdselect: () => push(nowPlayingScreen({ showQueue: true })) }, '☰ Warteschlange'));
       if (!views.length) {
@@ -2790,8 +2919,23 @@ function musicHomeScreen() {
           h('p', {}, 'Sobald auf dem Server eine Musik-Bibliothek in Jellyfin eingerichtet ist (z. B. über Lidarr), erscheinen hier Alben, Künstler und Playlists. Abgespielt wird dann über den WiiM.')));
         focusFirst(screen); return;
       }
+      nav.prepend(h('button', { class: 'chip focusable accent', oncdselect: startRandomAll }, h('span', { class: 'ci' }, '∞'), 'Zufallsmix aus aller Musik'));
       nav.append(...views.map((v) => h('button', { class: 'chip focusable', oncdselect: () => push(libraryScreen(v)) }, v.Name)));
       content.append(nav);
+      const mixHost = h('div', {});
+      content.append(mixHost);
+      call('music:mixes').then((mx) => {
+        const tile = (label, sub, icon, open, cls = '') => h('button', { class: `card mix-card focusable ${cls}`, tabindex: -1, oncdselect: open },
+          h('div', { class: 'img mix-img' }, h('span', { class: 'mix-icon' }, icon)), h('div', { class: 'title' }, label), h('div', { class: 'sub' }, sub));
+        const section = (title, cards) => (cards.length ? h('section', { class: 'row' }, h('h2', {}, title), h('div', { class: 'row-items' }, cards)) : null);
+        append(mixHost,
+          section('Stimmungen', mx.moods.map((m) => tile(m.name, m.genres.slice(0, 3).join(', '), m.icon,
+            () => push(trackListScreen({ title: m.name, sub: 'Stimmung · ' + m.genres.slice(0, 4).join(', '), kind: 'mood', id: m.id })), 'mood-' + m.id))),
+          section('Genres', mx.genres.map((g) => tile(g.name, g.count ? `${g.count} Titel` : 'Genre', '♫',
+            () => push(trackListScreen({ title: g.name, sub: 'Genre · zufällige Auswahl', kind: 'genre', id: g.name }))))),
+          section('Playlists', mx.playlists.map((p) => tile(p.Name, p.ChildCount ? `${p.ChildCount} Titel` : 'Playlist', '☰',
+            () => push(trackListScreen({ title: p.Name, sub: 'Playlist', kind: 'playlist', id: p.Id }))))));
+      }).catch(() => {});
       for (const v of views) {
         const items = await call('jf:items', { parentId: v.Id, recursive: true, includeItemTypes: 'MusicAlbum', sortBy: 'DateCreated', sortOrder: 'Descending', limit: 24 }).catch(() => ({ Items: [] }));
         const r = row(`Neu in ${v.Name}`, items.Items);
@@ -2939,13 +3083,16 @@ const mini = { el: null, btns: [] };
 
 function drawMini(p) {
   mini.el ||= document.getElementById('mini');
-  const pip = !!(p?.active && !p.audio && S.pip?.active);
-  const show = p?.active && (p.audio || pip);
+  // Bild-in-Bild: oben das Video (p.video), darunter ggf. die Musik (p.music) – zwei Player, einer hörbar
+  const v = p?.video; const m = p?.music;
+  const pip = !!(v?.active && S.pip?.active);
+  const show = pip || !!(p?.active && p.audio);
   mini.el.hidden = !show;
   if (!show) { if (focused && mini.el.contains(focused)) leaveMini(); return; }
   if (!mini.audioBtns) {
-    const ctl = (label, cmd, title) => {
-      const run = () => (cmd === 'pip-exit' ? cd.call('pip:exit') : cd.call('player:control', cmd));
+    // target: Musik-Knöpfe steuern immer die Musik, PiP-Knöpfe das Video (zwei Player, siehe playback.js)
+    const ctl = (label, cmd, title, target = 'music') => {
+      const run = () => (cmd === 'pip-exit' ? cd.call('pip:exit') : cd.call('player:control', { cmd, target }));
       const b = h('button', { class: 'mini-btn', title, onclick: (e) => { e.stopPropagation(); run(); } }, label);
       b.addEventListener('cdselect', run);
       return b;
@@ -2962,25 +3109,65 @@ function drawMini(p) {
       mini.jamBtn.disabled = true;
       try {
         S.jam = await call('jam:from-player');
+        if (S.jam?.skipped) toast(`${S.jam.skipped} Titel sind nicht für den Jam freigegeben und wurden übersprungen`);
         if (!S.stack.at(-1)?.node.classList.contains('jam-screen')) push(jamScreen());
         else focusFirst(S.stack.at(-1));
       } catch { /* call zeigt den Fehler */ } finally { mini.jamBtn.disabled = false; }
     };
     mini.jamBtn = h('button', { class: 'mini-btn mini-jam', onclick: e => { e.stopPropagation(); openJam(); }, oncdselect: openJam });
     mini.audioBtns.push(mini.jamBtn);
-    mini.pipBtns = [ctl('⤢ Vollbild', 'pip-exit', 'Bild-in-Bild beenden: zurück ins Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹ Beenden', 'stop', 'Wiedergabe beenden')];
+    mini.pipBtns = [ctl('⤢ Vollbild', 'pip-exit', 'Bild-in-Bild beenden: zurück ins Vollbild', 'video'), ctl('⏯', 'toggle', 'Pause', 'video'), ctl('⏹ Beenden', 'stop', 'Wiedergabe beenden', 'video')];
     mini.btnBox = h('div', { class: 'mini-btns' });
+    const miniProg = h('div', { class: 'mini-prog', title: 'Spulen', onclick: (e) => {
+      e.stopPropagation();
+      const r = miniProg.getBoundingClientRect(); const d = mini.topDuration || 0;
+      const target = mini.el.classList.contains('pip') ? 'video' : 'music';
+      if (d) cd.call('player:seek', { to: Math.round(((e.clientX - r.left) / r.width) * d), target }).catch(() => {});
+    } }, mini.bar);
     mini.el.append(h('div', { class: 'mini-eq' }, [1, 2, 3, 4].map(() => h('i'))),
-      h('div', { class: 'mini-info', onclick: () => { if (!mini.el.classList.contains('pip')) openBig(); } }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);
+      h('div', { class: 'mini-info', onclick: () => { if (!mini.el.classList.contains('pip')) openBig(); } }, mini.title, miniProg, mini.time), mini.btnBox);
+    // Bild-in-Bild mit Musik: eigene Zeile unter dem Video. ⏯ tauscht – Musik spielt, Video pausiert (und umgekehrt).
+    mini.mCover = h('div', { class: 'mini-cover' });
+    mini.mTitle = h('div', { class: 'mini-title' });
+    mini.mTime = h('div', { class: 'mini-time' });
+    mini.mBar = h('i');
+    mini.musicBtns = [ctl('⏮', 'prev', 'Vorheriger Titel'), ctl('⏯', 'toggle', 'Musik abspielen – das Video pausiert'), ctl('⏭', 'next', 'Nächster Titel'), ctl('⏹', 'stop', 'Musik beenden')];
+    const mProg = h('div', { class: 'mini-prog', title: 'Spulen', onclick: (e) => {
+      e.stopPropagation();
+      const r = mProg.getBoundingClientRect(); const d = S.player?.music?.duration || 0;
+      if (d) cd.call('player:seek', { to: Math.round(((e.clientX - r.left) / r.width) * d), target: 'music' }).catch(() => {});
+    } }, mini.mBar);
+    mini.musicRow = h('div', { class: 'mini-music' }, mini.mCover,
+      h('div', { class: 'mini-music-info', onclick: () => { if (!S.stack.at(-1)?.nowPlaying) push(nowPlayingScreen()); } }, mini.mTitle, mProg, mini.mTime),
+      h('div', { class: 'mini-btns' }, ...mini.musicBtns));
+    mini.musicRow.hidden = true;
+    mini.el.append(mini.musicRow);
+    mini.el.addEventListener('wheel', (e) => { e.preventDefault(); wheelVolume(e); }, { passive: false });
   }
   const want = pip ? mini.pipBtns : mini.audioBtns;
   mini.jamBtn.textContent = S.jam?.active ? 'Jam öffnen' : 'Jam starten';
   if (mini.btns !== want) { mini.btns = want; mini.btnBox.replaceChildren(...want); }
   mini.el.classList.toggle('pip', pip);
-  mini.title.textContent = p.title || '';
-  mini.time.textContent = `${fmtDur(p.pos)} / ${fmtDur(p.duration)}${p.paused ? ' · Pause' : ''}`;
-  mini.bar.style.width = p.duration ? `${(p.pos / p.duration) * 100}%` : '0%';
-  mini.el.classList.toggle('paused', !!p.paused);
+  const top = pip ? v : p;
+  const loud = (role, x) => (pip && m && p.front === role && !x.paused ? '🔊 ' : '');
+  mini.topDuration = top.duration || 0;
+  mini.title.textContent = loud('video', top) + (top.title || '');
+  mini.time.textContent = `${fmtDur(top.pos)} / ${fmtDur(top.duration)}${top.paused ? ' · Pause' : ''}`;
+  mini.bar.style.width = top.duration ? `${(top.pos / top.duration) * 100}%` : '0%';
+  mini.el.classList.toggle('paused', !!top.paused);
+  const withMusic = pip && !!m;
+  if (mini.musicRow.hidden === withMusic) {
+    mini.musicRow.hidden = !withMusic;
+    if (!withMusic && focused && mini.musicRow.contains(focused)) setFocus(mini.btns[0]);
+  }
+  if (withMusic) {
+    const cover = m.cover ? ndCover(m.cover, 120) : img(m.albumId || m.itemId, 'Primary', null, 120);
+    if (mini.mCover.dataset.src !== cover) { mini.mCover.dataset.src = cover; mini.mCover.style.backgroundImage = cover ? `url("${cover}")` : ''; }
+    mini.mTitle.textContent = loud('music', m) + (m.title || '');
+    mini.mTime.textContent = `${fmtDur(m.pos)} / ${fmtDur(m.duration)}${m.paused ? ' · Pause' : ''}`;
+    mini.mBar.style.width = m.duration ? `${(m.pos / m.duration) * 100}%` : '0%';
+    mini.musicRow.classList.toggle('paused', !!m.paused);
+  }
 }
 
 function enterMini() {
@@ -2997,9 +3184,26 @@ function leaveMini() {
 
 /** Steuerung innerhalb des Mini-Players. */
 function miniAction(a) {
-  const i = mini.btns.indexOf(focused);
-  if (i < 0) return false;
+  // Bild-in-Bild mit Musik: zwei Zeilen (Video oben, Musik darunter), ↑/↓ wechselt
+  const rows = [mini.btns, ...(mini.musicRow && !mini.musicRow.hidden ? [mini.musicBtns] : [])];
+  const r = rows.findIndex((row) => row.includes(focused));
+  if (r < 0) return false;
   const pip = mini.el.classList.contains('pip');
+  if (pip && rows.length > 1 && (a === 'down' || a === 'up')) {
+    const to = rows[Math.max(0, Math.min(rows.length - 1, r + (a === 'down' ? 1 : -1)))];
+    const k = Math.min(rows[r].indexOf(focused), to.length - 1);
+    setFocus(to[Math.max(0, k)]);
+    return true;
+  }
+  if (r === 1) {
+    const j = mini.musicBtns.indexOf(focused);
+    if (a === 'left' && j === 0) { leaveMini(); return true; }
+    if (a === 'left' || a === 'right') { setFocus(mini.musicBtns[Math.max(0, Math.min(mini.musicBtns.length - 1, j + (a === 'right' ? 1 : -1)))]); return true; }
+    if (a === 'back') { leaveMini(); return true; }
+    if (a === 'select') { focused.dispatchEvent(new CustomEvent('cdselect')); return true; }
+    return a === 'down' || a === 'up';
+  }
+  const i = mini.btns.indexOf(focused);
   if (pip && a === 'left' && i === 0) { leaveMini(); return true; } // Bild-in-Bild: links zurück in die Oberfläche
   if (a === 'left' || a === 'right') { setFocus(mini.btns[Math.max(0, Math.min(mini.btns.length - 1, i + (a === 'right' ? 1 : -1)))]); return true; }
   if ((a === 'up' && !pip) || a === 'back') { leaveMini(); return true; }
@@ -3157,9 +3361,10 @@ async function openMenu() {
         h('div', { class: 'stat' }, h('b', {}, st.temp != null ? `${Math.round(st.temp)} °C` : '–'), h('span', {}, 'Temperatur')),
         h('div', { class: 'stat' }, h('b', {}, bytes(memUsed)), h('span', {}, `von ${bytes(st.memory.total)} RAM`)),
         ...(disks.length ? disks.map(([name, usage]) => h('div', { class: 'stat' },
-          h('b', {}, usage.usedBytes != null && usage.totalBytes != null
-            ? `${bytes(usage.usedBytes)} von ${bytes(usage.totalBytes)} belegt` : 'Belegung unbekannt'),
-          h('span', {}, name, ['warning', 'critical'].includes(usage.state) ? ' · Platz wird knapp' : ''))) :
+          h('b', {}, usage.parts ? `${bytesDec(usage.freeBytes)} frei`
+            : usage.usedBytes != null && usage.totalBytes != null ? `${bytes(usage.usedBytes)} von ${bytes(usage.totalBytes)} belegt` : 'Belegung unbekannt'),
+          h('span', {}, usage.parts ? [name, ...usage.parts.map((p) => `${MEDIA_NAMES[p.dir.split('/').pop()] || p.dir.split('/').pop()} ${bytesDec(p.usedBytes)}`)].join(' · ') : name,
+            ['warning', 'critical'].includes(usage.state) ? ' · Platz wird knapp' : ''))) :
           (st.disks?.length ? st.disks : [{ mount: '/', ...st.disk }]).map((d) => h('div', { class: 'stat' },
           h('b', {}, d.free != null ? bytes(d.free) : '–'), h('span', {}, `frei auf ${d.mount} (${d.total ? Math.round((1 - d.free / d.total) * 100) : '–'} % belegt)`)))));
       const svcs = await cd.call('sys:services');
@@ -3276,7 +3481,47 @@ function volumeControl() {
   function step(dir) { queue(() => cd.call('sys:changeVolume', dir * 5)); }
   node.onAdjust = step;
   node.showVolume = show;
+  node.addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); wheelVolume(e); }, { passive: false });
   cd.call('sys:volume').then(show).catch(() => show(null));
+  return node;
+}
+
+/** Mausrad = Lautstärke (in 5-%-Schritten, höchstens alle 120 ms ein Schritt). */
+let wheelAt = 0;
+function wheelVolume(e) {
+  if (!e.deltaY || Date.now() - wheelAt < 120) return;
+  wheelAt = Date.now();
+  cd.call('sys:changeVolume', e.deltaY < 0 ? 5 : -5).catch(() => {});
+}
+
+/**
+ * Fortschrittsbalken zum Spulen: Klick/Ziehen mit der Maus springt an die Stelle, am Controller ←/→ = −10/+30 s
+ * (wie im Film). Der Balken zeigt während des Ziehens die Zielzeit.
+ */
+function seekBar(barEl, labelEl) {
+  const node = h('button', { class: 'seekbar focusable', title: 'Spulen' }, barEl);
+  let drag = null;
+  const posAt = (x) => {
+    const r = node.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (x - r.left) / r.width));
+  };
+  const preview = (frac) => {
+    const d = S.player?.duration || 0;
+    barEl.style.width = `${frac * 100}%`;
+    if (labelEl && d) labelEl.textContent = `${fmtDur(frac * d)} / ${fmtDur(d)}`;
+  };
+  node.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); drag = posAt(e.clientX); node.setPointerCapture?.(e.pointerId); preview(drag); });
+  node.addEventListener('pointermove', (e) => { if (drag != null) { drag = posAt(e.clientX); preview(drag); } });
+  node.addEventListener('pointerup', (e) => {
+    if (drag == null) return;
+    e.stopPropagation();
+    const frac = drag; drag = null;
+    const d = S.player?.duration || 0;
+    if (d) cd.call('player:seek', { to: Math.round(frac * d) }).catch(() => {});
+  });
+  node.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); });
+  node.onAdjust = (dir) => cd.call('player:seek', { by: dir > 0 ? 30 : -10 }).catch(() => {});
+  node.dragging = () => drag != null;
   return node;
 }
 
@@ -3494,6 +3739,7 @@ setInterval(() => { cd.call('app:heartbeat', { rafAge: Math.round(performance.no
   S.auth = st.auth;
   S.settings = st.settings;
   S.container = st.container === true;
+  S.nd = await cd.call('nd:status').catch(() => null);
   buildSectionBar();
   S.section = 'kino';
   markSection();

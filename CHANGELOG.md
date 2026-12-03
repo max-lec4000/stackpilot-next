@@ -2,6 +2,56 @@
 
 ## 0.5.0 – November 2026
 
+### Musik über Navidrome (Couchdeck 0.14.0)
+
+- „Wer hört?“: Musik-Profile am Fernseher, je Person ein Navidrome-Konto. Mit Profil läuft die
+  Musik über Navidrome, mit denselben Herzen, Hörzahlen und Playlists wie in der App am Handy.
+  Ohne Profil bleibt alles bei Jellyfin.
+- Neue Musik-Startseite mit Tagesmixen, Smart-Playlists je Person („Deine Lieblinge“,
+  „Meistgehört“, „Lange nicht gehört“, Jahrzehnte, Genres …), zuletzt gehört, neu, meistgehört,
+  Lieblingen, geteilten und eigenen Playlists sowie Suche und Künstlerseiten.
+- Radio ab Titel, Album oder Künstler (gleicher Stil, ähnliche Zeit, ähnliche Titel) – endlos.
+- „Läuft gerade“: Herz, Liedtext synchron mitlaufend (Navidrome, sonst LRCLIB), zur Playlist
+  hinzufügen oder neue anlegen, Schlaf-Timer für Musik.
+- Rückblick am Fernseher (Jahr/Monat) aus dem Hörprotokoll, Top-Songs als Playlist speichern.
+- Playlists für andere freigeben: ganze Ordner (z. B. Spotify-Export) oder einzelne Playlists
+  als eigene Kopie je Person, täglich abgeglichen. Ein Hintergrunddienst im Container erneuert
+  Mixe und Freigaben jeden Morgen.
+- Musik-Jam sucht mit Profil in Navidrome. Details: `apps/couchdeck/docs/musik-navidrome.md`.
+
+### Musik und Video im Wechsel (Couchdeck 0.13.0)
+
+- Zwei Player, nur einer hörbar: Musik läuft in einem eigenen Player ohne Bild. Startet ein
+  Film, eine Folge oder ein YouTube-Video, wird die Musik pausiert statt beendet – Titel,
+  Stelle, Warteschlange und Mischen bleiben. Umgekehrt pausiert Musik ein laufendes Video
+  (unter sway rutscht es dabei ins Bild-in-Bild).
+- Tauschen per ⏯: ⏯ in der Musik-Leiste spielt die Musik weiter und pausiert das Video, ⏯ am
+  Video tauscht zurück. Ein pausiertes Video startet nie von selbst.
+- Neue Einstellung „Pausierte Musik nach einem Video“: Fortsetzen anbieten (Standard), läuft
+  weiter oder bleibt pausiert. Gilt auch für einen Jam, der während des Videos wartete.
+- Jellyfin sieht immer nur die hörbare Wiedergabe; die pausierte wird mit ihrer Stelle als
+  beendet gemeldet (Weiterschauen stimmt).
+
+### Musik-Player und Fehlerbehebungen (Couchdeck 0.12.0)
+
+- „Läuft gerade“: Lautstärke direkt im Player (Regler, ←/→, Mausrad), Spulen über den
+  Fortschrittsbalken (Klicken/Ziehen; Controller ←/→ = −10/+30 s, auch in der Musik-Leiste),
+  die Warteschlange bleibt offen, wenn sie zuletzt offen war, und im Hintergrund liegt das
+  weichgezeichnete Albumcover (ohne Cover wie bisher).
+- „Jam starten“ aus dem Player: Freigabe wird direkt bei Jellyfin geprüft (auch Titel ohne
+  Album); nicht freigegebene Titel der Warteschlange werden übersprungen und gemeldet statt
+  den Start abzubrechen.
+- Freier Platz oben rechts: Ordner desselben Speicher-Pools werden nur einmal gezählt (vorher
+  z. B. 12,9 statt 7,1 TB); Anzeige in TB wie auf den Platten, im Menü mit Belegung je Bereich.
+
+### Musik-Mixe (Couchdeck 0.11.0)
+
+- Musikseite: „∞ Zufallsmix aus aller Musik“ (startet sofort, endlos gemischt) sowie
+  Reihen mit Stimmungen (aus den Genres abgeleitet), Genres und Playlists; jede Liste mit
+  „Abspielen“, „Gemischt abspielen“ und „Alle in die Warteschlange“.
+- Lied in die Warteschlange per Rechtsklick (Maus) oder X (Controller): „Als Nächstes“
+  oder „Ans Ende“ – auch in der Albumansicht; läuft nichts, startet es sofort.
+
 ### Couchdeck 0.10.2
 
 - Bild-in-Bild: das kleine Video war so groß wie das Video selbst (z. B. 1920×1080) und

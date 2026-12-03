@@ -88,6 +88,14 @@ den laufenden Titel an seiner aktuellen Stelle und hängt den Rest des Albums an
 Ein pausierter Titel bleibt pausiert. Für die Übernahme müssen alle verbleibenden
 Titel für den Jam freigegeben sein und in die Warteschlange passen.
 
+## Musik über Navidrome
+
+Ist eine Navidrome-Adresse eingetragen (`COUCHDECK_NAVIDROME_URL`), legst du unter **♪ Musik →
+👤 Musik-Profil einrichten** je Person ein Profil mit ihrem Navidrome-Konto an. Danach kommt die
+Musik aus Navidrome: Tagesmixe, Smart-Playlists, Radio, Herzen, Liedtexte, Schlaf-Timer, Rückblick
+und Playlist-Freigaben. Gewechselt wird oben auf der Musik-Seite („Wer hört?“). Details:
+`docs/musik-navidrome.md`.
+
 ## Musik-Jam
 
 Gäste bestimmen gemeinsam die Musik: **♪ Musik → 🎉 Musik-Jam → Jam starten**. Am Fernseher

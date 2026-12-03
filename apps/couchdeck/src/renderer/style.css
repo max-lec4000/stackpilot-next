@@ -791,3 +791,74 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .np-row.current .np-row-title { color: var(--accent); font-weight: 700; }
 .mini-info { cursor: pointer; }
 #mini.pip .mini-btn { width: auto; min-width: 2.6rem; padding: 0 0.8rem; white-space: nowrap; }
+
+/* Musik: Stimmungs-, Genre- und Playlist-Kacheln */
+.mix-card .mix-img { display: grid; place-items: center; aspect-ratio: 1; background: linear-gradient(in oklch 135deg, var(--accent), var(--accent-2)); }
+.mix-card .mix-icon { font-size: 3.2rem; color: rgba(255, 255, 255, 0.92); text-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.35); }
+.mix-card.mood-entspannt .mix-img { background: linear-gradient(135deg, #3a5a8c, #6f8fbf); }
+.mix-card.mood-party .mix-img { background: linear-gradient(135deg, #b0306a, #f06a3a); }
+.mix-card.mood-energie .mix-img { background: linear-gradient(135deg, #8c1d1d, #e0562b); }
+.mix-card.mood-fokus .mix-img { background: linear-gradient(135deg, #1f5f5b, #4aa39b); }
+.mix-card.mood-gute-laune .mix-img { background: linear-gradient(135deg, #d99a1e, #f2d05a); }
+.mix-card.mood-melancholisch .mix-img { background: linear-gradient(135deg, #3b3355, #6c5f93); }
+.chip.accent { background: var(--accent); color: var(--bg-deep, #000); }
+.actions.vertical { flex-direction: column; align-items: stretch; }
+
+/* Spulbalken und Lautstärke in „Läuft gerade“ */
+.np-prog { height: auto; background: none; overflow: visible; }
+.seekbar { display: block; width: 100%; height: 1.4rem; padding: 0.5rem 0; border: 0; background: none; cursor: pointer; position: relative; }
+.seekbar::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 0.4rem; transform: translateY(-50%); border-radius: 0.2rem; background: rgba(255, 255, 255, 0.15); }
+.seekbar > i { display: block; position: relative; height: 0.4rem; border-radius: 0.2rem; background: var(--accent); }
+.seekbar.focused::before, .seekbar:focus-visible::before { box-shadow: 0 0 0 2px var(--accent); }
+.np-volume { margin-top: 1.2rem; }
+.mini-prog { cursor: pointer; }
+
+/* „Läuft gerade“: Hintergrund aus dem Albumcover (weich, dunkel, ruhig – Text bleibt gut lesbar) */
+.now-playing .np-backdrop { position: absolute; inset: -8%; z-index: 0; background: center / cover no-repeat;
+  filter: blur(70px) saturate(1.35) brightness(0.55); transform: scale(1.1); opacity: 0; transition: opacity 0.9s ease; pointer-events: none; }
+.now-playing .np-backdrop.on { opacity: 1; }
+.now-playing .np-backdrop-shade { position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 0.9s ease;
+  background: radial-gradient(ellipse at 30% 40%, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.55) 75%), linear-gradient(to bottom, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.45)); }
+.now-playing.has-backdrop .np-backdrop-shade { opacity: 1; }
+.now-playing > .scroll { position: relative; z-index: 1; }
+
+/* Bild-in-Bild mit Musik: Musik-Zeile unter dem Video (D8) */
+.mini-music { display: grid; grid-template-columns: 3.4rem 1fr; grid-template-rows: auto auto; column-gap: 0.8rem; row-gap: 0.5rem;
+  padding-top: 0.7rem; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.mini-music[hidden] { display: none; }
+.mini-music .mini-cover { grid-row: 1; width: 3.4rem; height: 3.4rem; border-radius: 0.45rem; background: var(--panel) center / cover no-repeat; }
+.mini-music-info { min-width: 0; cursor: pointer; }
+.mini-music .mini-btns { grid-column: 1 / span 2; justify-content: center; }
+.mini-music.paused .mini-title { color: var(--muted); }
+#mini.pip.paused > .mini-info .mini-title { color: var(--muted); }
+
+/* ---------- Musik über Navidrome (music-nd.js) ---------- */
+.nd-card .mix-img { background-size: cover; background-position: center; }
+.nd-card.channel .mix-img { border-radius: 50%; }
+.np-side { min-width: 0; }
+.np-lyrics { max-height: calc(100vh - 12rem); overflow-y: auto; padding: 1rem 0.5rem 40vh; font-size: 1.6rem; line-height: 1.45; mask-image: linear-gradient(transparent, #000 8%, #000 80%, transparent); }
+.np-lyrics[hidden] { display: none; }
+.np-line { margin: 0 0 0.7rem; color: rgba(235, 238, 248, 0.45); transition: color 0.3s ease, transform 0.3s ease; transform-origin: left center; }
+.np-line.now { color: #fff; transform: scale(1.04); font-weight: 600; }
+.np-line.plain { color: rgba(235, 238, 248, 0.85); font-size: 1.3rem; }
+.np-lyrics-src { margin-top: 1.5rem; color: var(--muted); font-size: 0.95rem; }
+.form-intro { max-width: 60rem; margin: 0 0 1.2rem; }
+.dialog-list { max-height: 60vh; overflow-y: auto; }
+.list-head { margin: 1.5rem 0 0.5rem; }
+.share-row { display: flex; gap: 0.8rem; align-items: center; }
+.share-row .setting { flex: 1; }
+.setting.indent { margin-left: 2.5rem; }
+.rb-stats { display: flex; flex-wrap: wrap; gap: 1.2rem; margin: 0.5rem 0 1.2rem; }
+.rb-stat { background: var(--panel); border-radius: 1rem; padding: 1rem 1.4rem; min-width: 11rem; }
+.rb-num { font-size: 2.6rem; font-weight: 700; color: var(--accent); line-height: 1.1; }
+.rb-label { color: var(--muted); font-size: 1rem; }
+.rb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1.2rem; margin: 1.2rem 0; }
+.rb-card { background: var(--panel); border-radius: 1rem; padding: 1rem 1.4rem; outline: none; }
+.rb-card.focused { box-shadow: 0 0 0 0.2rem var(--accent); }
+.rb-card h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
+.rb-card ol { margin: 0; padding-left: 1.6rem; display: grid; gap: 0.3rem; }
+.rb-card li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-chart { display: flex; align-items: flex-end; gap: 0.25rem; height: 9rem; }
+.rb-bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.rb-bar i { display: block; width: 100%; min-height: 2px; border-radius: 0.3rem 0.3rem 0 0; background: var(--accent); opacity: 0.85; }
+.rb-bar span { font-size: 0.8rem; color: var(--muted); height: 1.1rem; }

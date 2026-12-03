@@ -75,6 +75,11 @@ if [ "${HOERPROTOKOLL_PORT:-4180}" != 0 ]; then
   keep env ELECTRON_RUN_AS_NODE=1 HOERPROTOKOLL_DIR="$HOME/hoerprotokoll" HOERPROTOKOLL_PORT="${HOERPROTOKOLL_PORT:-4180}" \
     /opt/couchdeck/electron/electron /opt/couchdeck/app/src/main/hoerprotokoll.js serve
 fi
+# Musik-Mixe (Navidrome): Smart-Playlists, Tagesmixe und Playlist-Freigaben täglich ab 5 Uhr für alle Musik-Profile.
+# Tut nichts, solange kein Profil eingerichtet ist. Aus mit COUCHDECK_MUSIK_MIXE=0
+if [ "${COUCHDECK_MUSIK_MIXE:-1}" != 0 ]; then
+  keep env ELECTRON_RUN_AS_NODE=1 /opt/couchdeck/electron/electron /opt/couchdeck/app/src/main/music-mixer.js serve
+fi
 
 stop() {
   log "App wird beendet – Couchdeck sauber beenden"

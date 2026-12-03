@@ -13,13 +13,16 @@ const config = require('./config');
 const { HlsTrimmer } = require('./hls');
 
 const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
-const SOCKET = path.join(runtimeDir, `couchdeck-mpv-${process.pid}.sock`);
+const socketPath = (role) => path.join(runtimeDir, `couchdeck-mpv-${process.pid}${role === 'music' ? '-musik' : ''}.sock`);
 const INPUT_CONF = path.join(__dirname, '..', '..', 'deploy', 'mpv-input.conf');
 const OSC_SCRIPT = path.join(__dirname, '..', '..', 'deploy', 'couchdeck_osc.lua');
 
 class Mpv extends EventEmitter {
-  constructor() {
+  /** role: 'video' (Fenster, Bedienleiste) oder 'music' (eigener Prozess ohne Fenster, nur Ton). */
+  constructor(role = 'video') {
     super();
+    this.role = role;
+    this.socket = socketPath(role);
     this.proc = null;
     this.sock = null;
     this.reqId = 0;
@@ -29,11 +32,11 @@ class Mpv extends EventEmitter {
 
   async start() {
     if (this.proc) return;
-    try { fs.unlinkSync(SOCKET); } catch { /* nicht vorhanden */ }
+    try { fs.unlinkSync(this.socket); } catch { /* nicht vorhanden */ }
     const p = config.get().player;
     const args = [
       '--idle=yes', '--force-window=no', '--keep-open=no',
-      `--input-ipc-server=${SOCKET}`,
+      `--input-ipc-server=${this.socket}`,
       '--fullscreen', '--quiet', '--msg-level=all=warn,ytdl_hook=warn', '--term-osd=no', '--term-status-msg=', '--osd-level=1', '--osd-bar=no', // keine zweite (weiße) Fortschrittsleiste
       `--hwdec=${p.hwdec}`, '--vo=gpu', '--ao=pipewire,pulse,alsa',
       '--cache=yes', '--demuxer-max-bytes=300MiB', '--demuxer-readahead-secs=30',
@@ -49,7 +52,10 @@ class Mpv extends EventEmitter {
       ...(p.extraArgs || []),
       // Ohne Bild (Fernseher aus, nur Musik-Jam): kein Videoausgang
       ...(this.headless ? ['--vo=null', '--force-window=no', '--no-fullscreen'] : []),
+      // Musik-Player: nie ein Fenster (eingebettete Cover nicht anzeigen), keine Bedienleiste
+      ...(this.role === 'music' ? ['--vid=no', '--vo=null', '--force-window=no', '--no-fullscreen', '--osc=no', '--wayland-app-id=couchdeck-musik', '--title=Couchdeck Musik'] : []),
     ];
+    if (this.role === 'music') { const i = args.indexOf(`--script=${OSC_SCRIPT}`); if (i >= 0) args.splice(i, 1); }
     // YouTube läuft je Datei über den Couchdeck-Weiterleiter (http-proxy); lokale Adressen nie.
     const env = { ...process.env, no_proxy: '127.0.0.1,localhost,::1', NO_PROXY: '127.0.0.1,localhost,::1' };
     this.proc = spawn('mpv', args, { stdio: ['ignore', 'pipe', 'pipe'], env });
@@ -71,7 +77,7 @@ class Mpv extends EventEmitter {
     for (let i = 0; i < 50; i++) {
       try {
         await new Promise((resolve, reject) => {
-          const s = net.createConnection(SOCKET);
+          const s = net.createConnection(this.socket);
           s.once('connect', () => { this.sock = s; resolve(); });
           s.once('error', reject);
         });
@@ -137,11 +143,14 @@ function shuffleList(list) {
 }
 
 class Player extends EventEmitter {
-  constructor(jf, yt = null) {
+  /** role: 'video' (Filme, Serien, YouTube) oder 'music' – zwei Player, von playback.js abgestimmt. */
+  constructor(jf, yt = null, { role = 'video' } = {}) {
     super();
     this.jf = jf;
     this.yt = yt;
-    this.mpv = new Mpv();
+    this.role = role;
+    this.held = false; // pausiert, weil der andere Player hörbar ist
+    this.mpv = new Mpv(role);
     this.mpv.on('log', (l) => this.emit('log', l));
     this.mpv.on('event', (e) => this.onEvent(e));
     this.mpv.on('exit', () => {
@@ -208,9 +217,11 @@ class Player extends EventEmitter {
   }
 
   async playResolved(resolved, startIndex, opts) {
+    await this.beforePlay?.(); // anderen Player gleich anhalten (playback.js), nicht erst nach dem Laden
     if (this.current || this.loading) await this.stop({ silent: true });
     this.order = null; // Reihenfolge vor dem Mischen
     this.radioIds = new Set(); // „offen gemischt“ angehängte Titel
+    this.radioSeed = opts?.radioSeed || null; // Radio ab Titel/Album/Künstler (Navidrome)
     this.queue = resolved;
     this.index = Math.min(startIndex, resolved.length - 1);
     try { await this.playCurrent(opts); }
@@ -280,9 +291,11 @@ class Player extends EventEmitter {
     if (ahead >= min || this.radioFilling) return 0;
     this.radioFilling = true;
     try {
-      const res = await this.jf.items({ recursive: true, includeItemTypes: 'Audio', sortBy: 'Random', limit: 25, enableImages: false });
       const have = new Set(this.queue.filter((x) => typeof x === 'string'));
-      const ids = (res.Items || []).map((it) => it.Id).filter((id) => id && !have.has(id));
+      // Navidrome: Radio ab Startpunkt (radioSeed) bzw. zufällig; Jellyfin: zufällig aus aller Musik
+      const fromSource = this.radioSource ? await this.radioSource({ seed: this.radioSeed || null, exclude: have, count: 25 }) : null;
+      const ids = (fromSource || ((await this.jf.items({ recursive: true, includeItemTypes: 'Audio', sortBy: 'Random', limit: 25, enableImages: false })).Items || [])
+        .map((it) => it.Id)).filter((id) => id && !have.has(id));
       this.radioIds ||= new Set();
       for (const id of ids) this.radioIds.add(id);
       this.queue.push(...ids);
@@ -342,6 +355,7 @@ class Player extends EventEmitter {
   }
 
   async expand(id) {
+    if (typeof id === 'string' && id.startsWith('nd-')) return [id]; // Navidrome-Titel
     const item = await this.jf.item(id);
     if (['Series', 'Season', 'BoxSet', 'Folder', 'MusicAlbum', 'Playlist'].includes(item.Type)) {
       const res = await this.jf.items({
@@ -356,6 +370,7 @@ class Player extends EventEmitter {
   /** YouTube-Videos abspielen (Liste aus Suche, Kanal oder Playlist). */
   async playYouTube(entries, startIndex = 0) {
     if (!entries?.length) return;
+    await this.beforePlay?.();
     if (this.current) await this.stop({ silent: true });
     this.queue = entries.map((e) => ({ yt: true, ...e }));
     this.index = Math.min(startIndex, this.queue.length - 1);
@@ -444,12 +459,14 @@ class Player extends EventEmitter {
 
   async playCurrent(opts = {}) {
     const gen = this.loadGen = (this.loadGen || 0) + 1;
+    this.held = false;
     const id = this.queue[this.index];
     this.setLoading(true, id && typeof id === 'object' ? id.title : '');
     if (this.mpvTainted) await this.restartMpv('vorige YouTube-Wiedergabe hing').catch(() => {});
     await this.ensureMpv();
     // startAt: Startstelle (z. B. vom Handy übernommen, das gerade bei 3:20 war)
     if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
+    if (typeof id === 'string' && id.startsWith('nd-')) return this.playNdCurrent(id, opts, gen);
     const item = await this.jf.item(id);
     const resumeTicks = opts.startTicks ?? (item.UserData?.PlaybackPositionTicks || 0);
     const info = await this.jf.playbackInfo(id, {
@@ -504,6 +521,36 @@ class Player extends EventEmitter {
     this.emit('started', this.publicState());
   }
 
+  /**
+   * Navidrome-Titel abspielen (Musik-Player mit Profil): Stream direkt von Navidrome, Wiedergabe dort
+   * melden (zählt für das Profil und geht über ListenBrainz ins Hörprotokoll).
+   */
+  async playNdCurrent(id, opts = {}, gen = this.loadGen) {
+    const nd = this.navidrome?.();
+    if (!nd) throw new Error('Navidrome ist nicht eingerichtet.');
+    const meta = (await this.trackMeta?.(id).catch(() => null)) || await nd.song(id);
+    if (gen !== this.loadGen) return;
+    if (!meta?.id) throw new Error('Titel in Navidrome nicht gefunden.');
+    const startS = opts.startTicks ? opts.startTicks / TICKS : 0;
+    this.current = {
+      nd: true, ndClient: nd, meta,
+      item: { Id: id, Name: meta.title, Type: 'Audio', MediaType: 'Audio', AlbumId: meta.albumId, Album: meta.album, Artists: meta.artist ? [meta.artist] : [], cover: meta.cover, artist: meta.artist },
+      info: null, audioMap: new Map(), subMap: new Map(), segments: [],
+      audioIndex: null, subtitleIndex: -1, started: false, skippedSegments: new Set(), endReason: null,
+    };
+    this.state.pos = startS;
+    this.state.duration = meta.duration || 0;
+    const t = meta.artist ? `${meta.artist} · ${meta.title}` : meta.title;
+    const opt = [`force-media-title=%${Buffer.byteLength(t)}%${t}`, 'vid=no'].join(',') + (startS > 0 ? `,start=${startS.toFixed(2)}` : '');
+    const url = nd.streamUrl(id);
+    await this.mpv.set('http-header-fields', []).catch(() => {});
+    await this.mpv.command('loadfile', url, 'replace', -1, opt).catch(async () => this.mpv.command('loadfile', url, 'replace', opt));
+    await this.mpv.set('volume', 100).catch(() => {});
+    await this.mpv.set('mute', false).catch(() => {});
+    await this.mpv.set('pause', false).catch(() => {});
+    this.emit('started', this.publicState());
+  }
+
   title(item) {
     if (item.Type === 'YouTube') return item.channel ? `${item.channel} · ${item.Name}` : item.Name;
     if (item.Type === 'Episode') {
@@ -522,6 +569,30 @@ class Player extends EventEmitter {
   }
 
   pauseToggle() { return this.mpv.command('cycle', 'pause').catch(() => {}); }
+
+  /**
+   * Pausieren, weil der andere Player hörbar wird. Bleibt geladen; Jellyfin bekommt „beendet“ mit der
+   * Stelle (Weiterschauen stimmt, nur eine Wiedergabe je Gerät). Weiter geht es mit ⏯ (siehe release).
+   */
+  async hold() {
+    if (!this.current) return;
+    const wasHeld = this.held;
+    this.held = true;
+    await this.setPause(true);
+    if (wasHeld) return;
+    clearInterval(this.progressTimer);
+    if (this.current?.started) await this.report('stopped');
+  }
+
+  /** Weiter nach hold(): wieder als laufende Wiedergabe melden. */
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    if (!this.current?.started) return;
+    this.report('start');
+    clearInterval(this.progressTimer);
+    this.progressTimer = setInterval(() => this.report('progress'), 10000);
+  }
   setPause(p) { return this.mpv.set('pause', p).catch(() => {}); }
   // Spulen ohne mpv-eigene Fortschrittsanzeige – stattdessen kurz die Couchdeck-Leiste zeigen
   /** Relativ spulen; fast = Sprung zum nächsten Schlüsselbild (deutlich schneller als framegenau). */
@@ -824,7 +895,11 @@ class Player extends EventEmitter {
           }
           break;
         case 'idle-active': this.state.idle = !!v; break;
-        case 'pause': this.state.paused = !!v; if (this.current?.started) this.report('progress'); break;
+        case 'pause':
+          this.state.paused = !!v;
+          if (!v && this.held) this.release();
+          else if (this.current?.started && !this.held) this.report('progress');
+          break;
         case 'duration': this.state.duration = this.current?.fullDuration || v || 0; break;
         case 'volume': this.state.volume = v ?? 100; break;
         case 'mute': this.state.mute = !!v; break;
@@ -990,7 +1065,8 @@ class Player extends EventEmitter {
     this.clearYtTimers(cur);
     // YouTube mit Hängern/Abbruch beim Laden/Neuladen: vor dem nächsten Video mpv frisch starten
     if (cur.yt && (reason === 'error' || this.loading || cur.reloading || cur.recoveries || cur.didReload)) this.mpvTainted = true;
-    await this.report('stopped');
+    if (!this.held) await this.report('stopped'); // gehalten: schon als beendet gemeldet
+    this.held = false;
     this.current = null;
     this.setLoading(false);
     this.mpv.set('force-window', 'no').catch(() => {});
@@ -1032,6 +1108,19 @@ class Player extends EventEmitter {
 
   report(kind) {
     if (!this.current) return Promise.resolve();
+    if (this.current.nd) {
+      // Navidrome: „läuft gerade“ beim Start, „gehört“ ab der Hälfte bzw. 4 Minuten (wie Last.fm/ListenBrainz)
+      const c = this.current;
+      if (kind === 'start') return c.ndClient.scrobble(c.item.Id, false).catch(() => {});
+      if (kind === 'stopped' && !c.ndSubmitted) {
+        const heard = this.state.pos || 0; const dur = this.state.duration || c.meta?.duration || 0;
+        if (heard >= 240 || (dur && heard >= dur * 0.5)) {
+          c.ndSubmitted = true;
+          return c.ndClient.scrobble(c.item.Id, true, Date.now() - Math.round(heard * 1000)).catch(() => {});
+        }
+      }
+      return Promise.resolve();
+    }
     if (this.current.yt) {
       // YouTube: nichts an Jellyfin melden, aber Position für "Weiterschauen" merken
       if (kind !== 'start' && this.current.started) this.yt.saveProgress(this.current.entry, this.state.pos, this.state.duration);
@@ -1050,6 +1139,12 @@ class Player extends EventEmitter {
       title: c ? this.title(c.item) : null,
       audio: !!c && (c.item.MediaType === 'Audio' || c.item.Type === 'Audio'),
       itemId: c?.item.Id || null,
+      albumId: c?.item.AlbumId || null,
+      cover: c?.item.cover || null, // Navidrome-Cover-ID (cdcover://)
+      artist: c?.item.artist || (c?.item.Artists || []).join(', ') || null,
+      source: c ? (c.nd ? 'navidrome' : c.yt ? 'youtube' : 'jellyfin') : null,
+      role: this.role,
+      held: this.held,
       ...this.state,
     };
   }

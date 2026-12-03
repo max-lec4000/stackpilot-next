@@ -18,7 +18,18 @@ const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
 const { Remote } = require('./remote');
 const { JamHost } = require('./jam-host');
-const { JellyfinMusic, jfAlbum } = require('./music-source');
+const { JellyfinMusic } = require('./music-source');
+const { MusicMixes } = require('./music-mixes');
+const { Playback } = require('./playback');
+const { MusicProfiles } = require('./music-profiles');
+const { NavidromeMusic } = require('./music-nd');
+const { isNd } = require('./navidrome');
+const musicMixer = require('./music-mixer');
+const rueckblick = require('./rueckblick');
+const { lrclib } = require('./lyrics');
+
+// Navidrome-Cover in der Oberfläche: cdcover://nd/<Cover-ID>?s=300 (Zugangsdaten bleiben im Hauptprozess)
+require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'cdcover', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const windowed = process.argv.includes('--windowed');
 // Ohne Bild (Fernseher aus): nur Musik-Jam, Fernsteuerung und Jellyfin – kein Fenster, kein Controller.
@@ -37,13 +48,46 @@ const discovery = new Discovery({
   watched: () => new Set(Object.keys(yt.settings.watched || {})),
   log: (...a) => log(...a),
 });
+// Zwei Player, nur einer hörbar: `player` für Bild (Filme, Serien, YouTube, Cast), `musicPlayer` für Musik.
+// Startet einer, pausiert der andere und bleibt geladen (playback.js).
 const player = new Player(jf, yt);
+const musicPlayer = new Player(jf, null, { role: 'music' });
+const playback = new Playback({ video: player, music: musicPlayer, jf, settings: () => config.get().music, log: (...a) => log(...a) });
+const bothPlayers = [player, musicPlayer];
 const pads = new Gamepads();
 const seerr = new Seerr(jf);
 let win = null;
+// Musik über Navidrome: „Wer hört?“ – je Profil ein Navidrome-Nutzer (Herzen, Zähler, Mixe gehören ihm).
+// Ohne Navidrome-Profil läuft Musik wie bisher über Jellyfin.
+const profiles = new MusicProfiles({ config, log: (...a) => log(...a) });
+const ndMusic = new NavidromeMusic(profiles, { log: (...a) => log(...a) });
+musicPlayer.navidrome = () => profiles.client();
+musicPlayer.trackMeta = (id) => ndMusic.tracks([id]).then((r) => r[0]);
+// Radio: mit Profil ab Startpunkt über Navidrome, sonst zufällig aus Jellyfin (null = nicht zuständig)
+musicPlayer.radioSource = async ({ seed, exclude, count }) => (profiles.enabled ? (await ndMusic.radio(seed, { count, exclude })).map((t) => t.id) : null);
+// Jam-Quelle: Suche/Neues aus der aktiven Quelle, einzelne IDs immer bei ihrer Herkunft (nd-… = Navidrome)
+const jfJamMusic = new JellyfinMusic(jf, { libraries: () => config.get().jam?.libraries || [] });
+const JF_COVER = /^[0-9a-f]{32}$/i;
+const jamSource = {
+  get name() { return profiles.enabled ? ndMusic.name : jfJamMusic.name; },
+  search: (term) => (profiles.enabled ? ndMusic : jfJamMusic).search(term),
+  recentAlbums: () => (profiles.enabled ? ndMusic : jfJamMusic).recentAlbums(),
+  album: (id) => (isNd(id) ? ndMusic : jfJamMusic).album(id),
+  artist: (id) => (isNd(id) ? ndMusic : jfJamMusic).artist(id),
+  cover: (id, size) => (JF_COVER.test(String(id)) ? jfJamMusic : ndMusic).cover(id, size),
+  async allowedTracks(ids, opts) {
+    const ndIds = ids.filter(isNd); const jfIds = ids.filter((x) => !isNd(x));
+    const [a, b] = await Promise.all([ndIds.length ? ndMusic.allowedTracks(ndIds, opts) : [], jfIds.length ? jfJamMusic.allowedTracks(jfIds, opts) : []]);
+    const found = new Map([...ndIds.map((id, i) => [id, a[i]]), ...jfIds.map((id, i) => [id, b[i]])]);
+    return ids.map((id) => found.get(id) || null);
+  },
+};
 // Musik-Jam: Gäste hängen über eine Webseite Songs an (läuft nur, solange ein Jam aktiv ist)
-const jam = new JamHost({ jf, player, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json') });
+const jam = new JamHost({ jf, player: musicPlayer, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json'),
+  source: jamSource, otherActive: () => player.active && !player.state.paused }); // läuft ein Video hörbar, wartet der Jam
 const music = new JellyfinMusic(jf);
+const mixes = new MusicMixes(jf);
+const validIds = (ids) => Array.isArray(ids) && ids.length > 0 && ids.length <= 2000 && ids.every((x) => typeof x === 'string' && /^(nd-[A-Za-z0-9]{1,60}|[0-9a-f-]{8,64})$/i.test(x));
 // Bild-in-Bild (nur unter sway): mpv klein in der rechten Spalte, Oberfläche rückt nach links
 const pip = new Pip({ log: (...a) => log(...a) });
 function publishPip() { send('pip', pip.state()); }
@@ -62,7 +106,7 @@ const cast = new CastReceiver({
   lanAddresses: () => [guestAddresses().lan].filter(Boolean),
   log: (...a) => log(...a),
 });
-if (headless) player.mpv.headless = true;
+if (headless) { player.mpv.headless = true; musicPlayer.mpv.headless = true; }
 
 /** Merker „Couchdeck ausschalten“ (gleiche Regel wie in bash_profile). */
 function offFlagPath() {
@@ -147,7 +191,7 @@ function orphanInput(action) {
 
 pads.on('action', (action) => {
   if (!player.active && !player.loading && player.state.idle === false) { orphanInput(action); return; }
-  if (player.loading) { send('input', action.replace(/^stick-/, '')); return; } // Ladeanzeige: B bricht ab
+  if (player.loading || (musicPlayer.loading && !player.active)) { send('input', action.replace(/^stick-/, '')); return; } // Ladeanzeige: B bricht ab
   if (player.active && !audioOnly() && !pip.active) {
     if (action === 'select') { aHold.down = true; aHold.seeked = false; return; }
     player.osc('input', action); // Bedienleiste entscheidet (Menü offen?) und schickt sonst "pad" zurück
@@ -297,20 +341,42 @@ player.on('mpv-key', (k, args = []) => {
 
 // ---------- Player-Ereignisse ----------
 
-player.on('state', (s) => { send('player-state', s); cast.onPlayerState(s); });
-player.on('queue', () => send('player-queue', player.queueInfo()));
-player.on('started', (s) => {
-  send('player-queue', player.queueInfo());
-  if (player.ownsMusic() && player.musicMode().repeat === 'radio') player.fillRadio().catch(() => {});
-  // Neue Wiedergabe gestartet: wieder im Vollbild
+function publishPlayback() { send('player-state', playback.publicState()); }
+player.on('state', (s) => { publishPlayback(); cast.onPlayerState(s); });
+musicPlayer.on('state', publishPlayback);
+musicPlayer.on('queue', () => send('player-queue', musicPlayer.queueInfo()));
+player.on('started', () => {
+  // Neues Video gestartet: wieder im Vollbild
   if (pip.active) togglePip(false);
-  send('player-state', s);
+  publishPlayback();
   system.getVolume().then(publishVolume).catch(() => {});
   player.applySound(sound.activeProfile());
   publishSound();
   applyDelay().catch(() => {});
   player.osc('sleep', sleepLabel());
 });
+musicPlayer.on('started', () => {
+  send('player-queue', musicPlayer.queueInfo());
+  if (musicPlayer.ownsMusic() && musicPlayer.musicMode().repeat === 'radio') musicPlayer.fillRadio().catch(() => {});
+  publishPlayback();
+  system.getVolume().then(publishVolume).catch(() => {});
+  musicPlayer.applySound(sound.activeProfile());
+  applyDelay().catch(() => {});
+});
+// Musik übernimmt, während ein Video im Vollbild steht: Video pausiert ins Bild-in-Bild
+// (unter cage gibt es kein Bild-in-Bild – dann endet das Video, Jellyfin merkt die Stelle)
+playback.on('held', async ({ role, by }) => {
+  publishPlayback();
+  if (role !== 'video' || by !== 'music' || pip.active || !player.active) return;
+  if (pip.available) await togglePip(true);
+  else { await player.stop().catch(() => {}); toast('Video beendet – die Stelle ist gemerkt.'); }
+});
+playback.on('offer', ({ role, title }) => {
+  publishPlayback();
+  if (role === 'music') toast(`Musik pausiert${title ? `: „${title}“` : ''} – ⏯ in der Leiste setzt sie fort`);
+  else toast(`${title ? `„${title}“` : 'Das Video'} ist pausiert – mit ⏯ am Video geht es weiter`);
+});
+playback.on('video-ended', ({ mode }) => jam.afterVideo(mode));
 
 // ---------- Ton-Versatz je Ausgang (Lippensynchronität) ----------
 
@@ -322,7 +388,7 @@ async function currentSinkName() {
 async function applyDelay() {
   const sink = await currentSinkName();
   const d = config.get().audio.delays?.[sink] || 0;
-  await player.setAudioDelay(d);
+  await Promise.all(bothPlayers.map((p) => p.setAudioDelay(d)));
   return d;
 }
 
@@ -332,42 +398,52 @@ async function changeDelay(step) {
   const d = Math.max(-5, Math.min(5, Math.round(((delays[sink] || 0) + step) * 100) / 100));
   delays[sink] = d;
   config.update({ audio: { delays } });
-  await player.setAudioDelay(d);
+  await Promise.all(bothPlayers.map((p) => p.setAudioDelay(d)));
   player.osd(`Ton-Versatz ${d > 0 ? '+' : ''}${d.toFixed(2)} s ${d > 0 ? '(Ton später)' : d < 0 ? '(Ton früher)' : ''}`);
 }
 
 // ---------- Schlaf-Timer ----------
 
 const SLEEP_STEPS = [0, 15, 30, 60, 90, 'end'];
-let sleep = { step: 0, timer: null, until: 0 };
+let sleep = { step: 0, timer: null, until: 0, music: false };
 
 function sleepLabel() {
   const v = SLEEP_STEPS[sleep.step];
   if (!v) return 'Aus';
-  if (v === 'end') return 'Ende der Folge';
+  if (v === 'end') return sleep.music ? 'Ende des Titels' : 'Ende der Folge';
   return `${Math.max(1, Math.round((sleep.until - Date.now()) / 60000))} min`;
 }
+const sleepState = () => ({ on: sleep.step > 0, label: sleepLabel(), music: sleep.music });
 
-function cycleSleep() {
+/** Schlaf-Timer weiterschalten: Aus → 15 → 30 → 60 → 90 min → Ende der Folge/des Titels (music: aus der Musik-Ansicht). */
+function cycleSleep({ music = false } = {}) {
   clearTimeout(sleep.timer);
   sleep.step = (sleep.step + 1) % SLEEP_STEPS.length;
+  sleep.music = music;
   const v = SLEEP_STEPS[sleep.step];
-  if (player.current) player.current.stopAfter = v === 'end';
+  for (const p of bothPlayers) if (p.current) p.current.stopAfter = v === 'end' && p === (music ? musicPlayer : player);
   if (typeof v === 'number' && v > 0) {
     sleep.until = Date.now() + v * 60000;
     sleep.timer = setTimeout(() => {
       log('Schlaf-Timer abgelaufen');
       sleep.step = 0;
-      player.stop();
+      send('sleep', sleepState());
+      playback.stopAll();
     }, v * 60000);
   }
-  player.osc('sleep', sleepLabel());
-  player.osd(v ? `Schlaf-Timer: ${sleepLabel()}` : 'Schlaf-Timer aus');
+  if (!music) {
+    player.osc('sleep', sleepLabel());
+    player.osd(v ? `Schlaf-Timer: ${sleepLabel()}` : 'Schlaf-Timer aus');
+  }
+  send('sleep', sleepState());
+  return sleepState();
 }
 player.on('ended', (ev) => { cast.onPlayerEnded(ev).catch(() => {}); if (pip.active) { pip.reset(); player.osc('pip', 'no'); publishPip(); } });
-player.on('ended', () => {
-  if (SLEEP_STEPS[sleep.step] === 'end') { sleep.step = 0; } send('player-state', player.publicState()); send('refresh'); if (win) win.focus(); });
-player.on('error', (msg) => toast(msg, 'error'));
+for (const p of bothPlayers) {
+  p.on('ended', () => {
+    if (SLEEP_STEPS[sleep.step] === 'end' && sleep.music === (p === musicPlayer)) { sleep.step = 0; send('sleep', sleepState()); } publishPlayback(); send('refresh'); if (win) win.focus(); });
+  p.on('error', (msg) => toast(msg, 'error'));
+}
 player.on('youtube-bot-check', (id, entry) => {
   ytBlocked = entry ? { entry, at: Date.now() } : null;
   send('youtube-bot-check', { id, signedIn: yt.signedIn, vpn: yt.vpnStatus() });
@@ -384,7 +460,7 @@ ytLogin.on('done', ({ loggedIn }) => {
   ytBlocked = null;
   if (pending) player.playYouTube([pending], 0).catch((e) => toast('YouTube: ' + e.message, 'error'));
 });
-player.on('loading', (l) => send('player-loading', l));
+for (const p of bothPlayers) p.on('loading', (l) => send('player-loading', l));
 jam.on('changed', () => {
   send('jam', jam.status());
   remote.poke();
@@ -395,7 +471,9 @@ let headlessQuit = null;
 jam.on('volume', (v) => publishVolume(v));
 jam.on('notice', (msg) => toast(msg));
 player.on('notice', (msg) => { toast(msg); player.osd(msg, 4000); });
+musicPlayer.on('notice', (msg) => toast(msg));
 player.on('log', (l) => { if (l) log('mpv:', l); });
+musicPlayer.on('log', (l) => { if (l) log('mpv (Musik):', l); });
 
 // ---------- Fernsteuerung von anderen Jellyfin-Geräten ----------
 
@@ -409,17 +487,18 @@ jf.on('remote-play', async (d) => {
       subtitleIndex: d.SubtitleStreamIndex ?? undefined,
       mediaSourceId: d.MediaSourceId || undefined,
     };
-    if (d.PlayCommand === 'PlayNext' || d.PlayCommand === 'PlayLast') {
-      await player.enqueue(d.ItemIds, d.PlayCommand === 'PlayNext');
+    if ((d.PlayCommand === 'PlayNext' || d.PlayCommand === 'PlayLast') && (musicPlayer.active || player.active)) {
+      await (musicPlayer.active ? musicPlayer : player).enqueue(d.ItemIds, d.PlayCommand === 'PlayNext');
     } else {
       if (d.PlayCommand === 'PlayShuffle') d.ItemIds = [...d.ItemIds].sort(() => Math.random() - 0.5);
       toast('Wiedergabe wird gestartet …');
-      await player.playItems(d.ItemIds, opts);
+      await playback.playItems(d.ItemIds, opts);
     }
   } catch (e) { toast('Fernstart fehlgeschlagen: ' + e.message, 'error'); }
 });
 
 jf.on('remote-playstate', (d) => {
+  const player = playback.frontPlayer; // gilt für den hörbaren Player
   switch (d.Command) {
     case 'Stop': player.stop(); break;
     case 'Pause': player.setPause(true); break;
@@ -438,7 +517,7 @@ jf.on('remote-command', (d) => {
   const a = d.Arguments || {};
   const nav = { MoveUp: 'up', MoveDown: 'down', MoveLeft: 'left', MoveRight: 'right', Select: 'select', Back: 'back', GoHome: 'home' };
   if (nav[d.Name]) {
-    if (player.active) handlePlayerInput(nav[d.Name]); else send('input', nav[d.Name]);
+    if (player.active && !pip.active) handlePlayerInput(nav[d.Name]); else send('input', nav[d.Name]);
     return;
   }
   switch (d.Name) {
@@ -506,17 +585,20 @@ async function applyStartVolumeOnce(sinkName) {
   } catch { /* Ausgang weg */ }
 }
 
+/** Klangprofil an beide Player (nur wo etwas läuft). */
+function applySoundAll(profile) { for (const p of bothPlayers) if (p.active) p.applySound(profile); }
+
 const handlers = {
   'app:state': () => ({
     auth: jf.authState(),
     deviceName: config.get().deviceName,
     server: config.get().jellyfinUrl,
-    player: player.publicState(),
+    player: playback.publicState(),
     socket: jf.ws?.readyState === 1,
     pads: pads.connectedNames(),
     // Als App auf dem NAS (Container): kein Ein/Aus des Servers, kein Bluetooth vom Host
     container: CONTAINER,
-    settings: { player: config.get().player, audio: config.get().audio, ui: config.get().ui,
+    settings: { player: config.get().player, audio: config.get().audio, ui: config.get().ui, music: config.get().music,
       youtube: { maxHeight: yt.settings.maxHeight, sponsorAuto: yt.settings.sponsorAuto } },
   }),
   'jf:publicInfo': () => jf.publicInfo(),
@@ -551,36 +633,151 @@ const handlers = {
   'jam:pick': async term => {
     if (!jam.active) throw new Error('Der Jam ist vorbei.');
     if (term) return jam.source.search(term);
-    const albums = await jam.source.perView(parentId => jf.items({ parentId, recursive: true,
-      includeItemTypes: 'MusicAlbum', sortBy: 'DateCreated', sortOrder: 'Descending', limit: 24 })
-      .then(result => result.Items.map(jfAlbum)));
-    return { albums, tracks: [] };
+    return { albums: await jam.source.recentAlbums(), tracks: [] };
   },
-  'music:album': ({ albumId, forJam }) => (forJam ? jam.source : music).album(albumId),
+  'music:album': ({ albumId, forJam }) => (forJam ? jam.source : isNd(albumId) ? ndMusic : music).album(albumId),
   'music:play': async ({ albumId, trackId }) => {
-    const { tracks } = await music.album(albumId);
+    const { tracks } = await (isNd(albumId) ? ndMusic : music).album(albumId);
     if (jam.active || jam.opening) throw new Error('Bitte den Titel im Jam auswählen.');
     if (!tracks.length) throw new Error('Dieses Album enthält keine verfügbaren Titel.');
-    const shuffle = player.musicMode().shuffle;
+    const shuffle = musicPlayer.musicMode().shuffle;
     // „Album abspielen“ bei Mischen: mit einem zufälligen Titel beginnen
     const index = trackId == null ? (shuffle ? Math.floor(Math.random() * tracks.length) : 0) : tracks.findIndex(t => t.id === trackId);
     if (index < 0) throw new Error('Der gewählte Titel ist nicht mehr verfügbar.');
-    await player.playResolved(tracks.map(t => t.id), index, { startTicks: 0 });
-    if (shuffle) player.setShuffle(true);
+    await musicPlayer.playResolved(tracks.map(t => t.id), index, { startTicks: 0 });
+    if (shuffle) musicPlayer.setShuffle(true);
   },
+  // Mixe: Stimmungen, Genres, Playlists, Zufallsmix aus aller Musik
+  'music:mixes': () => mixes.overview(),
+  'music:mix-tracks': (a) => mixes.tracks(a || {}),
+  'music:play-ids': async ({ ids, index = 0, shuffle = false } = {}) => {
+    if (jam.active || jam.opening) throw new Error('Bitte die Musik im Jam auswählen.');
+    if (!validIds(ids)) throw new Error('Keine abspielbaren Titel.');
+    const start = shuffle ? Math.floor(Math.random() * ids.length) : Math.max(0, Math.min(ids.length - 1, Number(index) || 0));
+    await musicPlayer.playResolved(ids, start, { startTicks: 0 });
+    if (shuffle !== musicPlayer.musicMode().shuffle || shuffle) musicPlayer.setShuffle(!!shuffle);
+  },
+  'music:random-all': async () => {
+    if (jam.active || jam.opening) throw new Error('Bitte die Musik im Jam auswählen.');
+    const ids = profiles.enabled ? (await ndMusic.randomAll(100)).map((t) => t.id) : (await mixes.tracks({ kind: 'all' })).map((t) => t.Id);
+    if (!ids.length) throw new Error('Keine Musik gefunden.');
+    await musicPlayer.playResolved(ids, 0, { startTicks: 0 });
+    musicPlayer.setShuffle(false);
+    musicPlayer.setRepeat('radio'); // endlos weiter, immer neue Zufallstitel
+  },
+  // Lied in die Warteschlange (Rechtsklick / X): läuft nichts, startet es sofort
+  'music:enqueue': async ({ ids, next = false } = {}) => {
+    if (jam.active || jam.opening) throw new Error('Im Jam: über „Musik auswählen“ wünschen.');
+    if (!validIds(ids)) throw new Error('Keine abspielbaren Titel.');
+    if (musicPlayer.active && !musicPlayer.ownsMusic()) throw new Error('Erst die laufende Wiedergabe beenden.');
+    if (!musicPlayer.active) { await musicPlayer.playResolved(ids, 0, { startTicks: 0 }); return { started: true }; }
+    musicPlayer.enqueue(ids, next === true);
+    return { queued: true, next: next === true };
+  },
+  // ---------- Musik über Navidrome: Profile, Stöbern, Herzen, Liedtexte, Playlists, Radio, Rückblick ----------
+  'nd:status': () => ndStatus(),
+  'nd:profile-add': async ({ name, user, password } = {}) => {
+    await profiles.add({ name, user, password });
+    publishNd();
+    runMixes().catch(() => {}); // Smart-Playlists und Tagesmixe für das neue Profil gleich anlegen
+    return ndStatus();
+  },
+  'nd:profile-remove': (id) => { profiles.remove(String(id)); publishNd(); return ndStatus(); },
+  'nd:profile-active': (id) => {
+    profiles.setActive(String(id));
+    ndMusic.meta.clear(); // Herzen/Zähler gehören dem Profil
+    lyricsCache.clear();
+    publishNd();
+    return ndStatus();
+  },
+  'nd:settings': ({ dailyMixes, lyricsOnline } = {}) => {
+    if (typeof dailyMixes === 'boolean') config.update({ navidrome: { dailyMixes } });
+    if (typeof lyricsOnline === 'boolean') config.update({ music: { lyricsOnline } });
+    return ndStatus();
+  },
+  'nd:home': () => ndMusic.home(),
+  'nd:album': (id) => ndMusic.album(ndId(id)),
+  'nd:artist': (id) => ndMusic.artist(ndId(id)),
+  'nd:artists': () => ndMusic.artists(),
+  'nd:search': (term) => ndMusic.search(term),
+  'nd:list-tracks': ({ kind, id } = {}) => ndMusic.listTracks({ kind: String(kind), id: kind === 'genre' ? String(id || '').slice(0, 80) : id == null ? null : ndId(id) }),
+  'nd:star': async ({ id, on = true } = {}) => {
+    await ndMusic.nd.star(ndId(id), on !== false);
+    const t = ndMusic.meta.get(id);
+    if (t) t.starred = on !== false;
+    return { starred: on !== false };
+  },
+  'nd:starred': async (id) => {
+    const [t] = await ndMusic.tracks([ndId(id)]);
+    return { starred: !!t?.starred };
+  },
+  'nd:lyrics': (id) => lyricsFor(String(id || '')),
+  'nd:playlists-own': async () => {
+    const me = (profiles.active()?.user || '').toLowerCase();
+    return (await ndMusic.nd.playlists()).filter((p) => !p.readonly && p.owner.toLowerCase() === me && !/^couchdeck:(daily|smart|share)/.test(p.comment));
+  },
+  'nd:playlist-add': async ({ playlistId, ids } = {}) => {
+    if (!validIds(ids) || !ids.every(isNd)) throw new Error('Keine Navidrome-Titel.');
+    await ndMusic.nd.addToPlaylist(ndId(playlistId), ids);
+    return { added: ids.length };
+  },
+  'nd:playlist-create': async ({ name, ids = [] } = {}) => {
+    const title = String(name || '').trim().slice(0, 80);
+    if (!title) throw new Error('Bitte einen Namen eingeben.');
+    if (ids.length && (!validIds(ids) || !ids.every(isNd))) throw new Error('Keine Navidrome-Titel.');
+    return ndMusic.nd.createPlaylist(title, ids);
+  },
+  'nd:radio': ({ kind, id } = {}) => startRadio(kind, id),
+  'nd:mixes-run': () => runMixes(),
+  'nd:shares': async () => {
+    const admin = profiles.adminClient();
+    if (!admin) throw new Error('Freigaben brauchen ein Musik-Profil mit Navidrome-Adminrechten.');
+    return musicMixer.shareOverview(admin, config.get().navidrome?.shares || {});
+  },
+  'nd:shares-set': async ({ userId, folders = [], playlists = [] } = {}) => {
+    const admin = profiles.adminClient();
+    if (!admin) throw new Error('Freigaben brauchen ein Musik-Profil mit Navidrome-Adminrechten.');
+    if (!isNd(userId) || !Array.isArray(folders) || !Array.isArray(playlists)) throw new Error('Ungültige Freigabe.');
+    const share = { folders: folders.map(String).slice(0, 200), playlists: playlists.filter(isNd).slice(0, 2000) };
+    config.update({ navidrome: { shares: { [userId]: share } } });
+    return musicMixer.syncShares(admin, config.get().navidrome.shares);
+  },
+  'rb:periods': () => rueckblick.periods(listensOfActive()),
+  'rb:review': ({ year, month } = {}) => {
+    const y = Number(year); const m = month == null ? null : Number(month);
+    if (!Number.isInteger(y) || (m != null && !(m >= 1 && m <= 12))) throw new Error('Ungültiger Zeitraum.');
+    return { profile: profiles.active()?.name || null, ...rueckblick.review(listensOfActive(), m ? { year: y, month: m } : { year: y }) };
+  },
+  'rb:playlist': ({ year, month } = {}) => reviewPlaylist(Number(year), month == null ? null : Number(month)),
+  'music:sleep': () => cycleSleep({ music: true }),
+  'music:sleep-state': () => sleepState(),
   // Warteschlange (Musik): Anzeige, Springen, Entfernen, Mischen, Wiederholen
   'player:queue': () => queueView(),
-  'player:queue-jump': (i) => player.jumpTo(Number(i)),
-  'player:queue-remove': (i) => player.removeAt(Number(i)),
-  'player:shuffle': (on) => player.setShuffle(on === true),
-  'player:repeat': (mode) => player.setRepeat(String(mode)),
+  // Spulen aus der Oberfläche (Musik): absolut (Sekunden) oder relativ (by)
+  'player:seek': async ({ to, by, target } = {}) => {
+    const player = target ? playback.target(target) : (musicPlayer.active ? musicPlayer : playback.frontPlayer);
+    if (!player.active) throw new Error('Es läuft nichts.');
+    if (Number.isFinite(Number(by)) && by != null) await player.seekRelative(Number(by));
+    else if (Number.isFinite(Number(to))) await player.seekAbsolute(Math.max(0, Number(to)));
+    return player.publicState();
+  },
+  'player:queue-jump': (i) => musicPlayer.jumpTo(Number(i)),
+  'player:queue-remove': (i) => musicPlayer.removeAt(Number(i)),
+  'player:shuffle': (on) => musicPlayer.setShuffle(on === true),
+  'player:repeat': (mode) => musicPlayer.setRepeat(String(mode)),
   'jam:stop': () => jam.stop(),
   'jam:rotate': () => jam.rotate(),
   'jam:action': (a) => jam.hostAction(a),
   'player:play': ({ ids, startIndex, startTicks, audioIndex, subtitleIndex }) =>
-    player.playItems(ids, { startIndex, startTicks, audioIndex, subtitleIndex }),
-  'player:stop': () => player.stop(),
-  'player:control': (cmd) => ({ toggle: () => player.pauseToggle(), next: () => player.next(), prev: () => player.previous(), stop: () => player.stop() }[cmd]?.()),
+    playback.playItems(ids, { startIndex, startTicks, audioIndex, subtitleIndex }),
+  // Abbrechen der Ladeanzeige bzw. Beenden: der ladende, sonst der hörbare Player
+  'player:stop': () => (bothPlayers.find((p) => p.loading) || playback.frontPlayer).stop(),
+  // cmd als Text (hörbarer Player) oder { cmd, target: 'music' | 'video' }
+  'player:control': (arg) => {
+    const { cmd, target } = typeof arg === 'string' ? { cmd: arg } : (arg || {});
+    const player = playback.target(target);
+    return ({ toggle: () => player.pauseToggle(), next: () => player.next(), prev: () => player.previous(), stop: () => player.stop() }[cmd]?.());
+  },
   'sys:sinks': () => system.listSinks(),
   'sys:setSink': async (name) => {
     await system.setDefaultSink(name);
@@ -683,19 +880,19 @@ const handlers = {
   'seerr:activity': () => lastActivity || refreshActivity(),
   // Nachtmodus + Regler Sprache ↔ Rest
   'sound:state': () => ({ night: sound.isNight(), balance: sound.balance() }),
-  'sound:setNight': (on) => { const p = sound.setNight(!!on); if (player.active) player.applySound(p); publishSound(); return { night: sound.isNight(), balance: sound.balance() }; },
-  'sound:setBalance': (db) => { const p = sound.setBalance(db); if (player.active) player.applySound(p); publishSound(); return { night: sound.isNight(), balance: sound.balance() }; },
+  'sound:setNight': (on) => { const p = sound.setNight(!!on); applySoundAll(p); publishSound(); return { night: sound.isNight(), balance: sound.balance() }; },
+  'sound:setBalance': (db) => { const p = sound.setBalance(db); applySoundAll(p); publishSound(); return { night: sound.isNight(), balance: sound.balance() }; },
   // Klangprofile (intern)
   'sound:list': () => sound.list(),
-  'sound:setActive': (id) => { const p = sound.setActive(id); if (player.active) player.applySound(p); return sound.list(); },
+  'sound:setActive': (id) => { const p = sound.setActive(id); applySoundAll(p); return sound.list(); },
   'sound:update': ({ id, patch }) => {
     const p = sound.update(id, patch);
-    if (player.active && sound.activeProfile().id === id) player.applySound(p); // sofort hörbar
+    if (sound.activeProfile().id === id) applySoundAll(p); // sofort hörbar
     return p;
   },
   'sound:create': (baseId) => sound.create(baseId),
-  'sound:remove': (id) => { const r = sound.remove(id); if (player.active) player.applySound(sound.activeProfile()); return r; },
-  'sound:reset': (id) => { const p = sound.reset(id); if (player.active && sound.activeProfile().id === id) player.applySound(p); return p; },
+  'sound:remove': (id) => { const r = sound.remove(id); applySoundAll(sound.activeProfile()); return r; },
+  'sound:reset': (id) => { const p = sound.reset(id); if (sound.activeProfile().id === id) applySoundAll(p); return p; },
   'sys:status': async () => {
     const [status, storage] = await Promise.all([system.serverStatus(), mediaStorage().catch(() => null)]);
     return { ...status, storage };
@@ -721,7 +918,7 @@ const handlers = {
     fs.writeFileSync(require('path').join(dir, 'off'), new Date().toISOString() + '\n');
     log('Ausgeschaltet über das Menü');
     if (jam.active) await jam.stop(); // „Ausschalten“ beendet auch einen laufenden Jam
-    if (player.active) await Promise.race([player.stop(), new Promise((r) => setTimeout(r, 3000))]);
+    if (playback.active) await Promise.race([playback.stopAll(), new Promise((r) => setTimeout(r, 3000))]);
     setTimeout(() => app.quit(), 200);
   },
 };
@@ -792,7 +989,7 @@ function restartSession(reason) {
   jam.suspend().catch(() => {}); // sichert sofort; der Jam geht nach dem Neustart weiter
   // app.exit() läuft nicht über before-quit: Wiedergabe hier an Jellyfin abmelden
   stopPlaybackForQuit(2000).finally(() => {
-    try { player.shutdown(); } catch { /* egal */ }
+    try { player.shutdown(); musicPlayer.shutdown(); } catch { /* egal */ }
     try { pads.stop(); } catch { /* egal */ }
     setTimeout(() => app.exit(75), 300);
   });
@@ -803,8 +1000,8 @@ function restartSession(reason) {
  * „Weiterschauen“ stimmt und die Sitzung nicht als „spielt noch“ hängen bleibt. Höchstens `ms`.
  */
 async function stopPlaybackForQuit(ms = 3000) {
-  if (!player.active) return false;
-  const done = await Promise.race([player.stop().then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
+  if (!playback.active) return false;
+  const done = await Promise.race([playback.stopAll().then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
   log(done ? 'Wiedergabe beim Beenden an Jellyfin abgemeldet' : 'Abmelden der Wiedergabe beim Beenden dauerte zu lange');
   return done;
 }
@@ -853,8 +1050,13 @@ async function mediaStorage() {
 /** Warteschlange mit Titel, Künstler, Album, Dauer und Cover (Jellyfin, in Blöcken, zwischengespeichert). */
 const queueMeta = new Map();
 async function queueView() {
-  const q = player.queueInfo();
-  const missing = [...new Set(q.ids.filter((id) => id && !queueMeta.has(id)))];
+  const q = musicPlayer.queueInfo();
+  const all = [...new Set(q.ids.filter((id) => id && !queueMeta.has(id)))];
+  const ndIds = all.filter(isNd);
+  if (ndIds.length && profiles.enabled) {
+    for (const t of await ndMusic.tracks(ndIds).catch(() => [])) if (t) queueMeta.set(t.id, ndQueueItem(t));
+  }
+  const missing = all.filter((id) => !isNd(id));
   for (let i = 0; i < missing.length; i += 80) {
     const res = await jf.items({ ids: missing.slice(i, i + 80).join(','), enableTotalRecordCount: false }).catch(() => ({ Items: [] }));
     for (const it of res.Items || []) {
@@ -864,6 +1066,142 @@ async function queueView() {
   }
   if (queueMeta.size > 3000) queueMeta.clear();
   return { ...q, items: q.ids.map((id) => (id && queueMeta.get(id)) || { Id: id, Name: id ? '…' : 'YouTube' }) };
+}
+
+/** Navidrome-Titel in der Form der Jellyfin-Warteschlange (NdCover → cdcover:// in der Oberfläche). */
+function ndQueueItem(t) {
+  return { Id: t.id, Name: t.title, Type: 'Audio', Album: t.album, AlbumId: t.albumId, AlbumArtist: t.artist,
+    Artists: t.artist ? [t.artist] : [], RunTimeTicks: Math.round((t.duration || 0) * TICKS), NdCover: t.cover, starred: !!t.starred };
+}
+
+// ---------- Musik über Navidrome: Hilfen ----------
+
+const ndId = (id) => {
+  const s = String(id || '');
+  if (!/^nd-[A-Za-z0-9]{1,60}$/.test(s)) throw new Error('Ungültige Musik-ID.');
+  return s;
+};
+const MIX_STATE = path.join(config.DIR, 'musik-mixe.json');
+
+function mixState() {
+  try {
+    const s = JSON.parse(require('fs').readFileSync(MIX_STATE, 'utf8'));
+    const me = profiles.active()?.user;
+    return { at: s.at || null, profile: (me && s.profiles?.[me]) || null };
+  } catch { return null; }
+}
+
+function ndStatus() {
+  const s = config.get().navidrome || {};
+  const active = profiles.active();
+  return {
+    configured: !!profiles.url, enabled: profiles.enabled, profiles: profiles.publicList(),
+    active: active ? { id: active.id, name: active.name, isAdmin: !!active.isAdmin } : null,
+    hasAdmin: profiles.list().some((p) => p.isAdmin), dailyMixes: s.dailyMixes !== false,
+    lyricsOnline: config.get().music?.lyricsOnline !== false, mixes: mixState(), mixesRunning: !!mixRun,
+  };
+}
+function publishNd() { send('nd', ndStatus()); }
+
+/** Smart-Playlists, Tagesmixe und Freigaben jetzt erneuern (sonst täglich ab 5 Uhr im Hintergrunddienst). */
+let mixRun = null;
+function runMixes() {
+  if (mixRun) return mixRun;
+  if (!profiles.enabled) return Promise.reject(new Error('Kein Musik-Profil eingerichtet.'));
+  publishNd();
+  const reuse = (o) => { const p = profiles.list().find((x) => x.user === o.user); return p ? profiles.client(p) : new (require('./navidrome').Navidrome)(o); };
+  mixRun = musicMixer.runAll({ settings: { ...config.get().navidrome, url: profiles.url }, makeClient: reuse, log: (m) => log(m) })
+    .then((res) => {
+      try { require('fs').writeFileSync(MIX_STATE, JSON.stringify(res, null, 2), { mode: 0o600 }); } catch { /* egal */ }
+      return res;
+    })
+    .finally(() => { mixRun = null; publishNd(); send('nd-mixes', {}); });
+  return mixRun;
+}
+
+/** Radio ab Titel, Album oder Künstler (ohne Startpunkt: zufällig aus aller Musik) – läuft endlos weiter. */
+async function startRadio(kind, id) {
+  if (jam.active || jam.opening) throw new Error('Bitte die Musik im Jam auswählen.');
+  if (!profiles.enabled) throw new Error('Radio braucht ein Musik-Profil (Navidrome).');
+  const seed = ['track', 'album', 'artist'].includes(kind) ? { kind, id: ndId(id) } : null;
+  const picked = (await ndMusic.radio(seed, { count: 25 })).map((t) => t.id);
+  const ids = seed?.kind === 'track' ? [seed.id, ...picked.filter((x) => x !== seed.id)] : picked;
+  if (!ids.length) throw new Error('Keine passende Musik gefunden.');
+  await musicPlayer.playResolved(ids, 0, { startTicks: 0, radioSeed: seed });
+  musicPlayer.setShuffle(false);
+  musicPlayer.setRepeat('radio');
+  return { count: ids.length };
+}
+
+/** Liedtext: Navidrome, sonst LRCLIB (wenn erlaubt). Zwischengespeichert. */
+const lyricsCache = new Map();
+async function lyricsFor(id) {
+  if (lyricsCache.has(id)) return lyricsCache.get(id);
+  let out = null; let meta = null;
+  if (isNd(id)) {
+    out = await ndMusic.nd.lyrics(ndId(id)).catch(() => null);
+    if (out) out.source = 'Navidrome';
+    meta = (await ndMusic.tracks([id]))[0];
+  } else if (/^[0-9a-f]{32}$/i.test(id)) {
+    const it = await jf.item(id).catch(() => null);
+    if (it) meta = { title: it.Name, artist: (it.Artists || [])[0] || it.AlbumArtist, album: it.Album, duration: it.RunTimeTicks ? it.RunTimeTicks / TICKS : 0 };
+  } else throw new Error('Ungültige Musik-ID.');
+  if (!out?.lines?.length && meta && config.get().music?.lyricsOnline !== false) {
+    out = await lrclib({ title: meta.title, artist: meta.artist, album: meta.album, duration: meta.duration }).catch((e) => { log('Liedtext: ' + e.message); return null; });
+  }
+  const result = out || { synced: false, lines: [], none: true };
+  lyricsCache.set(id, result);
+  if (lyricsCache.size > 200) lyricsCache.delete(lyricsCache.keys().next().value);
+  return result;
+}
+
+/** Wiedergaben des aktiven Profils aus dem Hörprotokoll (nur die eigenen). */
+function listensOfActive() {
+  const p = profiles.active();
+  if (!p) throw new Error('Kein Musik-Profil gewählt.');
+  const fs = require('fs');
+  const dir = process.env.HOERPROTOKOLL_DIR || path.join(require('os').homedir(), 'hoerprotokoll');
+  if (!fs.existsSync(path.join(dir, 'wiedergaben'))) return [];
+  const { Store } = require('./hoerprotokoll');
+  return [...new Store(dir).listens(String(p.listenUser || p.user).toLowerCase())];
+}
+
+/** Playlist „Rückblick …“ aus den meistgehörten Titeln des Zeitraums (in Navidrome gesucht). */
+async function reviewPlaylist(year, month) {
+  if (!Number.isInteger(year) || (month != null && !(month >= 1 && month <= 12))) throw new Error('Ungültiger Zeitraum.');
+  const r = rueckblick.review(listensOfActive(), month ? { year, month } : { year }, { topN: 50 });
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').trim();
+  const ids = [];
+  for (const t of r.topTracks) {
+    const found = await ndMusic.nd.search(`${t.artist} ${t.track}`.slice(0, 80), { songs: 8, albums: 0, artists: 0 }).catch(() => ({ tracks: [] }));
+    const hit = found.tracks.find((x) => norm(x.title) === norm(t.track)) || found.tracks.find((x) => norm(x.title).startsWith(norm(t.track)));
+    if (hit && !ids.includes(hit.id)) ids.push(hit.id);
+  }
+  if (!ids.length) throw new Error('Keiner der Titel wurde in Navidrome gefunden.');
+  const label = month ? `${['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'][month - 1]} ${year}` : String(year);
+  const pl = await ndMusic.nd.createPlaylist(`Rückblick ${label}`, ids);
+  return { playlist: pl, count: ids.length, missing: r.topTracks.length - ids.length };
+}
+
+/** cdcover://nd/<id>?s=<Größe> → Cover von Navidrome (zwischengespeichert). */
+const coverCache = new Map();
+async function coverResponse(url) {
+  const none = () => new Response(null, { status: 404 });
+  try {
+    const u = new URL(url);
+    const id = decodeURIComponent(u.pathname.replace(/^\//, ''));
+    const size = Math.max(40, Math.min(1200, Number(u.searchParams.get('s')) || 300));
+    if (u.hostname !== 'nd' || !profiles.enabled) return none();
+    const key = `${id}|${size}`;
+    let img = coverCache.get(key);
+    if (!img) {
+      img = await ndMusic.cover(id, size);
+      if (!img) return none();
+      coverCache.set(key, img);
+      if (coverCache.size > 400) coverCache.delete(coverCache.keys().next().value);
+    }
+    return new Response(img.data, { headers: { 'Content-Type': img.type, 'Cache-Control': 'max-age=86400' } });
+  } catch { return none(); }
 }
 
 // ---------- Fernsteuerung und Diagnose durch StackPilot (Phase 7.6) ----------
@@ -883,7 +1221,7 @@ async function connectionChecks() {
     try { const st = await seerr.status(); out.seerr = { ok: true, user: st.user?.name || null }; } catch (e) { out.seerr = { ok: false, error: short(e) }; }
   } else out.seerr = { ok: false, error: 'Nicht verbunden' };
   out.youtube = { available: !!yt.available };
-  out.player = { active: !!player.active };
+  out.player = { active: !!playback.active, video: !!player.active, music: !!musicPlayer.active };
   return out;
 }
 const remote = new Remote({
@@ -894,6 +1232,7 @@ const remote = new Remote({
 });
 
 app.whenReady().then(async () => {
+  require('electron').protocol.handle('cdcover', (req) => coverResponse(req.url));
   if (!headless) createWindow();
   else log('Ohne Bild gestartet (nur Musik-Jam)');
   // StackPilot-Steuerordner vorhanden und beschreibbar? Dann Zustand melden und Befehle annehmen.
@@ -952,7 +1291,7 @@ app.on('before-quit', (event) => {
   // Läuft noch etwas (Film, Folge, Song): erst an Jellyfin abmelden, dann wirklich beenden.
   // Vorher beendete Jellyfin die Wiedergabe erst beim Verbindungsabbruch, mit der letzten
   // Fortschrittsmeldung (bis zu 10 s alt).
-  if (!playbackReleased && player.active) {
+  if (!playbackReleased && playback.active) {
     event.preventDefault();
     playbackReleased = true;
     stopPlaybackForQuit(3000).finally(() => app.quit());
@@ -962,6 +1301,7 @@ app.on('before-quit', (event) => {
   jam.shutdown().catch(() => {});
   cast.stop().catch(() => {});
   player.shutdown();
+  musicPlayer.shutdown();
   pads.stop();
   jf.disconnectSocket();
 });
@@ -978,6 +1318,6 @@ process.on('SIGTERM', async () => {
     let off = false;
     try { off = require('fs').existsSync(offFlagPath()); } catch { /* egal */ }
     await jam.suspend({ keepAlive: !off }).catch(() => {});
-    if (player.active) await Promise.race([player.stop(), new Promise((r) => setTimeout(r, 3000))]);
+    if (playback.active) await Promise.race([playback.stopAll(), new Promise((r) => setTimeout(r, 3000))]);
   } finally { app.quit(); }
 });

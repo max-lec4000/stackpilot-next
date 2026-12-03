@@ -32,16 +32,19 @@ test('Langes Musikstück hat keinen Serien-Countdown', () => {
   assert.equal(player.current.upNext, undefined);
 });
 
-test('Freigabe prüft die tatsächlichen Albumtitel und erhält doppelte Wünsche', async () => {
-  const allowed = { Id: 'ok', Name: 'Titel', Type: 'Audio', AlbumId: 'album' };
+test('Freigabe: Jellyfin sagt je Bibliothek, welche IDs darin liegen – auch Titel ohne Album, doppelte Wünsche bleiben', async () => {
+  const inTeilen = { ok: { Id: 'ok', Name: 'Titel', Type: 'Audio', AlbumId: 'album' }, single: { Id: 'single', Name: 'Single ohne Album', Type: 'Audio' } };
+  const queries = [];
   const source = new JellyfinMusic({
     views: async () => ({ Items: ['teilen', 'privat'].map(Id => ({ Id, CollectionType: 'music' })) }),
-    item: async id => ({ ...allowed, Id: id }),
     items: async q => {
-      assert.equal(q.parentId, 'teilen');
-      return { TotalRecordCount: 1, Items: [allowed] };
+      queries.push(q);
+      assert.equal(q.parentId, 'teilen', 'nur freigegebene Bibliotheken');
+      return { Items: q.ids.split(',').map(id => inTeilen[id]).filter(Boolean) };
     },
   }, { libraries: () => ['teilen'] });
-  assert.deepEqual((await source.allowedTracks(['ok', 'ok'])).map(t => t.id), ['ok', 'ok']);
+  assert.deepEqual((await source.allowedTracks(['ok', 'single', 'ok'])).map(t => t.id), ['ok', 'single', 'ok']);
   await assert.rejects(source.allowedTracks(['privater-titel']), /nicht freigegeben/);
+  assert.deepEqual((await source.allowedTracks(['ok', 'privater-titel'], { lenient: true })).map(t => t && t.id), ['ok', null]);
+  assert.ok(queries.every(q => q.includeItemTypes === 'Audio' && q.recursive === true));
 });

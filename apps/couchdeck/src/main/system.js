@@ -250,23 +250,26 @@ async function disks() {
  * demselben Dateisystem zählen einmal; ZFS-Datasets eines Pools (gleicher freier Platz) teilen
  * sich den freien Platz, ihre Belegung wird addiert.
  */
-async function mediaStorage(dirs = mediaDirs()) {
-  const seen = new Set(); const pools = new Map(); let used = 0; let n = 0;
+async function mediaStorage(dirs = mediaDirs(), statfs = (d) => fs.promises.statfs(d)) {
+  const seen = new Set(); const pools = []; let used = 0; let n = 0; const parts = [];
   for (const dir of dirs) {
     let st, dev;
-    try { [st, dev] = await Promise.all([fs.promises.statfs(dir), fs.promises.stat(dir).then((x) => x.dev)]); } catch { continue; }
+    try { [st, dev] = await Promise.all([statfs(dir), fs.promises.stat(dir).then((x) => x.dev)]); } catch { continue; }
     if (seen.has(dev)) continue;
     seen.add(dev);
     const total = st.blocks * st.bsize; const free = st.bavail * st.bsize;
     used += Math.max(0, total - free);
-    pools.set(`${st.type}:${free}`, free);
+    parts.push({ dir, usedBytes: Math.max(0, total - free) });
+    // ZFS-Datasets desselben Pools melden fast denselben freien Platz (Abweichung wenige MB) → ein Pool
+    const same = pools.find((p) => p.type === st.type && Math.abs(p.free - free) <= Math.max(1024 ** 3, free * 0.001));
+    if (!same) pools.push({ type: st.type, free });
     n += 1;
   }
   if (!n) return null;
-  const freeBytes = [...pools.values()].reduce((a, b) => a + b, 0);
+  const freeBytes = pools.reduce((a, p) => a + p.free, 0);
   const totalBytes = used + freeBytes;
   const share = totalBytes ? freeBytes / totalBytes : 1;
-  const media = { totalBytes, usedBytes: used, freeBytes, state: share < 0.05 ? 'critical' : share < 0.1 ? 'warning' : 'ok' };
+  const media = { totalBytes, usedBytes: used, freeBytes, state: share < 0.05 ? 'critical' : share < 0.1 ? 'warning' : 'ok', parts };
   return { media, shared: false, local: true };
 }
 

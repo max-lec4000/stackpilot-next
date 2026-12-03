@@ -52,6 +52,12 @@ class JellyfinMusic {
     return (allowed.length ? all.filter((v) => allowed.includes(v.Id)) : all).map((v) => ({ id: v.Id, name: v.Name }));
   }
 
+  /** Neueste Alben aller erlaubten Musikbibliotheken. */
+  async recentAlbums(size = 24) {
+    return this.perView((parentId) => this.jf.items({ parentId, recursive: true, includeItemTypes: 'MusicAlbum',
+      sortBy: 'DateCreated', sortOrder: 'Descending', limit: size }).then((r) => (r.Items || []).map(jfAlbum)));
+  }
+
   async perView(fn) {
     const views = await this.views();
     const parts = await Promise.all(views.map((v) => fn(v.id).catch(() => [])));
@@ -94,20 +100,26 @@ class JellyfinMusic {
     return { tracks: dedupe(groups.flat()).sort((a, b) => a.disc - b.disc || a.number - b.number || a.title.localeCompare(b.title)) };
   }
 
-  // Auflösung über die freigegebenen Bibliotheken. Die Reihenfolge darf Wiederholungen enthalten.
-  async allowedTracks(ids) {
+  /**
+   * Titel über die freigegebenen Bibliotheken auflösen: Jellyfin direkt fragen, welche der IDs als Musiktitel in einer
+   * freigegebenen Bibliothek liegen (unabhängig von Album oder Name). Die Reihenfolge darf Wiederholungen enthalten.
+   * lenient: nicht freigegebene Titel als null liefern statt abzubrechen.
+   */
+  async allowedTracks(ids, { lenient = false } = {}) {
+    const unique = [...new Set(ids)];
     const known = new Map();
-    for (const id of new Set(ids)) {
-      if (known.has(id)) continue;
-      const item = await this.jf.item(id);
-      if (item.Type !== 'Audio') throw new Error('Im Jam sind nur Musiktitel möglich.');
-      const tracks = item.AlbumId ? (await this.album(item.AlbumId)).tracks :
-        await this.perView(parentId => this.jf.items({ parentId, recursive: true, includeItemTypes: 'Audio', searchTerm: item.Name })
-          .then(r => r.Items.map(jfTrack)));
-      for (const track of tracks) known.set(track.id, track);
-      if (!known.has(id)) throw new Error('Dieser Titel ist für den Jam nicht freigegeben.');
+    const views = await this.views();
+    for (let i = 0; i < unique.length; i += 50) {
+      const batch = unique.slice(i, i + 50);
+      for (const v of views) {
+        const missing = batch.filter((id) => !known.has(id));
+        if (!missing.length) break;
+        const res = await this.jf.items({ parentId: v.id, recursive: true, includeItemTypes: 'Audio', ids: missing.join(','), limit: missing.length });
+        for (const it of res.Items || []) if (missing.includes(it.Id) && it.Type === 'Audio') known.set(it.Id, jfTrack(it));
+      }
     }
-    return ids.map(id => known.get(id));
+    if (!lenient && ids.some((id) => !known.has(id))) throw new Error('Dieser Titel ist für den Jam nicht freigegeben.');
+    return ids.map((id) => known.get(id) || null);
   }
 
   /** Alben und Titel eines Künstlers. */

@@ -4,7 +4,8 @@
 //   node scripts/testvm/couchdeck-container-check.cjs <lauf> [abbild] [--ohne-entdecken]
 // Prüft: Rechte (568, keine Capabilities), Oberfläche in cage auf der virtuellen GPU der VM,
 // Menü ohne Server-Ein/Aus und Bluetooth, Jam ohne Bild, Jam übersteht „App-Update“ (docker stop/start),
-// Start ohne Übergabeordner. Räumt Container und Ordner am Ende auf (Testmusik: fixture cleanup).
+// Start ohne Übergabeordner, Musik über Navidrome (eigenes Test-Navidrome mit 6 Titeln).
+// Räumt Container und Ordner am Ende auf (Testmusik: fixture cleanup).
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -36,6 +37,30 @@ const results = [];
 async function step(name, fn) {
   try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', e.message); }
 }
+// Test-Navidrome (nur 127.0.0.1, Testdaten, wird am Ende entfernt)
+const ND = 'cd-container-nd'; const ND_PORT = 14546; const ND_BASE = `http://127.0.0.1:${ND_PORT}`;
+const ND_IMAGE = 'deluan/navidrome:0.65.0';
+const hasNdImage = (() => { try { docker('image', 'inspect', ND_IMAGE); return true; } catch { return false; } })();
+async function startNavidrome() {
+  const dir = path.join(T, 'nd'); fs.mkdirSync(path.join(dir, 'music', 'Playlists'), { recursive: true }); fs.mkdirSync(path.join(dir, 'data'));
+  const ff = docker('inspect', '-f', '{{.Config.Image}}', 'stackpilot-jellyfin-1').trim();
+  const gen = 'for a in 1 2; do for t in 1 2 3; do d="/m/ND Band $a/ND Album $a"; mkdir -p "$d"; ' +
+    '/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((300+a*50+t*20)):duration=40" ' +
+    '-metadata title="ND Lied $a.$t" -metadata artist="ND Band $a" -metadata album="ND Album $a" -metadata genre=Rock ' +
+    '-metadata date=199$a -metadata track=$t "$d/0$t.mp3"; done; done';
+  const uid = `${process.getuid()}:${process.getgid()}`;
+  docker('run', '--rm', '--user', uid, '--entrypoint', '/bin/sh', '-v', `${path.join(dir, 'music')}:/m`, ff, '-c', gen);
+  fs.writeFileSync(path.join(dir, 'music', 'Playlists', 'Test-Export.m3u'), '#EXTM3U\n../ND Band 1/ND Album 1/01.mp3\n../ND Band 2/ND Album 2/02.mp3\n');
+  try { docker('rm', '-f', ND); } catch { /* keiner da */ }
+  docker('run', '-d', '--name', ND, '-p', `127.0.0.1:${ND_PORT}:4533`, '-v', `${path.join(dir, 'music')}:/music:ro`, '-v', `${path.join(dir, 'data')}:/data`,
+    '--user', uid, '-e', 'ND_SCANSCHEDULE=0', '-e', 'ND_LOGLEVEL=warn', ND_IMAGE);
+  await until(async () => (await fetch(`${ND_BASE}/ping`)).ok, 60000, 'Navidrome');
+  const r = await fetch(`${ND_BASE}/auth/createAdmin`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'max', password: 'geheim123' }) });
+  await r.text();
+  const sub = (x) => fetch(`${ND_BASE}/rest/${x}?u=max&p=geheim123&v=1.16.1&c=test&f=json`).then((y) => y.json()).then((y) => y['subsonic-response']);
+  await sub('startScan');
+  await until(async () => { const st = (await sub('getScanStatus')).scanStatus; return !st.scanning && st.count >= 6; }, 60000, 'Navidrome-Scan');
+}
 const data = path.join(T, 'data'); const link = path.join(T, 'link'); const ctl = path.join(link, 'control');
 const rd = (p) => sudo('cat', p);
 const appLog = () => { try { return rd(path.join(data, 'session.log')); } catch { return ''; } };
@@ -53,11 +78,12 @@ function start({ display, withLink, flags = '' }) {
   else args.push('--tmpfs', '/sys/class/drm:ro');   // kein Bildschirm (Fernseher aus)
   if (withLink) args.push('-v', `${link}:/var/lib/couchdeck`);
   if (flags) args.push('-e', `COUCHDECK_ELECTRON_FLAGS=${flags}`);
+  if (hasNdImage) args.push('-e', `COUCHDECK_NAVIDROME_URL=${ND_BASE}`);
   docker(...args, IMAGE);
 }
 
 /** Text der Oberfläche über das Chromium-Debugging (nur 127.0.0.1, nur in diesem Test). */
-async function evaluate(port, expression) {
+async function evaluate(port, expression, ms = 10000) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   const page = list.find((p) => p.type === 'page' && /index\.html/.test(p.url));
   assert.ok(page, 'Oberflächenseite nicht gefunden');
@@ -65,7 +91,7 @@ async function evaluate(port, expression) {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   const answer = new Promise((r) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result?.result?.value); }; });
   ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
-  const v = await Promise.race([answer, sleep(10000).then(() => { throw new Error('keine Antwort'); })]);
+  const v = await Promise.race([answer, sleep(ms).then(() => { throw new Error('keine Antwort'); })]);
   ws.close();
   return v;
 }
@@ -210,6 +236,141 @@ async function evaluate(port, expression) {
     assert.ok(r.radioRows.includes('Danach: offen gemischt'), JSON.stringify(r.radioRows));
     assert.doesNotMatch(appLog(), /Lua error|couchdeck_osc.*error/i, 'Player-Leiste (Lua) lädt fehlerfrei');
   });
+  await step('Musik-Player: Lautstärke im Player, Spulen über den Balken, Warteschlange bleibt offen', async () => {
+    const r = await evaluate(9333, `(async () => {
+      const albums = await cd.call('jf:items', { recursive: true, includeItemTypes: 'MusicAlbum', limit: 5 });
+      await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false);
+      await cd.call('music:play', { albumId: albums.Items[0].Id });
+      for (let i = 0; i < 60 && !(S.player?.active && S.player.audio && S.player.duration); i++) await new Promise((r) => setTimeout(r, 250));
+      try { localStorage.setItem('couchdeck.nowPlaying.queueOpen', '0'); } catch {}
+      push(nowPlayingScreen());
+      await new Promise((r) => setTimeout(r, 1200));
+      let scr = document.querySelector('.now-playing:not([hidden])');
+      const queueHiddenFirst = scr.querySelector('.np-queue').hidden;
+      const hasVolume = !!scr.querySelector('.np-volume .volbar');
+      const hasSeek = !!scr.querySelector('.seekbar');
+      const backdrop = [...scr.querySelectorAll('.np-backdrop.on')].map((n) => getComputedStyle(n).backgroundImage).join('');
+      const hasBackdropClass = scr.classList.contains('has-backdrop');
+      // Spulen per Klick auf den Balken (Mitte) → Position etwa bei der Hälfte
+      const sb = scr.querySelector('.seekbar').getBoundingClientRect();
+      const opts = { bubbles: true, clientX: sb.left + sb.width * 0.5, clientY: sb.top + sb.height / 2, pointerId: 1 };
+      scr.querySelector('.seekbar').dispatchEvent(new PointerEvent('pointerdown', opts));
+      scr.querySelector('.seekbar').dispatchEvent(new PointerEvent('pointerup', opts));
+      await new Promise((r) => setTimeout(r, 1500));
+      const posAfterSeek = S.player.pos, dur = S.player.duration;
+      // Warteschlange öffnen (Y), Ansicht schließen, neu öffnen → wieder offen
+      S.stack.at(-1).onAction('north'); await new Promise((r) => setTimeout(r, 300)); pop();
+      push(nowPlayingScreen()); await new Promise((r) => setTimeout(r, 800));
+      scr = document.querySelector('.now-playing:not([hidden])');
+      const queueOpenAgain = !scr.querySelector('.np-queue').hidden;
+      pop();
+      await cd.call('player:control', 'stop');
+      return { queueHiddenFirst, hasVolume, hasSeek, posAfterSeek, dur, queueOpenAgain, backdrop, hasBackdropClass };
+    })()`);
+    assert.equal(r.hasVolume, true, 'Lautstärkeregler im Player'); assert.equal(r.hasSeek, true);
+    assert.ok(r.dur > 0 && r.posAfterSeek >= r.dur * 0.35 && r.posAfterSeek <= r.dur * 0.75, `Spulen: ${r.posAfterSeek} von ${r.dur}`);
+    assert.equal(r.queueHiddenFirst, true); assert.equal(r.queueOpenAgain, true, 'Warteschlange bleibt offen');
+    assert.match(r.backdrop, /url\(/, 'Hintergrund aus dem Albumcover'); assert.equal(r.hasBackdropClass, true);
+  });
+  await step('Musik-Mixe: Stimmungen und Genres, Zufallsmix aus aller Musik, Titel per X/Rechtsklick in die Warteschlange', async () => {
+    const r = await evaluate(9333, `(async () => {
+      await cd.call('player:control', 'stop');
+      const mx = await cd.call('music:mixes');
+      const energie = await cd.call('music:mix-tracks', { kind: 'mood', id: 'energie' });
+      const ambient = await cd.call('music:mix-tracks', { kind: 'genre', id: 'Ambient' });
+      await cd.call('music:random-all');
+      for (let i = 0; i < 60 && !(S.player?.active && S.player.audio); i++) await new Promise((r) => setTimeout(r, 250));
+      const q1 = await cd.call('player:queue');
+      const r2 = await cd.call('music:enqueue', { ids: [energie[0].Id], next: true });
+      const q2 = await cd.call('player:queue');
+      // Oberfläche: Musikseite zeigt Zufallsmix-Knopf und Stimmungs-Kacheln; Rechtsklick öffnet den Warteschlangen-Dialog
+      push(trackListScreen({ title: 'Energie', kind: 'mood', id: 'energie' }));
+      await new Promise((r) => setTimeout(r, 1500));
+      const row = document.querySelector('.screen:not([hidden]) .np-row');
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 300));
+      const dialog = document.querySelector('#overlay:not([hidden]) .queue-dialog')?.innerText || '';
+      closeOverlay(); pop();
+      await cd.call('player:repeat', 'off'); await cd.call('player:control', 'stop');
+      return { moods: mx.moods.map((m) => m.id), genres: mx.genres.map((g) => g.name), energie: energie.map((t) => t.Name),
+        ambient: ambient.length, mode: q1.repeat, next: q2.ids[q2.index + 1] === energie[0].Id, queued: r2.queued, dialog };
+    })()`);
+    assert.ok(r.moods.includes('energie') && r.moods.includes('entspannt'), JSON.stringify(r.moods));
+    assert.ok(r.genres.includes('Rock') && r.genres.includes('Ambient'), JSON.stringify(r.genres));
+    assert.ok(r.energie.length >= 3 && r.energie.every((n) => /Brummen|Grollen|Summen/.test(n)), JSON.stringify(r.energie));
+    assert.equal(r.ambient, 3);
+    assert.equal(r.mode, 'radio', 'Zufallsmix = offen gemischt');
+    assert.equal(r.queued, true); assert.equal(r.next, true, 'als Nächstes eingereiht');
+    assert.match(r.dialog, /Als Nächstes spielen/);
+  });
+  await step('Jam aus dem Player nach Zufallsmix: Freigabe direkt über Jellyfin, Übernahme klappt', async () => {
+    const r = await evaluate(9333, `(async () => {
+      await cd.call('music:random-all');
+      for (let i = 0; i < 60 && !(S.player?.active && S.player.audio); i++) await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 1500));
+      const q = await cd.call('player:queue');
+      let jam, err = null;
+      try { jam = await cd.call('jam:from-player'); } catch (e) { err = e.message; }
+      const st = await cd.call('jam:status');
+      await cd.call('jam:stop').catch(() => {});
+      await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false); await cd.call('player:control', 'stop');
+      return { err, active: jam?.active, skipped: jam?.skipped || 0, queueLen: q.ids.length - q.index, jamQueue: st.state?.queue?.length ?? null, current: st.state?.current?.title || null };
+    })()`);
+    assert.equal(r.err, null, 'Jam-Übernahme: ' + r.err);
+    assert.equal(r.active, true);
+    assert.equal(r.skipped, 0);
+    assert.ok(r.current, 'laufender Titel im Jam');
+  });
+  await step('Musik ↔ Video: zwei Player, einer pausiert; Tauschen per ⏯; nach dem Video je Einstellung', async () => {
+    const r = await evaluate(9333, `(async () => {
+      const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };
+      const film = (await cd.call('jf:items', { recursive: true, includeItemTypes: 'Movie', searchTerm: 'Couchdeck Testfilm' })).Items[0];
+      const albums = await cd.call('jf:items', { recursive: true, includeItemTypes: 'MusicAlbum', limit: 5 });
+      await cd.call('player:repeat', 'all'); await cd.call('player:shuffle', false);
+      await cd.call('sys:setting', { section: 'music', key: 'afterVideo', value: 'resume' });
+      await cd.call('music:play', { albumId: albums.Items[0].Id });
+      const musicOn = await wait(() => S.player?.music?.active && !S.player.music.paused && S.player.music.pos > 0.5);
+      // Film starten → Musik pausiert, bleibt geladen
+      await cd.call('player:play', { ids: [film.Id], startTicks: 0 });
+      const videoOn = await wait(() => S.player?.video?.active && !S.player.video.paused && S.player.video.pos > 0.5);
+      const a = { front: S.player.front, musicPaused: S.player.music?.paused, musicHeld: S.player.music?.held, musicActive: !!S.player.music?.active };
+      const musicPos = S.player.music.pos;
+      // ⏯ bei der Musik → Musik läuft, Film pausiert
+      await cd.call('player:control', { cmd: 'toggle', target: 'music' });
+      await wait(() => S.player.front === 'music' && !S.player.music.paused && S.player.video?.paused);
+      await new Promise((r) => setTimeout(r, 1200));
+      const b = { front: S.player.front, videoPaused: S.player.video?.paused, videoHeld: S.player.video?.held, musicPaused: S.player.music.paused, musicResumedAt: musicPos, musicPosNow: S.player.music.pos };
+      // ⏯ beim Film → Film läuft, Musik pausiert
+      await cd.call('player:control', { cmd: 'toggle', target: 'video' });
+      await wait(() => S.player.front === 'video' && !S.player.video.paused && S.player.music.paused);
+      const c = { front: S.player.front, musicPaused: S.player.music.paused };
+      // Film beenden mit „läuft weiter“ → Musik spielt nach ~1,5 s von selbst
+      await cd.call('player:control', { cmd: 'stop', target: 'video' });
+      const resumed = await wait(() => !S.player.video && S.player.music && !S.player.music.paused, 8000);
+      // „anbieten“: Film erneut, beenden → Musik bleibt pausiert
+      await cd.call('sys:setting', { section: 'music', key: 'afterVideo', value: 'offer' });
+      await cd.call('player:play', { ids: [film.Id], startTicks: 0 });
+      await wait(() => S.player?.video?.active && !S.player.video.paused && S.player.music?.paused);
+      await cd.call('player:control', { cmd: 'stop', target: 'video' });
+      await new Promise((r) => setTimeout(r, 2500));
+      const offer = { video: !!S.player.video, musicPaused: S.player.music?.paused, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ') };
+      await cd.call('player:control', { cmd: 'stop', target: 'music' });
+      await cd.call('player:repeat', 'off');
+      return { film: !!film, musicOn, videoOn, a, b, c, resumed, offer };
+    })()`);
+    assert.equal(r.film, true, 'Testfilm in Jellyfin');
+    assert.equal(r.musicOn, true, 'Musik läuft'); assert.equal(r.videoOn, true, 'Film läuft');
+    assert.deepEqual(r.a, { front: 'video', musicPaused: true, musicHeld: true, musicActive: true }, 'Film startet → Musik pausiert');
+    assert.equal(r.b.front, 'music'); assert.equal(r.b.videoPaused, true); assert.equal(r.b.videoHeld, true); assert.equal(r.b.musicPaused, false);
+    assert.ok(r.b.musicPosNow >= r.b.musicResumedAt, `Musik geht an derselben Stelle weiter (${r.b.musicResumedAt} → ${r.b.musicPosNow})`);
+    assert.deepEqual(r.c, { front: 'video', musicPaused: true }, 'Tauschen zurück zum Film');
+    assert.equal(r.resumed, true, '„läuft weiter“: Musik spielt nach dem Film');
+    assert.equal(r.offer.video, false); assert.equal(r.offer.musicPaused, true, '„anbieten“: Musik bleibt pausiert');
+    assert.match(r.offer.toast, /Musik pausiert/, 'Hinweis zum Fortsetzen');
+    const procs = dexec("pgrep -fc 'couchdeck-mpv-' || true").trim();
+    assert.ok(Number(procs) >= 2, 'zwei mpv-Prozesse (Video + Musik): ' + procs);
+    assert.match(dexec("pgrep -fa 'couchdeck-mpv-.*-musik' || true"), /--vid=no/, 'Musik-mpv ohne Bild');
+  });
   await step('Startlautstärke gilt auch für einen später auftauchenden Ausgang – einmal je Start', async () => {
     // Stummer Testausgang (gibt nichts aus), mit gemerkter Lautstärke 100 % und von außen zum
     // Standard gemacht – wie WirePlumber, wenn der AirPlay-Lautsprecher nach dem Start auftaucht
@@ -223,6 +384,106 @@ async function evaluate(port, expression) {
     assert.equal(vol(), 70, 'eigene Einstellung bleibt');
     assert.match(appLog(), /Startlautstärke cdtest_sink: 40/);
   });
+  if (!hasNdImage) console.log('– Navidrome-Schritt übersprungen (Abbild fehlt)');
+  else await step('Musik über Navidrome: Profil, Startseite mit Mixen, Cover, Album, Läuft gerade (Herz, Liedtext, Schlaf), Radio, Rückblick, Freigaben', async () => {
+    try { await ndStep(); } finally {
+      await evaluate(9333, `(async () => { await cd.call('player:control', { cmd: 'stop', target: 'music' }).catch(() => {}); await cd.call('nd:settings', { lyricsOnline: true }).catch(() => {});
+        for (const p of (await cd.call('nd:status')).profiles) await cd.call('nd:profile-remove', p.id); switchSection('music', { reset: true }); return true; })()`, 20000).catch(() => {});
+    }
+  });
+  async function ndStep() {
+    await startNavidrome();
+    const r = await evaluate(9333, `(async () => {
+      const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };
+      const top = () => document.querySelector('#screens .screen:not([hidden]):last-child') || [...document.querySelectorAll('.screen:not([hidden])')].at(-1);
+      const fire = (b) => b.dispatchEvent(new Event('cdselect'));
+      const before = await cd.call('nd:status');
+      await cd.call('nd:settings', { lyricsOnline: false }); // keine Anfrage an lrclib.net im Test
+      const wrong = await cd.call('nd:profile-add', { user: 'max', password: 'falsch' }).then(() => 'angelegt', (e) => e.message);
+      const st = await cd.call('nd:profile-add', { user: 'max', password: 'geheim123', name: 'Max' });
+      const mixes = await cd.call('nd:mixes-run');
+      switchSection('music', { reset: true });
+      const homeOk = await wait(() => top()?.querySelectorAll('.nd-card').length >= 4);
+      const homeText = top().innerText;
+      const home = await cd.call('nd:home');
+      const album = home.newest[0];
+      // wie die Oberfläche: als Bild (img-src erlaubt cdcover:, Datenabrufe per fetch bleiben gesperrt)
+      const cover = await new Promise((res) => { const im = new Image(); im.onload = () => res({ ok: true, w: im.naturalWidth }); im.onerror = () => res({ ok: false }); im.src = 'cdcover://nd/' + encodeURIComponent(album.cover) + '?s=120'; });
+      push(albumScreen(ndAlbumStub(album)));
+      await wait(() => top().querySelectorAll('.list-item').length >= 3);
+      const albumButtons = [...top().querySelectorAll('.actions .action')].map((b) => b.textContent);
+      await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false);
+      await cd.call('music:play', { albumId: album.id });
+      const playing = await wait(() => S.player?.music?.active && S.player.music.source === 'navidrome' && S.player.music.pos > 0.5);
+      push(nowPlayingScreen({ showQueue: true }));
+      await new Promise((r) => setTimeout(r, 2500));
+      const scr = document.querySelector('.now-playing:not([hidden])');
+      const npCover = getComputedStyle(scr.querySelector('.np-cover')).backgroundImage;
+      const rows = scr.querySelectorAll('.np-row').length;
+      const btn = (re) => [...scr.querySelectorAll('.np-btn')].find((b) => re.test(b.textContent) && !b.hidden);
+      fire(btn(/^♡$/));
+      const heart = await wait(() => btn(/^♥$/), 5000);
+      const starred = (await cd.call('nd:starred', S.player.music.itemId)).starred;
+      fire(btn(/Liedtext/));
+      await wait(() => /Kein Liedtext|Quelle/.test(scr.querySelector('.np-lyrics').textContent), 8000);
+      const lyrics = scr.querySelector('.np-lyrics').textContent;
+      fire(btn(/Schlaf/));
+      const sleepOn = await wait(() => /Schlaf: 15 min/.test(btn(/Schlaf/).textContent), 3000);
+      for (let i = 0; i < 5; i++) await cd.call('music:sleep');
+      const sleepOff = await wait(() => /Schlaf: Aus/.test(btn(/Schlaf/).textContent), 3000);
+      const pos0 = S.player.music.pos;
+      return { before, wrong, profiles: st.profiles.length, mixes: mixes.profiles?.max, homeOk, homeText: homeText.slice(0, 400), cover, albumButtons,
+        playing, npCover, rows, heart, starred, lyrics, sleepOn, sleepOff, pos0 };
+    })()`, 90000);
+    assert.equal(r.before.configured, true, 'Navidrome-Adresse aus der Umgebung');
+    assert.equal(r.before.enabled, false, 'ohne Profil bleibt Musik bei Jellyfin');
+    assert.match(r.wrong, /Passwort falsch/);
+    assert.equal(r.profiles, 1);
+    assert.ok(r.mixes && !r.mixes.error && r.mixes.smart.total >= 6, 'Mixe: ' + JSON.stringify(r.mixes));
+    assert.equal(r.homeOk, true, 'Startseite mit Karten');
+    assert.match(r.homeText, /es hört: Max/); assert.match(r.homeText, /Für dich/); assert.match(r.homeText, /Neu in der Bibliothek/);
+    assert.ok(r.cover.ok && r.cover.w > 0, 'Cover über cdcover://: ' + JSON.stringify(r.cover));
+    assert.ok(r.albumButtons.some((t) => /Radio ab Album/.test(t)) && !r.albumButtons.some((t) => /Albumdetails/.test(t)), r.albumButtons.join('|'));
+    assert.equal(r.playing, true, 'Navidrome-Titel läuft im Musik-Player');
+    assert.match(r.npCover, /cdcover:/, 'Cover in „Läuft gerade“');
+    assert.ok(r.rows >= 3, 'Warteschlange mit Titeln: ' + r.rows);
+    assert.equal(r.heart, true); assert.equal(r.starred, true, 'Herz in Navidrome gesetzt');
+    assert.match(r.lyrics, /Kein Liedtext/);
+    assert.equal(r.sleepOn, true, 'Schlaf-Timer 15 min'); assert.equal(r.sleepOff, true, 'Schlaf-Timer wieder aus');
+    const r2 = await evaluate(9333, `(async () => {
+      const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };
+      const top = () => [...document.querySelectorAll('.screen:not([hidden])')].at(-1);
+      const id = S.player.music.itemId;
+      await cd.call('nd:radio', { kind: 'track', id });
+      await wait(() => S.player?.music?.itemId === id && S.player.music.pos > 0.3);
+      const q = await cd.call('player:queue');
+      push(rueckblickScreen());
+      await wait(() => /Noch nichts gesammelt|Minuten/.test(top().innerText), 8000);
+      const rb = top().innerText;
+      push(ndSharesScreen());
+      await wait(() => /Für /.test(top().innerText), 8000);
+      const shares = top().innerText;
+      push(ndSettingsScreen());
+      await wait(() => /Wer hört/.test(top().innerText), 8000);
+      const settings = top().innerText;
+      const ndStatus = await cd.call('nd:status');
+      await cd.call('player:control', { cmd: 'stop', target: 'music' });
+      await cd.call('nd:settings', { lyricsOnline: true });
+      const left = await cd.call('nd:profile-remove', ndStatus.profiles[0].id); // spätere Schritte (Jam) wieder über Jellyfin
+      switchSection('music', { reset: true });
+      return { q: { n: q.items.length, nd: q.items.every((i) => i.Id.startsWith('nd-')), named: q.items.filter((i) => i.Name && i.Name !== '…').length, repeat: q.repeat },
+        rb: rb.slice(0, 300), shares: shares.slice(0, 600), settings: settings.slice(0, 600), enabled: left.enabled };
+    })()`, 60000);
+    assert.ok(r2.q.n >= 5 && r2.q.nd && r2.q.named === r2.q.n, 'Radio-Warteschlange: ' + JSON.stringify(r2.q));
+    assert.equal(r2.q.repeat, 'radio');
+    assert.match(r2.rb, /Noch nichts gesammelt/);
+    assert.match(r2.shares, /Für max/i); assert.match(r2.shares, /Playlists/);
+    assert.match(r2.settings, /Max/); assert.match(r2.settings, /Tagesmixe/); assert.match(r2.settings, /LRCLIB/);
+    for (const t of [r.homeText, r2.rb, r2.shares, r2.settings]) assert.doesNotMatch(t, /\[object |\bnull\b|undefined/, 'kein Platzhaltertext: ' + t.slice(0, 120));
+    assert.equal(r2.enabled, false, 'Profil entfernt');
+    assert.doesNotMatch(appLog(), /geheim123/, 'Passwort nicht im Protokoll');
+    assert.equal(sudo('stat', '-c', '%a', path.join(data, '.config', 'couchdeck', 'config.json')).trim(), '600', 'Konfiguration (mit Passwörtern) nur für den Besitzer');
+  }
   await step('Kein Fehler im Protokoll (UI-Fehler, Unbehandelt, Sandbox)', async () => {
     const bad = appLog().split('\n').filter((l) => /Unbehandelt|UI-Fehler|TypeError|ReferenceError|FATAL|sandbox/i.test(l));
     assert.deepEqual(bad.slice(0, 5), []);
@@ -293,6 +554,7 @@ async function evaluate(port, expression) {
   });
 
   try { docker('rm', '-f', NAME); } catch { /* weg */ }
+  try { docker('rm', '-f', ND); } catch { /* weg */ }
   sudo('rm', '-rf', T);
   const ok = results.filter(Boolean).length;
   console.log(`\n${ok}/${results.length} Schritte ok`);
@@ -300,6 +562,7 @@ async function evaluate(port, expression) {
 })().catch((e) => {
   console.error('Abbruch:', e.message);
   try { docker('rm', '-f', NAME); } catch { /* weg */ }
+  try { docker('rm', '-f', ND); } catch { /* weg */ }
   try { sudo('rm', '-rf', T); } catch { /* weg */ }
   process.exit(2);
 });

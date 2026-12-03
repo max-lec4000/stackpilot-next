@@ -39,9 +39,12 @@ class JamHost extends EventEmitter {
     this.lastPaused = null;
 
     this.jam.on('play', (e) => { this.play(e).catch((err) => this.log('Jam: ' + err.message)); });
-    this.jam.on('silence', () => { this.playing = null; });
+    this.jam.on('silence', () => {
+      if (this.playing && this.player.current?.item.Id === this.playing.trackId) this.player.stop().catch(() => {});
+      this.playing = null;
+    });
     this.jam.on('changed', () => { this.scheduleSave(); this.emit('changed'); });
-    this.jam.on('ended', (reason) => { this.onEnded(reason).catch(() => {}); });
+    this.jam.on('ended', reason => { this.closing = this.onEnded(reason).catch(() => {}); });
 
     player.on('started', (s) => { if (!this.frozen) this.onPlayerStarted(s); });
     player.on('ended', (e) => { if (!this.frozen) this.onPlayerEnded(e); });
@@ -59,21 +62,51 @@ class JamHost extends EventEmitter {
 
   // ---------- Lebenszyklus ----------
 
-  async start() {
+  async start({ fromPlayer = false } = {}) {
+    if (this.closing) await this.closing;
+    if (this.opening) return this.opening;
     if (this.jam.active) return this.status();
-    this.jam.start({ volumeLimit: this.settings.volumeLimit ?? 70 });
-    await this.open();
+    this.opening = this.startSession(fromPlayer);
+    try { return await this.opening; } finally { this.opening = null; }
+  }
+
+  async startSession(fromPlayer) {
+    const p = this.player;
+    const current = p.current;
+    const libraryChoice = JSON.stringify(this.settings.libraries || []);
+    let tracks = [];
+    let ids;
+    if (fromPlayer) {
+      if (current?.item.Type !== 'Audio' || !current.started || current.endReason) throw new Error('Der Musiktitel ist noch nicht bereit.');
+      ids = p.queue.slice(p.index);
+      if (ids.length - 1 > this.jam.limits.queueMax) throw new Error('Der Albumrest ist zu groß für die Jam-Warteschlange.');
+      tracks = await this.source.allowedTracks(ids);
+    }
+    await this.open(() => {
+      if (fromPlayer && (p.current !== current || current.endReason || p.queue[p.index] !== current.item.Id ||
+        JSON.stringify(p.queue.slice(p.index)) !== JSON.stringify(ids) || JSON.stringify(this.settings.libraries || []) !== libraryChoice)) {
+        throw new Error('Die Wiedergabe oder Bibliotheksfreigabe hat sich geändert. Bitte erneut starten.');
+      }
+      this.jam.start({ volumeLimit: this.settings.volumeLimit ?? 70, playingTracks: tracks });
+      if (fromPlayer) {
+        p.queue = [current.item.Id];
+        p.index = 0;
+        this.playing = { entryId: this.jam.current.id, trackId: current.item.Id };
+      }
+    });
     this.log(`Jam gestartet (Port ${this.server.port})`);
     this.emit('changed');
     return this.status();
   }
 
   /** Gastserver und Zeitgeber für einen (neuen oder wiederhergestellten) Jam starten. */
-  async open() {
+  async open(onListening) {
     const port = Number.isInteger(this.settings.port) ? this.settings.port : 8765;
     try {
       await this.server.start(port);
+      onListening?.();
     } catch (e) {
+      await this.server.stop().catch(() => {});
       this.jam.reset();
       this.clearSaved();
       this.emit('changed');
@@ -152,6 +185,7 @@ class JamHost extends EventEmitter {
   async stop() {
     if (!this.jam.active) return this.status();
     this.jam.stop('host');
+    await this.closing;
     return this.status();
   }
 
@@ -166,10 +200,11 @@ class JamHost extends EventEmitter {
   async onEnded(reason) {
     clearInterval(this.timer);
     this.clearSaved();
-    const wasPlaying = this.isJamPlayback();
+    const lastPlayerItem = this.isJamPlayback() ? this.player.current : null;
     this.playing = null;
     await this.server.stop().catch(() => {});
-    if (wasPlaying) await this.player.stop().catch(() => {});
+    await this.playTask;
+    if (lastPlayerItem && this.player.current === lastPlayerItem) await this.player.stop().catch(() => {});
     this.qr = { url: null, image: null };
     this.log(`Jam beendet (${reason === 'idle' ? 'lange nichts los' : 'Gastgeber'})`);
     this.emit('changed');
@@ -197,13 +232,22 @@ class JamHost extends EventEmitter {
     return !(id && this.playing && id === this.playing.trackId);
   }
 
-  async play(entry, startSeconds = 0) {
-    if (this.frozen) return;
+  play(entry, startSeconds = 0) {
+    const run = () => this.playEntry(entry, startSeconds);
+    this.playTask = (this.playTask || Promise.resolve()).then(run, run);
+    return this.playTask;
+  }
+
+  async playEntry(entry, startSeconds) {
+    if (this.frozen || !this.active || this.jam.current?.id !== entry.id) return;
     if (this.otherPlayback()) { this.jam.interrupted(); return; } // nach dem Film geht es weiter
     this.playing = { entryId: entry.id, trackId: entry.track.id };
     this.starting = true;
     try {
       await this.player.playItems([entry.track.id], { startTicks: Math.round(startSeconds * 10_000_000) });
+      if ((!this.active || !this.jam.current) && this.player.current?.item.Id === entry.track.id) {
+        await this.player.stop();
+      }
       this.failures = 0;
     } catch (e) {
       this.log(`Jam: „${entry.track.title}“ lässt sich nicht abspielen: ${e.message}`);
@@ -293,6 +337,19 @@ class JamHost extends EventEmitter {
 
   // ---------- Anzeige ----------
 
+  async selectTrack({ sessionId, trackId, playNow }) {
+    const check = () => {
+      if (!this.active || this.jam.id !== sessionId) throw new Error('Dieser Jam ist vorbei oder hat einen neuen Link.');
+    };
+    check();
+    const libraries = JSON.stringify(this.settings.libraries || []);
+    const [track] = await this.source.allowedTracks([trackId]);
+    check();
+    if (libraries !== JSON.stringify(this.settings.libraries || [])) throw new Error('Bibliotheksfreigabe geändert.');
+    this.jam.add(HOST, track, { playNow: playNow === true });
+    return this.status();
+  }
+
   async refreshQr() {
     const urls = this.server.urls();
     const url = urls?.lan || urls?.tailnet || null;
@@ -303,6 +360,7 @@ class JamHost extends EventEmitter {
     if (!this.jam.active) return { active: false, port: Number(this.settings.port) || 8765 };
     return {
       active: true,
+      sessionId: this.jam.id,
       port: this.server.port,
       urls: this.server.urls(),
       qr: this.qr.image,

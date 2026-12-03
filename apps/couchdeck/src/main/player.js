@@ -192,14 +192,19 @@ class Player extends EventEmitter {
   /** Spielt eine Liste von Item-IDs ab (aus der Oberfläche oder per Fernstart). */
   async playItems(ids, { startIndex = 0, startTicks, audioIndex, subtitleIndex, mediaSourceId } = {}) {
     if (!ids?.length) return;
-    if (this.current) await this.stop({ keepQueue: false, silent: true });
     // Ordner/Serien/Staffeln zu abspielbaren Items auflösen
     const resolved = [];
     for (const id of ids) resolved.push(...(await this.expand(id)));
     if (!resolved.length) throw new Error('Nichts Abspielbares gefunden');
+    await this.playResolved(resolved, startIndex, { startTicks, audioIndex, subtitleIndex, mediaSourceId });
+  }
+
+  async playResolved(resolved, startIndex, opts) {
+    if (this.current || this.loading) await this.stop({ silent: true });
     this.queue = resolved;
     this.index = Math.min(startIndex, resolved.length - 1);
-    await this.playCurrent({ startTicks, audioIndex, subtitleIndex, mediaSourceId });
+    try { await this.playCurrent(opts); }
+    catch (e) { this.setLoading(false); throw e; }
   }
 
   enqueue(ids, next) {
@@ -335,6 +340,7 @@ class Player extends EventEmitter {
     info.externalSubs.forEach((s, i) => subMap.set(s.index, embeddedSubs.length + i + 1));
 
     const segments = (await this.jf.mediaSegments(id)).Items || [];
+    if (gen !== this.loadGen) return;
 
     this.current = {
       item, info, audioMap, subMap, segments,
@@ -351,6 +357,7 @@ class Player extends EventEmitter {
     const sid = this.current.subtitleIndex >= 0 ? subMap.get(this.current.subtitleIndex) : null;
     const t = this.title(item);
     const opt = [`force-media-title=%${Buffer.byteLength(t)}%${t}`]; // mpv-Escaping für Sonderzeichen
+    if (item.Type === 'Audio') opt.push('vid=no'); // eingebettete Cover dürfen den Mini-Player nicht verdecken
     if (aid) opt.push(`aid=${aid}`);
     opt.push(`sid=${sid || 'no'}`);
     await this.mpv.command('loadfile', info.streamUrl, 'replace', -1, opt.join(',') + start).catch(async () =>
@@ -577,6 +584,8 @@ class Player extends EventEmitter {
       await this.finishForSwitch();
       this.index++;
       await this.playCurrent({ startTicks: 0 });
+    } else if (this.current?.item.Type === 'Audio') {
+      this.osd('Letzter Titel');
     } else if (this.current) {
       const nxt = await this.jf.nextEpisode(this.current.item).catch(() => null);
       if (nxt) { await this.finishForSwitch(); this.queue.push(nxt.Id); this.index++; await this.playCurrent({ startTicks: 0 }); }
@@ -763,7 +772,7 @@ class Player extends EventEmitter {
 
   upNextEnabled() {
     const c = this.current;
-    return !!c && config.get().player.autoplayNext && !c.upNextCancelled && !c.stopAfter && this.hasNextCandidate();
+    return !!c && c.item.Type !== 'Audio' && config.get().player.autoplayNext && !c.upNextCancelled && !c.stopAfter && this.hasNextCandidate();
   }
 
   /** Startet kurz vor Schluss (Abspann-Segment bzw. 25 s vor Ende) einen Countdown. */
@@ -817,10 +826,12 @@ class Player extends EventEmitter {
     if (cur.yt && (cur.recoveries || cur.didReload)) this.mpvTainted = true;
     this.state.pos = this.state.duration || this.state.pos;
     await this.report('stopped');
+    if (this.current !== cur) return;
     clearInterval(this.progressTimer);
-    if (config.get().player.autoplayNext && !cur.upNextCancelled && !cur.stopAfter) {
+    const music = cur.item.Type === 'Audio';
+    if ((music || config.get().player.autoplayNext) && !cur.upNextCancelled && !cur.stopAfter) {
       let nextId = this.queue[this.index + 1];
-      if (!nextId) {
+      if (!nextId && !music) {
         const nxt = await this.jf.nextEpisode(cur.item).catch(() => null);
         if (nxt) { this.queue.push(nxt.Id); nextId = nxt.Id; }
       }

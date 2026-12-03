@@ -35,6 +35,81 @@ function setup() {
 const t = (n) => ({ id: 't' + n, title: 'Lied ' + n });
 const tick = () => new Promise((r) => setImmediate(r));
 
+function albumPlayback(player) {
+  player.current = { item: { Id: 't2', Type: 'Audio' }, started: true };
+  player.queue = ['t1', 't2', 't3', 't2'];
+  player.index = 1;
+  player.state = { pos: 42, paused: true };
+}
+
+test('Übernahme ist einmalig, hält Position und erhält wiederholte Einträge', async () => {
+  const { host, player, jam } = setup();
+  albumPlayback(player);
+  host.source.allowedTracks = async ids => ids.map(id => t(id.slice(1)));
+  try {
+    const [a, b] = await Promise.all([host.start({ fromPlayer: true }), host.start({ fromPlayer: true })]);
+    assert.equal(a.sessionId, b.sessionId);
+    assert.deepEqual(player.plays, []);
+    assert.deepEqual(player.queue, ['t2']);
+    assert.equal(a.progress.pos, 42);
+    assert.equal(a.progress.paused, true);
+    assert.deepEqual(jam.queue.map(e => e.track.id), ['t3', 't2']);
+    player.end();
+    await tick();
+    assert.deepEqual(player.plays, ['t3']);
+  } finally { await host.shutdown(); }
+});
+
+test('Startfehler lassen den Player samt Albumrest intakt', async () => {
+  for (const fail of ['Port', 'Titelwechsel', 'zu groß', 'Bibliothek']) {
+    const { host, player } = setup();
+    albumPlayback(player);
+    const original = player.queue;
+    host.source.allowedTracks = async ids => {
+      if (fail === 'Bibliothek') throw new Error('Nicht freigegeben');
+      if (fail === 'Titelwechsel') player.current.endReason = 'eof';
+      return ids.map(id => ({ id }));
+    };
+    if (fail === 'zu groß') host.jam.limits.queueMax = 1;
+    if (fail === 'Port') host.server.start = async () => { throw Object.assign(new Error(), { code: 'EADDRINUSE' }); };
+    try {
+      await assert.rejects(host.start({ fromPlayer: true }));
+      assert.equal(player.queue, original);
+      assert.equal(player.index, 1);
+      assert.equal(host.active, false);
+      assert.equal(host.server.server, null);
+    } finally { await host.shutdown(); }
+  }
+});
+
+test('Gastgeber-Sofortwahl startet einen leeren Jam genau einmal und erhält wartende Wünsche', async () => {
+  const { host, player, jam } = setup();
+  host.source.allowedTracks = async ([id]) => [{ id }];
+  const { sessionId } = await host.start();
+  try {
+    const select = (trackId, playNow) => host.selectTrack({ sessionId, trackId, playNow });
+    await select('t1', true);
+    const guest = jam.join('Anna');
+    jam.add(guest.id, t(2));
+    await select('t3', true);
+    await tick();
+    assert.deepEqual(player.plays, ['t1', 't3']);
+    assert.deepEqual(jam.queue.map(e => e.track.id), ['t2']);
+    await player.stop();
+    await select('t4', false);
+    assert.equal(jam.mode, 'stopped');
+    await select('t4', true);
+    await tick();
+    assert.deepEqual(jam.queue.map(e => e.track.id), ['t2', 't4']);
+    player.playOther('film');
+    await select('t5', true);
+    assert.equal(jam.mode, 'interrupted');
+    assert.equal(player.current.item.Id, 'film');
+    await host.rotate();
+    await assert.rejects(select('t1', true));
+  } finally { await host.shutdown(); }
+});
+
 test('Song zu Ende → nächster; Stopp am Fernseher hält an; Weiter startet neu', async () => {
   const { host, player, jam } = setup();
   await host.start();

@@ -1,7 +1,7 @@
 // Couchdeck als TrueNAS-App (Container) in der Test-VM prüfen – ohne StackPilot-Übergabe, ohne Ton.
 //   sudo docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:cdtest .
 //   node scripts/testvm/couchdeck-jam-fixture.mjs setup <lauf>        (Testmusik + config.json)
-//   node scripts/testvm/couchdeck-container-check.cjs <lauf> [abbild]
+//   node scripts/testvm/couchdeck-container-check.cjs <lauf> [abbild] [--ohne-entdecken]
 // Prüft: Rechte (568, keine Capabilities), Oberfläche in cage auf der virtuellen GPU der VM,
 // Menü ohne Server-Ein/Aus und Bluetooth, Jam ohne Bild, Jam übersteht „App-Update“ (docker stop/start),
 // Start ohne Übergabeordner. Räumt Container und Ordner am Ende auf (Testmusik: fixture cleanup).
@@ -145,9 +145,9 @@ async function evaluate(port, expression) {
     assert.ok(Math.abs(css.full - css.w - st.rect.column) <= 2, JSON.stringify(css));
     pipJs('exit');
     await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.fullscreen_mode === 1), 10000, 'zurück im Vollbild');
-    dexec("pkill -f 'lavfi[:]testsrc' || true");
+    dexec("pkill -f 'lavfi[:]testsrc'");
   });
-  await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {
+  if (!process.argv.includes('--ohne-entdecken')) await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {
     await evaluate(9333, 'push(ytDiscoverScreen()) && true');
     const cards = await until(() => evaluate(9333, "(() => { const c = [...document.querySelectorAll('.screen:not([hidden]) .grid .card.yt')]; return c.length >= 8 && c.map((n) => n.querySelector('.why')?.textContent || ''); })()"), 120000, 'Entdecken-Karten');
     assert.ok(cards.every((w) => w.length > 0), 'jede Karte mit Herkunft');

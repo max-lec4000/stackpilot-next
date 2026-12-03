@@ -331,6 +331,7 @@ function row(title, items, opts = {}) {
 }
 
 function openItem(it) {
+  if (it.Type === 'MusicAlbum') { push(albumScreen(it)); return; }
   if (it.Type === 'CollectionFolder' || it.Type === 'UserView' || it.Type === 'Folder' || it.Type === 'BoxSet') {
     push(libraryScreen(it));
   } else if (it.Type === 'Season') {
@@ -2559,6 +2560,92 @@ async function openHiddenChannels() {
 
 // ---------- Musik ----------
 
+function jamTrackDialog(track, sessionId) {
+  let busy = false;
+  const choose = async playNow => {
+    if (busy) return;
+    busy = true;
+    try {
+      const st = await call('jam:select-track', { trackId: track.id, sessionId, playNow });
+      closeOverlay();
+      toast(st.state.mode === 'interrupted' ? 'Jam wartet auf das Ende der anderen Wiedergabe.' :
+        playNow ? 'Im Jam gestartet' : 'Zum Jam hinzugefügt');
+    } catch { /* call zeigt den Fehler */ } finally { busy = false; }
+  };
+  showOverlay(h('div', { class: 'dialog jam-track-choice' }, h('h2', {}, track.title), h('div', { class: 'actions' },
+    h('button', { class: 'action primary focusable', oncdselect: () => choose(false) }, 'An den Jam anhängen'),
+    h('button', { class: 'action focusable', oncdselect: () => choose(true) }, 'Jetzt im Jam spielen'),
+    h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Zurück'))), { centered: true });
+}
+
+function albumScreen(item, sessionId = null) {
+  const node = h('div', { class: 'screen' });
+  const list = h('div', {});
+  const select = track => {
+    if (sessionId || S.jam?.active) {
+      if (track) jamTrackDialog(track, sessionId || S.jam.sessionId);
+      return;
+    }
+    return call('music:play', { albumId: item.Id, trackId: track?.id }).catch(() => {});
+  };
+  const start = h('button', { class: 'action primary focusable', oncdselect: () => select(null) }, '▶ Album abspielen');
+  const actions = h('div', { class: 'actions' }, start);
+  if (!sessionId) actions.append(h('button', { class: 'action focusable', oncdselect: () => push(detailScreen(item)) }, 'Albumdetails'));
+  node.append(h('div', { class: 'scroll' }, sectionHead('♪', item.Name, item.AlbumArtist || ''), actions, list));
+  let loaded = false;
+  function update(st) { start.hidden = !loaded || !!sessionId || !!st?.active; }
+  update(S.jam);
+  const screen = { node, async render() {
+    jamWatchers.add(update);
+    try {
+      S.jam = await cd.call('jam:status');
+      const { tracks } = await call('music:album', { albumId: item.Id, forJam: !!sessionId });
+      loaded = tracks.length > 0;
+      update(S.jam);
+      if (!loaded) list.textContent = 'Keine verfügbaren Titel.';
+      const multi = tracks.some(t => t.disc !== tracks[0].disc);
+      let disc;
+      for (const track of tracks) {
+        if (multi && track.disc !== disc) list.append(h('h3', {}, 'CD ' + track.disc));
+        disc = track.disc;
+        list.append(h('button', { class: 'list-item focusable', oncdselect: () => select(track) },
+          [track.number, track.title, track.duration && fmtDur(track.duration)].filter(Boolean).join(' · ')));
+      }
+      if (S.stack.at(-1) === screen) focusFirst(screen);
+    } catch (e) { list.textContent = e.message; }
+  }, destroy() { jamWatchers.delete(update); } };
+  return screen;
+}
+
+function jamPickerScreen(sessionId) {
+  const results = h('div', { class: 'search-results' });
+  let seq = 0, timer;
+  async function search(term, version) {
+    try {
+      const data = await cd.call('jam:pick', term.trim());
+      if (version !== seq) return;
+      const button = (label, fn) => h('button', { class: 'list-item focusable', oncdselect: fn }, label);
+      results.replaceChildren(...data.tracks.map(t => button([t.title, t.artist].filter(Boolean).join(' · '), () => jamTrackDialog(t, sessionId))),
+        ...data.albums.map(a => button('Album · ' + a.title, () => push(albumScreen({ Id: a.id, Name: a.title, AlbumArtist: a.artist }, sessionId)))));
+      if (!results.childElementCount) results.textContent = 'Keine Treffer.';
+    } catch (e) { if (version === seq) results.textContent = e.message; }
+  }
+  const kb = keyboard(value => {
+    clearTimeout(timer);
+    const version = ++seq;
+    timer = setTimeout(() => search(value, version), 250);
+  });
+  const node = h('div', { class: 'screen' }, h('div', { class: 'scroll' }, sectionHead('♪', 'Musik auswählen', 'Titel oder Album suchen'),
+    h('div', { class: 'search-layout' }, kb.node, results)));
+  return { node, keyboard: kb, render: () => search('', ++seq), destroy() { clearTimeout(timer); seq++; },
+    onAction(a) {
+      if (!focused?.closest('.osk')) return false;
+      if (a === 'west') { kb.backspace(); return true; }
+      if (a === 'north') { kb.type(' '); return true; }
+      return false;
+    } };
+}
+
 function musicHomeScreen() {
   const node = h('div', { class: 'screen' });
   const content = h('div', {}, h('div', { class: 'spinner' }));
@@ -2594,7 +2681,7 @@ function musicHomeScreen() {
 // Gäste scannen den QR-Code und bestimmen über eine Webseite die Musik (siehe docs/musik-jam.md).
 
 const jamWatchers = new Set();
-cd.on('jam', (st) => { S.jam = st; for (const fn of jamWatchers) fn(st); });
+cd.on('jam', (st) => { S.jam = st; for (const fn of jamWatchers) fn(st); drawMini(S.player); });
 
 function jamChip() {
   const b = h('button', { class: 'chip focusable jam-chip', oncdselect: () => push(jamScreen()) }, '🎉 Musik-Jam');
@@ -2665,6 +2752,7 @@ function jamScreen() {
         h('div', { class: 'jam-sub' }, c ? [c.artist, c.album].filter(Boolean).join(' · ') : 'Gäste hängen über den QR-Code Songs an.'),
         c ? h('div', { class: 'jam-by' }, 'von ' + c.by) : null,
         h('div', { class: 'actions' },
+          h('button', { class: 'action primary focusable', data: { key: 'pick' }, oncdselect: () => push(jamPickerScreen(st.sessionId)) }, 'Musik auswählen'),
           c && s.mode === 'playing' ? h('button', { class: 'action focusable', data: { key: 'skip' }, oncdselect: () => hostAct({ type: 'skip' }) }, '⏭ Überspringen') : null,
           (s.mode === 'stopped' || s.mode === 'interrupted' || (!c && s.queue.length)) ? h('button', { class: 'action primary focusable', data: { key: 'resume' }, oncdselect: () => hostAct({ type: 'resume' }) }, '▶ Weiter') : null,
           h('button', { class: 'action focusable', data: { key: 'rotate' }, oncdselect: () => confirmDialog('Neuer Link?', 'Alle Gäste müssen den QR-Code neu scannen. Die Warteschlange bleibt.', 'Neuer Link', async () => { try { const r = await call('jam:rotate'); S.jam = r; draw(r); } catch { /* Meldung kam schon */ } }) }, '🔗 Neuer Link'),
@@ -2740,12 +2828,24 @@ function drawMini(p) {
     mini.time = h('div', { class: 'mini-time' });
     mini.bar = h('i');
     mini.audioBtns = [ctl('⏮', 'prev'), ctl('⏯', 'toggle'), ctl('⏭', 'next'), ctl('⏹', 'stop')];
+    const openJam = async () => {
+      if (mini.jamBtn.disabled) return;
+      mini.jamBtn.disabled = true;
+      try {
+        S.jam = await call('jam:from-player');
+        if (!S.stack.at(-1)?.node.classList.contains('jam-screen')) push(jamScreen());
+        else focusFirst(S.stack.at(-1));
+      } catch { /* call zeigt den Fehler */ } finally { mini.jamBtn.disabled = false; }
+    };
+    mini.jamBtn = h('button', { class: 'mini-btn mini-jam', onclick: e => { e.stopPropagation(); openJam(); }, oncdselect: openJam });
+    mini.audioBtns.push(mini.jamBtn);
     mini.pipBtns = [ctl('⤢', 'pip-exit', 'Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹', 'stop', 'Beenden')];
     mini.btnBox = h('div', { class: 'mini-btns' });
     mini.el.append(h('div', { class: 'mini-eq' }, [1, 2, 3, 4].map(() => h('i'))),
       h('div', { class: 'mini-info' }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);
   }
   const want = pip ? mini.pipBtns : mini.audioBtns;
+  mini.jamBtn.textContent = S.jam?.active ? 'Jam öffnen' : 'Jam starten';
   if (mini.btns !== want) { mini.btns = want; mini.btnBox.replaceChildren(...want); }
   mini.el.classList.toggle('pip', pip);
   mini.title.textContent = p.title || '';

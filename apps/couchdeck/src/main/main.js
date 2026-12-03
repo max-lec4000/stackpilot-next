@@ -18,6 +18,7 @@ const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
 const { Remote } = require('./remote');
 const { JamHost } = require('./jam-host');
+const { JellyfinMusic, jfAlbum } = require('./music-source');
 
 const windowed = process.argv.includes('--windowed');
 // Ohne Bild (Fernseher aus): nur Musik-Jam, Fernsteuerung und Jellyfin – kein Fenster, kein Controller.
@@ -42,6 +43,7 @@ const seerr = new Seerr(jf);
 let win = null;
 // Musik-Jam: Gäste hängen über eine Webseite Songs an (läuft nur, solange ein Jam aktiv ist)
 const jam = new JamHost({ jf, player, system, config, log: (...a) => log(...a), stateFile: require('path').join(config.DIR, 'jam-state.json') });
+const music = new JellyfinMusic(jf);
 // Bild-in-Bild (nur unter sway): mpv klein in der rechten Spalte, Oberfläche rückt nach links
 const pip = new Pip({ log: (...a) => log(...a) });
 function publishPip() { send('pip', pip.state()); }
@@ -539,6 +541,25 @@ const handlers = {
   'jf:imageBase': () => jf.base,
   'jam:status': () => jam.status(),
   'jam:start': () => jam.start(),
+  'jam:from-player': () => jam.start({ fromPlayer: true }),
+  'jam:select-track': a => jam.selectTrack(a),
+  'jam:pick': async term => {
+    if (!jam.active) throw new Error('Der Jam ist vorbei.');
+    if (term) return jam.source.search(term);
+    const albums = await jam.source.perView(parentId => jf.items({ parentId, recursive: true,
+      includeItemTypes: 'MusicAlbum', sortBy: 'DateCreated', sortOrder: 'Descending', limit: 24 })
+      .then(result => result.Items.map(jfAlbum)));
+    return { albums, tracks: [] };
+  },
+  'music:album': ({ albumId, forJam }) => (forJam ? jam.source : music).album(albumId),
+  'music:play': async ({ albumId, trackId }) => {
+    const { tracks } = await music.album(albumId);
+    if (jam.active || jam.opening) throw new Error('Bitte den Titel im Jam auswählen.');
+    if (!tracks.length) throw new Error('Dieses Album enthält keine verfügbaren Titel.');
+    const index = trackId == null ? 0 : tracks.findIndex(t => t.id === trackId);
+    if (index < 0) throw new Error('Der gewählte Titel ist nicht mehr verfügbar.');
+    await player.playResolved(tracks.map(t => t.id), index, { startTicks: 0 });
+  },
   'jam:stop': () => jam.stop(),
   'jam:rotate': () => jam.rotate(),
   'jam:action': (a) => jam.hostAction(a),

@@ -71,12 +71,18 @@ class Jam extends EventEmitter {
 
   // ---------- Lebenszyklus ----------
 
-  start({ volumeLimit } = {}) {
+  start({ volumeLimit, playingTracks = [] } = {}) {
+    const entries = playingTracks.map(track => this.entry({ id: HOST, name: 'Gastgeber' }, track));
     this.reset();
     this.active = true;
     this.id = randomId(6);
     this.token = randomId(16); // 128 Bit, steht im Link bzw. QR-Code
     if (Number.isFinite(volumeLimit)) this.volumeLimit = clampPercent(volumeLimit);
+    if (entries.length) {
+      this.current = { ...entries.shift(), startedAt: this.now() };
+      this.queue = entries;
+      this.mode = 'playing';
+    }
     this.log(HOST, 'start');
     this.changed();
     return this.token;
@@ -175,18 +181,22 @@ class Jam extends EventEmitter {
     return g;
   }
 
-  add(guestId, track) {
+  entry(actor, track) {
+    return { id: randomId(6), track: cleanTrack(track), by: actor.id, byName: actor.name, at: this.now() };
+  }
+
+  add(guestId, track, { playNow = false } = {}) {
     const g = this.actor(guestId);
-    const clean = cleanTrack(track);
     if (this.queue.length >= this.limits.queueMax) throw new JamError('queue-full', 'Die Warteschlange ist voll.');
     if (g.id !== HOST && this.queue.filter((e) => e.by === g.id).length >= this.limits.perGuestQueued) {
       throw new JamError('too-many', `Du hast schon ${this.limits.perGuestQueued} Songs in der Warteschlange.`);
     }
-    const entry = { id: randomId(6), track: clean, by: g.id, byName: g.name, at: this.now() };
-    this.queue.push(entry);
-    this.log(g.id, 'add', { title: clean.title });
+    const entry = this.entry(g, track);
+    if (playNow && g.id === HOST) this.queue.unshift(entry);
+    else this.queue.push(entry);
+    this.log(g.id, 'add', { title: entry.track.title });
     // Nichts läuft gerade → sofort spielen (nicht, wenn der Gastgeber angehalten hat oder etwas anderes läuft)
-    if (!this.current && this.mode === 'idle') this.advance();
+    if ((playNow && g.id === HOST) || (!this.current && this.mode === 'idle')) this.advance();
     else this.changed();
     return entry;
   }

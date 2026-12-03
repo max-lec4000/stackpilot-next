@@ -310,7 +310,8 @@ class JamServer {
   }
 
   async serveCover(res, id) {
-    if (!ID.test(id) || !this.covers.has(id)) return this.plain(res, 404, 'Kein Bild.');
+    if (!ID.test(id) || !(this.covers.has(id) || this.jam.current?.track.cover === id ||
+      this.jam.queue.some(e => e.track.cover === id))) return this.plain(res, 404, 'Kein Bild.');
     let img = this.coverCache.get(id);
     if (!img) {
       img = await this.source.cover(id).catch(() => null);

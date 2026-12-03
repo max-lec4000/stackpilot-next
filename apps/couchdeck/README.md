@@ -77,6 +77,17 @@ Konten, die mit Werkzeugen wie yt-dlp genutzt werden, einschränken. Die Anmelde
 darf nur Google/YouTube-Adressen öffnen und hat keinen Zugriff auf Couchdeck. Der
 QR-Code zum Ansehen auf dem Handy bleibt als Ausweichweg.
 
+## Alben abspielen
+
+Öffne unter **♪ Musik** ein Jellyfin-Album. **Album abspielen** startet mit dem ersten
+Titel. Wähle einen Song mit **A**, um ab dort bis zum Albumende zu hören. Bei mehreren
+CDs spielt Couchdeck die Titel in CD-Reihenfolge.
+
+Mit **↓** am unteren Rand erreichst du den Mini-Player. **Jam starten** übernimmt
+den laufenden Titel an seiner aktuellen Stelle und hängt den Rest des Albums an.
+Ein pausierter Titel bleibt pausiert. Für die Übernahme müssen alle verbleibenden
+Titel für den Jam freigegeben sein und in die Warteschlange passen.
+
 ## Musik-Jam
 
 Gäste bestimmen gemeinsam die Musik: **♪ Musik → 🎉 Musik-Jam → Jam starten**. Am Fernseher
@@ -85,6 +96,12 @@ ohne Konto), sucht in der Jellyfin-Musik und hängt Songs an die gemeinsame Wart
 Alle dürfen verschieben, löschen (mit Rückgängig), überspringen und die Lautstärke bis zur
 Grenze (Vorgabe 70 %) ändern. Am Fernseher: A = jetzt spielen, X = löschen, Y = Gast sperren,
 LT/RT = verschieben; „Neuer Link“ wirft alle Gäste raus, die Warteschlange bleibt.
+
+Als Gastgeber kannst du am Fernseher **Musik auswählen**, ein Album öffnen oder
+einen Song suchen. **An den Jam anhängen** stellt ihn hinten an. **Jetzt im Jam
+spielen** wechselt direkt zum gewählten Song. Die übrigen Wünsche behalten ihre
+Reihenfolge.
+
 Der Gastdienst läuft nur während eines Jams (Port 8765, `jam.port` in `config.json`) und
 nimmt nur Anfragen aus privaten Netzen und dem Tailnet an. Geht der Fernseher aus, spielt der
 Jam ohne Bild weiter (`couchdeck-headless`); beim Einschalten übernimmt wieder die Oberfläche –

@@ -49,6 +49,8 @@ class JamHost extends EventEmitter {
     player.on('started', (s) => { if (!this.frozen) this.onPlayerStarted(s); });
     player.on('ended', (e) => { if (!this.frozen) this.onPlayerEnded(e); });
     player.on('state', (s) => { if (!this.frozen) this.onPlayerState(s); });
+    // Solange ein Jam läuft, bestimmt er die Reihenfolge (Mischen/Wiederholen des Players ruhen)
+    player.queueOwner = () => (this.jam.active && !this.frozen ? 'jam' : null);
     // ⏭ im Mini-Player, RB oder „Nächster Titel“ aus Jellyfin: im Jam = überspringen
     player.nextHook = () => {
       if (this.frozen || !this.jam.active || !this.isJamPlayback()) return false;

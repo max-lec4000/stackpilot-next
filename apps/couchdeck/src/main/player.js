@@ -128,6 +128,13 @@ const SEGMENT_LABELS = {
 
 const OBSERVED = ['time-pos', 'pause', 'duration', 'volume', 'mute', 'aid', 'sid', 'idle-active'];
 
+/** Fisher-Yates (gleichmäßig gemischt). */
+function shuffleList(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
 class Player extends EventEmitter {
   constructor(jf, yt = null) {
     super();
@@ -201,6 +208,8 @@ class Player extends EventEmitter {
 
   async playResolved(resolved, startIndex, opts) {
     if (this.current || this.loading) await this.stop({ silent: true });
+    this.order = null; // Reihenfolge vor dem Mischen
+    this.radioIds = new Set(); // „offen gemischt“ angehängte Titel
     this.queue = resolved;
     this.index = Math.min(startIndex, resolved.length - 1);
     try { await this.playCurrent(opts); }
@@ -211,7 +220,124 @@ class Player extends EventEmitter {
     if (!this.current) return this.playItems(ids);
     if (next) this.queue.splice(this.index + 1, 0, ...ids);
     else this.queue.push(...ids);
+    if (this.order) this.order.push(...ids);
     this.osd(next ? 'Wird als Nächstes gespielt' : 'Zur Warteschlange hinzugefügt');
+    this.emit('queue');
+  }
+
+  // ---------- Musik: Warteschlange, Mischen, Wiederholen ----------
+  // Gilt nur für Musik, die Couchdeck selbst abspielt. Im Musik-Jam bestimmt der Jam die Reihenfolge.
+
+  musicMode() {
+    const m = config.get().music || {};
+    return { shuffle: !!m.shuffle, repeat: ['off', 'one', 'all', 'radio'].includes(m.repeat) ? m.repeat : 'off' };
+  }
+
+  ownsMusic() { return this.current?.item?.Type === 'Audio' && !this.queueOwner?.(); }
+
+  /** Mischen an/aus: der laufende Titel bleibt, die übrigen werden gemischt bzw. wieder geordnet. */
+  setShuffle(on) {
+    config.update({ music: { shuffle: !!on } });
+    if (!this.ownsMusic() || this.queue.length < 2) { this.emit('queue'); return this.queueInfo(); }
+    const cur = this.queue[this.index];
+    if (on) {
+      this.order = [...this.queue];
+      const rest = this.queue.filter((_, i) => i !== this.index);
+      this.queue = [cur, ...shuffleList(rest)];
+      this.index = 0;
+    } else if (this.order) {
+      const extra = this.queue.filter((id) => !this.order.includes(id)); // inzwischen angehängt
+      this.queue = [...this.order, ...extra];
+      this.index = Math.max(0, this.queue.indexOf(cur));
+      this.order = null;
+    }
+    this.emit('queue');
+    return this.queueInfo();
+  }
+
+  setRepeat(mode) {
+    if (!['off', 'one', 'all', 'radio'].includes(mode)) throw new Error('Unbekannte Wiederholung');
+    config.update({ music: { repeat: mode } });
+    if (mode === 'radio' && this.ownsMusic()) this.fillRadio(3).catch(() => {});
+    if (mode !== 'radio' && this.radioIds?.size) {
+      // „Offen gemischt“ aus: noch nicht gespielte Zufallstitel wieder herausnehmen
+      const ahead = (id, i) => i > this.index && this.radioIds.has(id);
+      this.queue = this.queue.filter((id, i) => !ahead(id, i));
+      if (this.order) this.order = this.order.filter((id) => this.queue.includes(id));
+    }
+    this.emit('queue');
+    return this.queueInfo();
+  }
+
+  /**
+   * „Offen gemischt“: zufällige Titel aus der ganzen Musik anhängen, so dass immer mindestens `min`
+   * davon nach dem laufenden Titel stehen (als Vorschau „Danach“ in der Warteschlange sichtbar).
+   */
+  async fillRadio(min = 3) {
+    this.radioIds ||= new Set();
+    const ahead = this.queue.slice(this.index + 1).filter((id) => this.radioIds.has(id)).length;
+    if (ahead >= min || this.radioFilling) return 0;
+    this.radioFilling = true;
+    try {
+      const res = await this.jf.items({ recursive: true, includeItemTypes: 'Audio', sortBy: 'Random', limit: 25, enableImages: false });
+      const have = new Set(this.queue.filter((x) => typeof x === 'string'));
+      const ids = (res.Items || []).map((it) => it.Id).filter((id) => id && !have.has(id));
+      this.radioIds ||= new Set();
+      for (const id of ids) this.radioIds.add(id);
+      this.queue.push(...ids);
+      if (this.order) this.order.push(...ids);
+      if (ids.length) this.emit('queue');
+      return ids.length;
+    } finally { this.radioFilling = false; }
+  }
+
+  /** Nächster Musiktitel nach Modus; -1 = Ende. manual: ⏭ gedrückt (dann kein „Titel wiederholen“). */
+  async musicNextIndex(manual) {
+    const m = this.musicMode();
+    if (!manual && m.repeat === 'one') return this.index;
+    if (this.index + 1 < this.queue.length) return this.index + 1;
+    if (m.repeat === 'all' && this.queue.length) {
+      if (m.shuffle && this.queue.length > 2) { // neue Runde, neu gemischt (nicht derselbe Titel zweimal hintereinander)
+        const last = this.queue[this.index];
+        const rest = shuffleList(this.queue.filter((_, i) => i !== this.index));
+        this.queue = [...rest, last];
+        this.emit('queue');
+      }
+      return 0;
+    }
+    if (m.repeat === 'radio' && (await this.fillRadio(1))) return this.index + 1;
+    return -1;
+  }
+
+  /** Warteschlange für die Anzeige (nur IDs; Titel/Cover ergänzt der Hauptprozess). */
+  queueInfo() {
+    const m = this.musicMode();
+    return {
+      active: this.current?.item?.Type === 'Audio', owner: this.queueOwner?.() || null, index: this.index,
+      ids: this.queue.map((x) => (typeof x === 'string' ? x : null)), radio: [...(this.radioIds || [])],
+      shuffle: m.shuffle, repeat: m.repeat,
+    };
+  }
+
+  /** In der Warteschlange springen. */
+  async jumpTo(i) {
+    if (!this.ownsMusic() || !Number.isInteger(i) || i < 0 || i >= this.queue.length) throw new Error('Titel nicht in der Warteschlange');
+    if (i === this.index) return this.seekAbsolute(0);
+    await this.finishForSwitch();
+    this.index = i;
+    await this.playCurrent({ startTicks: 0 });
+  }
+
+  /** Titel aus der Warteschlange nehmen (der laufende: weiter zum nächsten). */
+  async removeAt(i) {
+    if (!this.ownsMusic() || !Number.isInteger(i) || i < 0 || i >= this.queue.length) throw new Error('Titel nicht in der Warteschlange');
+    if (i === this.index) return this.next();
+    const [id] = this.queue.splice(i, 1);
+    if (i < this.index) this.index -= 1;
+    if (this.order) { const k = this.order.indexOf(id); if (k >= 0) this.order.splice(k, 1); }
+    this.radioIds?.delete(id);
+    this.emit('queue');
+    return this.queueInfo();
   }
 
   async expand(id) {
@@ -585,7 +711,9 @@ class Player extends EventEmitter {
       this.index++;
       await this.playCurrent({ startTicks: 0 });
     } else if (this.current?.item.Type === 'Audio') {
-      this.osd('Letzter Titel');
+      const i = this.ownsMusic() ? await this.musicNextIndex(true) : -1;
+      if (i >= 0) { await this.finishForSwitch(); this.index = i; await this.playCurrent({ startTicks: 0 }); }
+      else this.osd('Letzter Titel');
     } else if (this.current) {
       const nxt = await this.jf.nextEpisode(this.current.item).catch(() => null);
       if (nxt) { await this.finishForSwitch(); this.queue.push(nxt.Id); this.index++; await this.playCurrent({ startTicks: 0 }); }
@@ -829,7 +957,14 @@ class Player extends EventEmitter {
     if (this.current !== cur) return;
     clearInterval(this.progressTimer);
     const music = cur.item.Type === 'Audio';
-    if ((music || config.get().player.autoplayNext) && !cur.upNextCancelled && !cur.stopAfter) {
+    if (music && !this.queueOwner?.() && !cur.upNextCancelled && !cur.stopAfter) {
+      const i = await this.musicNextIndex(false);
+      if (i >= 0) {
+        this.current = null;
+        this.index = i;
+        try { await this.playCurrent({ startTicks: 0 }); return; } catch (err) { this.emit('error', err.message); }
+      }
+    } else if ((music || config.get().player.autoplayNext) && !cur.upNextCancelled && !cur.stopAfter) {
       let nextId = this.queue[this.index + 1];
       if (!nextId && !music) {
         const nxt = await this.jf.nextEpisode(cur.item).catch(() => null);
@@ -924,4 +1059,4 @@ class Player extends EventEmitter {
   }
 }
 
-module.exports = { Player };
+module.exports = { Player, shuffleList };

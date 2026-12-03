@@ -50,6 +50,7 @@ RUN set -eu; cd /opt/couchdeck/app/deploy; \
     install -m 644 sway.conf /opt/couchdeck/sway.conf; \
     install -d -m 755 /opt/couchdeck/pipewire.conf.d; \
     install -m 755 truenas/set-seerr-key /opt/couchdeck/set-seerr-key; \
+    install -m 755 truenas/hoerprotokoll /opt/couchdeck/hoerprotokoll; \
     chown -R root:root /opt/couchdeck; \
     groupadd -g 568 apps; useradd -u 568 -g 568 -d /data -M -s /bin/bash -c "Couchdeck (TrueNAS apps)" apps
 

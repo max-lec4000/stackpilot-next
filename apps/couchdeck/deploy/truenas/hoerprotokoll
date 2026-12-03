@@ -1,0 +1,6 @@
+#!/bin/sh
+# Hörprotokoll verwalten (im Couchdeck-Container als 568):
+#   sudo docker exec -it -u 568 $(sudo docker ps -qf name=couchdeck) /opt/couchdeck/hoerprotokoll add-user <name>
+#   … list-users | remove-user <name> | stats
+export HOERPROTOKOLL_DIR="${HOERPROTOKOLL_DIR:-${HOME:-/data}/hoerprotokoll}"
+ELECTRON_RUN_AS_NODE=1 exec /opt/couchdeck/electron/electron /opt/couchdeck/app/src/main/hoerprotokoll.js "$@"

@@ -2,6 +2,25 @@
 
 ## 0.5.0 – November 2026
 
+### Hörprotokoll für den Musik-Rückblick (Couchdeck 0.10.0)
+
+- Kleiner, ListenBrainz-kompatibler Empfänger im Couchdeck-Container (Port 4180, nur
+  private Netze): Navidrome meldet jede Wiedergabe mit dem Token des jeweiligen Nutzers,
+  gespeichert je Nutzer und Monat (Zeit, Titel, Künstler, Album, Dauer, MusicBrainz-IDs).
+  Grundlage für einen späteren Rückblick („Wrapped“). Verwaltung per
+  `/opt/couchdeck/hoerprotokoll add-user|list-users|remove-user|stats`.
+
+### Musik: „Läuft gerade“ und Warteschlange (Couchdeck 0.9.0)
+
+- Große Ansicht „Läuft gerade“ mit Albumcover, Titel, Fortschritt und Steuerung; die
+  Warteschlange blendet sich per Knopf (oder Y) ein – Titel anspringen (A) oder
+  herausnehmen (X). Öffnen über ⤢ in der Musik-Leiste, Klick auf den Titel dort oder
+  über die Musikseite.
+- ⤮ Mischen (gemischt ↔ Reihenfolge) und Wiederholen: am Ende aufhören, Titel,
+  Album/Liste, oder danach „offen gemischt“ aus aller Musik (die nächsten Zufallstitel
+  stehen sichtbar in der Warteschlange). Im Musik-Jam bestimmt der Jam die Reihenfolge.
+- Bild-in-Bild auch per Maus: Knopf „⧉ Bild in Bild“ in der Player-Leiste.
+
 ### Vorschau: StackPilot auf TrueNAS/HexOS (Grundlage)
 
 - Neue Betriebsart „truenas“ (nur mit `STACKPILOT_PLATFORM=truenas`): StackPilot

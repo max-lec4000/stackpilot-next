@@ -329,6 +329,12 @@ local function draw()
     hit(mx, cy - bh / 2, mx + mw, cy + bh / 2, function() if S.menu then close_menu() else open_menu() end end)
     local vw = p(270)
     local vx = mx - p(20) - vw
+    -- Bild-in-Bild (Maus): Video klein nach rechts, Oberfläche bedienbar
+    local pw = p(190)
+    local pxp = vx - p(20) - pw
+    glass(pxp, cy - bh / 2, pw, bh)
+    add(text(pxp + pw / 2, cy, '⧉  Bild in Bild', p(24), WHITE, 5, true))
+    hit(pxp, cy - bh / 2, pxp + pw, cy + bh / 2, function() send('pip') end)
     glass(vx, cy - bh / 2, vw, bh)
     local vt = S.volume and (S.mute and 'stumm' or (S.volume .. ' %')) or '–'
     add(text(vx + p(36), cy, '−', p(34), WHITE, 5, true))

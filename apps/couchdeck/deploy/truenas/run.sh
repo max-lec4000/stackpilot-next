@@ -70,6 +70,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 
 keep pipewire
 keep wireplumber
 keep pipewire-pulse
+# Hörprotokoll (Wiedergaben je Nutzer für den Rückblick; Navidrome meldet hierher). Aus mit HOERPROTOKOLL_PORT=0
+if [ "${HOERPROTOKOLL_PORT:-4180}" != 0 ]; then
+  keep env ELECTRON_RUN_AS_NODE=1 HOERPROTOKOLL_DIR="$HOME/hoerprotokoll" HOERPROTOKOLL_PORT="${HOERPROTOKOLL_PORT:-4180}" \
+    /opt/couchdeck/electron/electron /opt/couchdeck/app/src/main/hoerprotokoll.js serve
+fi
 
 stop() {
   log "App wird beendet – Couchdeck sauber beenden"

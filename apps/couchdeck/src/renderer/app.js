@@ -2558,6 +2558,130 @@ async function openHiddenChannels() {
   showOverlay(box, { centered: true });
 }
 
+// ---------- Läuft gerade (Musik): großes Cover, Steuerung, Warteschlange ----------
+
+const playerWatchers = new Set();
+const queueWatchers = new Set();
+const REPEAT = {
+  off: ['➝', 'Am Ende aufhören'], one: ['🔂', 'Titel wiederholen'],
+  all: ['🔁', 'Album/Liste wiederholen'], radio: ['∞', 'Danach offen gemischt (aus aller Musik)'],
+};
+const REPEAT_NEXT = { off: 'one', one: 'all', all: 'radio', radio: 'off' };
+
+function nowPlayingScreen({ showQueue = false } = {}) {
+  const node = h('div', { class: 'screen now-playing' });
+  const cover = h('div', { class: 'np-cover' });
+  const title = h('h1', { class: 'np-title' });
+  const sub = h('p', { class: 'np-sub' });
+  const bar = h('i');
+  const time = h('div', { class: 'np-time' });
+  const mode = h('p', { class: 'np-mode' });
+  const note = h('p', { class: 'np-note' });
+  const btn = (label, fn, extraClass = '', titleText = '') => {
+    const b = h('button', { class: `np-btn focusable ${extraClass}`, title: titleText, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
+    b.addEventListener('cdselect', fn);
+    return b;
+  };
+  const ctl = (cmd) => () => cd.call('player:control', cmd);
+  let q = null; let queueOpen = showQueue;
+  const shuffleBtn = btn('⤮', () => call('player:shuffle', !q?.shuffle).then(applyQueue), '', 'Mischen');
+  const repeatBtn = btn('➝', () => call('player:repeat', REPEAT_NEXT[q?.repeat || 'off']).then(applyQueue), '', 'Wiederholen');
+  const playBtn = btn('⏯', ctl('toggle'), 'big', 'Pause/Weiter');
+  const queueBtn = btn('☰ Warteschlange', () => { queueOpen = !queueOpen; drawQueue(); }, 'wide');
+  const jamBtn = btn('Jam starten', async () => {
+    try { S.jam = await call('jam:from-player'); push(jamScreen()); } catch { /* call zeigt den Fehler */ }
+  }, 'wide');
+  const controls = h('div', { class: 'np-controls' }, shuffleBtn, btn('⏮', ctl('prev'), '', 'Zurück'), playBtn, btn('⏭', ctl('next'), '', 'Weiter'), repeatBtn);
+  const extra = h('div', { class: 'np-extra' }, queueBtn, jamBtn, btn('⏹ Beenden', ctl('stop'), 'wide'));
+  const list = h('div', { class: 'np-queue' });
+  node.append(h('div', { class: 'scroll' }, h('div', { class: 'np-layout' },
+    h('div', { class: 'np-left' }, cover),
+    h('div', { class: 'np-info' }, title, sub, h('div', { class: 'np-prog' }, bar), time, controls, mode, note, extra),
+    list)));
+
+  function drawState(p) {
+    if (!p?.active || !p.audio) { if (S.stack.at(-1) === screen && !S.overlay) pop(); return; }
+    bar.style.width = p.duration ? `${(p.pos / p.duration) * 100}%` : '0%';
+    time.textContent = `${fmtDur(p.pos)} / ${fmtDur(p.duration)}${p.paused ? ' · Pause' : ''}`;
+    playBtn.textContent = p.paused ? '▶' : '⏸';
+    if (!q || q.items?.[q.index]?.Id !== p.itemId) loadQueue();
+  }
+
+  function drawQueue() {
+    list.hidden = !queueOpen;
+    queueBtn.classList.toggle('on', queueOpen);
+    if (!q) return;
+    const own = !q.owner;
+    shuffleBtn.hidden = !own; repeatBtn.hidden = !own;
+    note.textContent = own ? '' : 'Der Musik-Jam bestimmt die Reihenfolge – Wünsche und Reihenfolge in der Jam-Ansicht.';
+    jamBtn.textContent = S.jam?.active ? 'Jam öffnen' : 'Jam starten';
+    const keep = focused && list.contains(focused) ? focused.queueIndex : null;
+    list.textContent = '';
+    if (!queueOpen) return;
+    const radio = new Set(q.radio || []);
+    let section = null;
+    const head = (label) => { if (section !== label) { section = label; list.append(h('h3', {}, label)); } };
+    q.items.forEach((it, i) => {
+      if (i < q.index) return; // Gespieltes nicht mehr zeigen
+      head(i === q.index ? 'Läuft gerade' : radio.has(it.Id) ? 'Danach: offen gemischt' : 'Als Nächstes');
+      const artist = (it.Artists?.length ? it.Artists.join(', ') : it.AlbumArtist) || '';
+      const row = h('button', { class: `list-item focusable np-row${i === q.index ? ' current' : ''}` },
+        h('span', { class: 'np-thumb', style: posterUrl(it, 90) ? { backgroundImage: `url("${posterUrl(it, 90)}")` } : {} }),
+        h('span', { class: 'np-row-title' }, it.Name || ''), h('span', { class: 'np-row-sub' }, [artist, it.RunTimeTicks && fmtDur(it.RunTimeTicks / 1e7)].filter(Boolean).join(' · ')));
+      row.queueIndex = i;
+      row.addEventListener('cdselect', () => { if (own && i !== q.index) call('player:queue-jump', i).catch(() => {}); });
+      list.append(row);
+    });
+    if (q.items.length - q.index <= 1) list.append(h('p', { class: 'muted' }, q.repeat === 'radio' ? 'Zufällige Titel werden geholt …' : 'Danach ist Schluss.'));
+    const again = keep != null && [...list.querySelectorAll('.np-row')].find((n) => n.queueIndex === keep);
+    if (again) setFocus(again, { scroll: false }); else if (keep != null) focusFirst(screen);
+  }
+
+  function applyQueue(next) {
+    if (next) q = next.items ? next : { ...q, ...next };
+    const it = q?.items?.[q.index];
+    if (it) {
+      const url = posterUrl(it, 900);
+      cover.style.backgroundImage = url ? `url("${url}")` : '';
+      cover.classList.toggle('empty', !url);
+      title.textContent = it.Name || S.player?.title || '';
+      const artist = (it.Artists?.length ? it.Artists.join(', ') : it.AlbumArtist) || '';
+      sub.textContent = [artist, it.Album].filter(Boolean).join(' · ');
+    }
+    if (q) {
+      repeatBtn.textContent = REPEAT[q.repeat]?.[0] || '➝';
+      shuffleBtn.classList.toggle('on', !!q.shuffle); repeatBtn.classList.toggle('on', q.repeat !== 'off');
+      mode.textContent = q.owner ? '' : `${q.shuffle ? 'Gemischt' : 'Der Reihe nach'} · ${REPEAT[q.repeat]?.[1] || ''}`;
+    }
+    drawQueue();
+  }
+
+  let loading = false;
+  async function loadQueue() {
+    if (loading) return; loading = true;
+    try { applyQueue(await cd.call('player:queue')); } catch { /* nichts */ } finally { loading = false; }
+  }
+
+  const onQueue = () => loadQueue();
+  const screen = {
+    node, nowPlaying: true,
+    render() { playerWatchers.add(drawState); queueWatchers.add(onQueue); drawState(S.player); loadQueue(); },
+    destroy() { playerWatchers.delete(drawState); queueWatchers.delete(onQueue); },
+    onAction(a) {
+      // X: Titel aus der Warteschlange nehmen
+      if (a === 'west' && focused?.queueIndex != null && !q?.owner) {
+        const i = focused.queueIndex;
+        call('player:queue-remove', i).then(() => toast('Aus der Warteschlange genommen')).catch(() => {});
+        return true;
+      }
+      if (a === 'north') { queueOpen = !queueOpen; drawQueue(); return true; } // Y: Warteschlange ein/aus
+      return false;
+    },
+    hints: () => [['A', 'a', 'Auswählen'], ['X', 'x', 'Entfernen'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']],
+  };
+  return screen;
+}
+
 // ---------- Musik ----------
 
 function jamTrackDialog(track, sessionId) {
@@ -2657,6 +2781,8 @@ function musicHomeScreen() {
       const views = ((await call('jf:home').catch(() => ({ views: [] }))).views || []).filter((v) => v.CollectionType === 'music');
       content.textContent = '';
       const nav = h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: openMenu }, '☰ Menü'), jamChip());
+      if (S.player?.active && S.player.audio) nav.append(h('button', { class: 'chip focusable', oncdselect: () => push(nowPlayingScreen()) }, '♪ Läuft gerade'),
+        h('button', { class: 'chip focusable', oncdselect: () => push(nowPlayingScreen({ showQueue: true })) }, '☰ Warteschlange'));
       if (!views.length) {
         content.append(nav, h('div', { class: 'empty music-empty' },
           h('div', { class: 'eq' }, [1, 2, 3, 4, 5, 6, 7].map(() => h('i'))),
@@ -2827,7 +2953,10 @@ function drawMini(p) {
     mini.title = h('div', { class: 'mini-title' });
     mini.time = h('div', { class: 'mini-time' });
     mini.bar = h('i');
-    mini.audioBtns = [ctl('⏮', 'prev'), ctl('⏯', 'toggle'), ctl('⏭', 'next'), ctl('⏹', 'stop')];
+    const openBig = () => { if (!S.stack.at(-1)?.nowPlaying) push(nowPlayingScreen()); };
+    mini.bigBtn = h('button', { class: 'mini-btn', title: 'Groß anzeigen', onclick: (e) => { e.stopPropagation(); openBig(); } }, '⤢');
+    mini.bigBtn.addEventListener('cdselect', openBig);
+    mini.audioBtns = [mini.bigBtn, ctl('⏮', 'prev'), ctl('⏯', 'toggle'), ctl('⏭', 'next'), ctl('⏹', 'stop')];
     const openJam = async () => {
       if (mini.jamBtn.disabled) return;
       mini.jamBtn.disabled = true;
@@ -2842,7 +2971,7 @@ function drawMini(p) {
     mini.pipBtns = [ctl('⤢', 'pip-exit', 'Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹', 'stop', 'Beenden')];
     mini.btnBox = h('div', { class: 'mini-btns' });
     mini.el.append(h('div', { class: 'mini-eq' }, [1, 2, 3, 4].map(() => h('i'))),
-      h('div', { class: 'mini-info' }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);
+      h('div', { class: 'mini-info', onclick: () => { if (!mini.el.classList.contains('pip')) openBig(); } }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);
   }
   const want = pip ? mini.pipBtns : mini.audioBtns;
   mini.jamBtn.textContent = S.jam?.active ? 'Jam öffnen' : 'Jam starten';
@@ -2857,7 +2986,7 @@ function drawMini(p) {
 function enterMini() {
   if (mini.el?.hidden !== false) return false;
   mini.back = focused;
-  setFocus(mini.el.classList.contains('pip') ? mini.btns[0] : mini.btns[1]);
+  setFocus(mini.el.classList.contains('pip') ? mini.btns[0] : mini.btns[2]); // Musik: auf ⏯
   return true;
 }
 
@@ -3324,7 +3453,8 @@ cd.on('auth', (a) => {
   if (a.loggedIn && !was) { toast(`Angemeldet als ${a.userName}`); closeOverlay(); resetAllSections(); S.section = 'kino'; markSection(); bar.el.hidden = false; replaceRoot(homeScreen()); }
   if (!a.loggedIn && was) { closeOverlay(); resetAllSections(); bar.el.hidden = true; void updateMediaFree(); replaceRoot(loginScreen()); }
 });
-cd.on('player-state', (p) => { S.player = p; drawMini(p); if (p.active) stopSaver(); else resetIdle(); });
+cd.on('player-state', (p) => { S.player = p; drawMini(p); for (const fn of playerWatchers) fn(p); if (p.active) stopSaver(); else resetIdle(); });
+cd.on('player-queue', (q) => { for (const fn of queueWatchers) fn(q); });
 // Bild-in-Bild: Oberfläche rückt nach links, rechts steht oben das kleine Video, darunter die Leiste
 cd.on('pip', (st) => {
   S.pip = st;

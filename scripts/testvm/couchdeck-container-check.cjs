@@ -121,6 +121,15 @@ async function evaluate(port, expression) {
     assert.match(text, /Bereit als „Couchdeck“/);
     assert.doesNotMatch(appLog(), /Cast: (Start fehlgeschlagen|yt-cast-receiver fehlt)/);
   });
+  await step('Hörprotokoll läuft im Container (Port 4180, ListenBrainz-Schnittstelle, nur mit Token)', async () => {
+    const r = await until(async () => { const x = await fetch('http://127.0.0.1:4180/1/validate-token').then((y) => y.json()); return x; }, 20000, 'Hörprotokoll');
+    assert.equal(r.valid, false);
+    const add = dexec('/opt/couchdeck/hoerprotokoll add-user prueftest');
+    const token = add.split('\n').find((l) => /^[A-Za-z0-9_-]{20,}$/.test(l.trim()))?.trim();
+    const ok = await fetch('http://127.0.0.1:4180/1/validate-token', { headers: { Authorization: `Token ${token}` } }).then((y) => y.json());
+    assert.equal(ok.user_name, 'prueftest');
+    dexec('/opt/couchdeck/hoerprotokoll remove-user prueftest');
+  });
   await step('Bild-in-Bild unter sway: Video schwebend in der rechten Spalte, Fokus bei der Oberfläche, zurück ins Vollbild', async () => {
     const sw = 'export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/couchdeck/sway-ipc.*.sock | head -1); ';
     const tree = () => JSON.parse(dexec(sw + 'swaymsg -t get_tree -r'));
@@ -165,6 +174,36 @@ async function evaluate(port, expression) {
     const first = await evaluate(9333, "(async () => { const card = document.querySelector('.screen:not([hidden]) .grid .card.yt'); const e = card.ytItem; await cd.call('yt:discover-feedback', { entry: e, kind: 'hide' }); const d = await cd.call('yt:discover', { newMix: true }); return { id: e.id, again: d.items.some((x) => x.id === e.id) }; })()");
     assert.equal(first.again, false);
     await evaluate(9333, 'pop() && true');
+  });
+  await step('Musik: Album spielen, „Läuft gerade“ mit Cover und Warteschlange, Mischen und offen gemischt', async () => {
+    const r = await evaluate(9333, `(async () => {
+      const albums = await cd.call('jf:items', { recursive: true, includeItemTypes: 'MusicAlbum', limit: 5 });
+      const album = albums.Items.find((a) => /Hohe Töne/.test(a.Name)) || albums.Items[0];
+      await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false);
+      await cd.call('music:play', { albumId: album.Id });
+      for (let i = 0; i < 60 && !(S.player?.active && S.player.audio); i++) await new Promise((r) => setTimeout(r, 250));
+      push(nowPlayingScreen({ showQueue: true }));
+      await new Promise((r) => setTimeout(r, 2500));
+      const scr = document.querySelector('.now-playing:not([hidden])');
+      const rows = scr.querySelectorAll('.np-row').length;
+      const cover = getComputedStyle(scr.querySelector('.np-cover')).backgroundImage;
+      const title = scr.querySelector('.np-title').textContent;
+      const sh = await cd.call('player:shuffle', true);
+      const rad = await cd.call('player:repeat', 'radio');
+      await new Promise((r) => setTimeout(r, 2500));
+      const q = await cd.call('player:queue');
+      const radioRows = [...scr.querySelectorAll('.np-queue h3')].map((n) => n.textContent);
+      await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false);
+      await cd.call('player:control', 'stop');
+      return { rows, cover, title, shuffle: sh.shuffle, repeat: rad.repeat, queueLen: q.items.length, radio: q.radio.length, radioRows };
+    })()`);
+    assert.ok(r.rows >= 3, 'Warteschlange: ' + r.rows);
+    assert.match(r.cover, /url\(/, 'Albumcover');
+    assert.ok(r.title.length > 0);
+    assert.equal(r.shuffle, true); assert.equal(r.repeat, 'radio');
+    assert.ok(r.radio > 0, 'offen gemischt hängt Titel an');
+    assert.ok(r.radioRows.includes('Danach: offen gemischt'), JSON.stringify(r.radioRows));
+    assert.doesNotMatch(appLog(), /Lua error|couchdeck_osc.*error/i, 'Player-Leiste (Lua) lädt fehlerfrei');
   });
   await step('Startlautstärke gilt auch für einen später auftauchenden Ausgang – einmal je Start', async () => {
     // Stummer Testausgang (gibt nichts aus), mit gemerkter Lautstärke 100 % und von außen zum
@@ -233,7 +272,7 @@ async function evaluate(port, expression) {
     await step('Jam beenden über den Steuerordner: Antwort, Sicherung weg, Container wartet ohne Bild', async () => {
       const answer = await until(() => JSON.parse(rd(path.join(ctl, `response-${id}.json`))), 20000, 'Antwort');
       assert.equal(answer.ok, true);
-      await until(() => !dexec("pgrep -f '^/opt/couchdeck/electron/electron' >/dev/null && echo läuft || true").includes('läuft'), 20000, 'Electron beendet');
+      await until(() => !dexec("pgrep -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo läuft || true").includes('läuft'), 20000, 'Electron beendet');
       assert.equal(docker('inspect', '-f', '{{.State.Running}}', NAME).trim(), 'true');
       assert.throws(() => rd(path.join(data, '.config', 'couchdeck', 'jam-state.json')));
     });

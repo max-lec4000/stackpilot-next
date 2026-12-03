@@ -255,6 +255,7 @@ function handlePlayerInput(action) {
 
 player.on('mpv-key', (k, args = []) => {
   if (k === 'pad') handlePlayerInput(args[0]);
+  else if (k === 'pip') togglePip(true);
   else if (k === 'seek-rel') player.seekRelative(Number(args[0]) || 0);
   else if (k === 'seek-abs') player.seekAbsolute(Number(args[0]) || 0);
   else if (k === 'sound-cycle' || k === 'toggle-night') {
@@ -296,7 +297,10 @@ player.on('mpv-key', (k, args = []) => {
 // ---------- Player-Ereignisse ----------
 
 player.on('state', (s) => { send('player-state', s); cast.onPlayerState(s); });
+player.on('queue', () => send('player-queue', player.queueInfo()));
 player.on('started', (s) => {
+  send('player-queue', player.queueInfo());
+  if (player.ownsMusic() && player.musicMode().repeat === 'radio') player.fillRadio().catch(() => {});
   // Neue Wiedergabe gestartet: wieder im Vollbild
   if (pip.active) togglePip(false);
   send('player-state', s);
@@ -556,10 +560,19 @@ const handlers = {
     const { tracks } = await music.album(albumId);
     if (jam.active || jam.opening) throw new Error('Bitte den Titel im Jam auswählen.');
     if (!tracks.length) throw new Error('Dieses Album enthält keine verfügbaren Titel.');
-    const index = trackId == null ? 0 : tracks.findIndex(t => t.id === trackId);
+    const shuffle = player.musicMode().shuffle;
+    // „Album abspielen“ bei Mischen: mit einem zufälligen Titel beginnen
+    const index = trackId == null ? (shuffle ? Math.floor(Math.random() * tracks.length) : 0) : tracks.findIndex(t => t.id === trackId);
     if (index < 0) throw new Error('Der gewählte Titel ist nicht mehr verfügbar.');
     await player.playResolved(tracks.map(t => t.id), index, { startTicks: 0 });
+    if (shuffle) player.setShuffle(true);
   },
+  // Warteschlange (Musik): Anzeige, Springen, Entfernen, Mischen, Wiederholen
+  'player:queue': () => queueView(),
+  'player:queue-jump': (i) => player.jumpTo(Number(i)),
+  'player:queue-remove': (i) => player.removeAt(Number(i)),
+  'player:shuffle': (on) => player.setShuffle(on === true),
+  'player:repeat': (mode) => player.setRepeat(String(mode)),
   'jam:stop': () => jam.stop(),
   'jam:rotate': () => jam.rotate(),
   'jam:action': (a) => jam.hostAction(a),
@@ -834,6 +847,22 @@ async function mediaStorage() {
     if (managed) return managed;
   }
   return system.mediaStorage();
+}
+
+/** Warteschlange mit Titel, Künstler, Album, Dauer und Cover (Jellyfin, in Blöcken, zwischengespeichert). */
+const queueMeta = new Map();
+async function queueView() {
+  const q = player.queueInfo();
+  const missing = [...new Set(q.ids.filter((id) => id && !queueMeta.has(id)))];
+  for (let i = 0; i < missing.length; i += 80) {
+    const res = await jf.items({ ids: missing.slice(i, i + 80).join(','), enableTotalRecordCount: false }).catch(() => ({ Items: [] }));
+    for (const it of res.Items || []) {
+      queueMeta.set(it.Id, { Id: it.Id, Name: it.Name, Type: it.Type, Album: it.Album, AlbumId: it.AlbumId, AlbumArtist: it.AlbumArtist,
+        Artists: it.Artists, RunTimeTicks: it.RunTimeTicks, ImageTags: it.ImageTags, AlbumPrimaryImageTag: it.AlbumPrimaryImageTag });
+    }
+  }
+  if (queueMeta.size > 3000) queueMeta.clear();
+  return { ...q, items: q.ids.map((id) => (id && queueMeta.get(id)) || { Id: id, Name: id ? '…' : 'YouTube' }) };
 }
 
 // ---------- Fernsteuerung und Diagnose durch StackPilot (Phase 7.6) ----------

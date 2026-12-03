@@ -25,6 +25,7 @@ class Pip {
     }));
     this.active = false;
     this.rect = null;
+    this.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   get available() { return !!this.env.SWAYSOCK; }
@@ -42,11 +43,29 @@ class Pip {
   async enter() {
     if (!this.available) throw new Error('Bild-in-Bild braucht die neue Startschleife (sway)');
     const g = geometry(await this.output());
-    await this.run([`${MPV} fullscreen disable, floating enable, border none, resize set ${g.w} ${g.h}, move absolute position ${g.x} ${g.y}, sticky enable`]);
+    await this.run([`${MPV} fullscreen disable, floating enable, border none, sticky enable`]);
     await this.run([`[pid=${this.pid}] fullscreen disable, focus`]).catch(() => {});
+    // mpv wählt nach dem Vollbild selbst eine Fenstergröße (die Videogröße, z. B. 1920×1080) – das kommt
+    // oft erst nach unserem Verkleinern an. Deshalb so lange nachstellen, bis sway das Fenster in der Spalte meldet.
+    let placed = false;
+    for (let i = 0; i < 8 && !placed; i++) {
+      await this.run([`${MPV} resize set ${g.w} ${g.h}, move absolute position ${g.x} ${g.y}`]);
+      await this.sleep(i < 2 ? 200 : 400);
+      const r = await this.mpvRect();
+      placed = !!r && Math.abs(r.width - g.w) <= 4 && Math.abs(r.height - g.h) <= 4 && Math.abs(r.x - g.x) <= 4 && Math.abs(r.y - g.y) <= 4;
+    }
+    if (!placed) this.log('Bild-in-Bild: Fenster ließ sich nicht genau einpassen');
     this.active = true;
     this.rect = g;
     return this.state();
+  }
+
+  /** Lage des Player-Fensters laut sway (oder null). */
+  async mpvRect() {
+    try {
+      const find = (n) => (n.app_id === APP_ID ? n : (n.nodes || []).concat(n.floating_nodes || []).map(find).find(Boolean));
+      return find(JSON.parse(await this.run(['-t', 'get_tree', '-r'])))?.rect || null;
+    } catch { return null; }
   }
 
   /** Zurück ins Vollbild (mpv vorne, Eingaben gehen an den Player). */

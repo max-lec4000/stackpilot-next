@@ -790,3 +790,4 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .np-row-sub { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-row.current .np-row-title { color: var(--accent); font-weight: 700; }
 .mini-info { cursor: pointer; }
+#mini.pip .mini-btn { width: auto; min-width: 2.6rem; padding: 0 0.8rem; white-space: nowrap; }

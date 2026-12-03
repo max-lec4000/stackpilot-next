@@ -2,6 +2,15 @@
 
 ## 0.5.0 – November 2026
 
+### Couchdeck 0.10.2
+
+- Bild-in-Bild: das kleine Video war so groß wie das Video selbst (z. B. 1920×1080) und
+  ragte über den Bildschirm hinaus – mpv wählt beim Verlassen des Vollbilds seine eigene
+  Größe. Couchdeck stellt jetzt nach, bis sway das Fenster in der Spalte meldet; mpv
+  ändert seine Fenstergröße nicht mehr selbst.
+- Bild-in-Bild beenden per Maus: Klick auf das kleine Video oder „⤢ Vollbild“ in der
+  (jetzt beschrifteten) Leiste darunter.
+
 ### Couchdeck 0.10.1
 
 - Bild-in-Bild funktionierte auf dem NAS nicht („… failed“): die Steuerung suchte das

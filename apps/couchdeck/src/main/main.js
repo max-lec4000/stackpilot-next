@@ -256,6 +256,7 @@ function handlePlayerInput(action) {
 player.on('mpv-key', (k, args = []) => {
   if (k === 'pad') handlePlayerInput(args[0]);
   else if (k === 'pip') togglePip(true);
+  else if (k === 'pip-exit') togglePip(false);
   else if (k === 'seek-rel') player.seekRelative(Number(args[0]) || 0);
   else if (k === 'seek-abs') player.seekAbsolute(Number(args[0]) || 0);
   else if (k === 'sound-cycle' || k === 'toggle-night') {

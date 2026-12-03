@@ -39,6 +39,7 @@ class Mpv extends EventEmitter {
       '--cache=yes', '--demuxer-max-bytes=300MiB', '--demuxer-readahead-secs=30',
       '--sub-auto=no', '--audio-file-auto=no', '--volume-max=100',
       '--title=Couchdeck Player', '--wayland-app-id=couchdeck-player',
+      '--auto-window-resize=no', // Fenstergröße bestimmt Couchdeck/sway (Bild-in-Bild), nicht das Video
       `--input-conf=${INPUT_CONF}`,
       // Keine mpv-Standardtasten: sonst gäbe es eine zweite, eigene mpv-Lautstärke (9/0, Lautstärketasten …)
       '--input-default-bindings=no', '--volume=100',

@@ -2968,7 +2968,7 @@ function drawMini(p) {
     };
     mini.jamBtn = h('button', { class: 'mini-btn mini-jam', onclick: e => { e.stopPropagation(); openJam(); }, oncdselect: openJam });
     mini.audioBtns.push(mini.jamBtn);
-    mini.pipBtns = [ctl('⤢', 'pip-exit', 'Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹', 'stop', 'Beenden')];
+    mini.pipBtns = [ctl('⤢ Vollbild', 'pip-exit', 'Bild-in-Bild beenden: zurück ins Vollbild'), ctl('⏯', 'toggle', 'Pause'), ctl('⏹ Beenden', 'stop', 'Wiedergabe beenden')];
     mini.btnBox = h('div', { class: 'mini-btns' });
     mini.el.append(h('div', { class: 'mini-eq' }, [1, 2, 3, 4].map(() => h('i'))),
       h('div', { class: 'mini-info', onclick: () => { if (!mini.el.classList.contains('pip')) openBig(); } }, mini.title, h('div', { class: 'mini-prog' }, mini.bar), mini.time), mini.btnBox);

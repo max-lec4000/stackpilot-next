@@ -142,7 +142,7 @@ async function evaluate(port, expression) {
     assert.equal(ids.at(-1), APP_ID, 'mpv: ' + ids.join(','));
     assert.ok(find(tree(), (n) => n.pid === elPid), 'Oberfläche als Fenster unter sway');
     // Testbild (kein Ton, kein Netz) mit derselben Fensterkennung wie der Couchdeck-Player
-    docker('exec', '-d', '-u', '568', NAME, 'bash', '-c', sw + 'exec mpv --no-config --ao=null --fullscreen --wayland-app-id=couchdeck-player --loop=inf av://lavfi:testsrc=size=640x360:rate=10');
+    docker('exec', '-d', '-u', '568', NAME, 'bash', '-c', sw + 'exec mpv --no-config --ao=null --fullscreen --wayland-app-id=couchdeck-player --loop=inf av://lavfi:testsrc=size=1920x1080:rate=10');
     await until(() => find(tree(), (n) => n.app_id === 'couchdeck-player' && n.fullscreen_mode === 1), 20000, 'Testvideo im Vollbild');
     // Echter Steuerbaustein (pip.js) gegen das echte sway
     const pipJs = (method) => dexec(sw + `ELECTRON_RUN_AS_NODE=1 /opt/couchdeck/electron/electron -e "const { Pip } = require('/opt/couchdeck/app/src/main/pip.js'); new Pip({ pid: ${elPid} }).${method}().then((s) => console.log(JSON.stringify(s)))"`);

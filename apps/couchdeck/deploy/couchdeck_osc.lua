@@ -459,6 +459,8 @@ render = draw
 -- ---------- Eingaben ----------
 
 local function on_click()
+  -- Bild-in-Bild: Klick auf das kleine Video holt es zurück ins Vollbild
+  if S.pip then send('pip-exit'); return end
   local mx, my = mp.get_mouse_pos()
   show(3)
   -- Treffer von oben nach unten (später gezeichnet = weiter oben)

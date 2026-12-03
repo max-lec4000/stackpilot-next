@@ -223,18 +223,33 @@ class Player extends EventEmitter {
     this.radioIds = new Set(); // „offen gemischt“ angehängte Titel
     this.radioSeed = opts?.radioSeed || null; // Radio ab Titel/Album/Künstler (Navidrome)
     this.queue = resolved;
+    this.queued = 0;
     this.index = Math.min(startIndex, resolved.length - 1);
     try { await this.playCurrent(opts); }
     catch (e) { this.setLoading(false); throw e; }
   }
 
+  /**
+   * Eingereihte Titel (wie bei Spotify): sie stehen als „Warteschlange“ direkt nach dem laufenden Titel und
+   * kommen vor dem Rest des Albums/der Liste. next = ganz vorn in die Warteschlange, sonst an ihr Ende.
+   * this.queued zählt sie (Positionen index+1 … index+queued).
+   */
   enqueue(ids, next) {
     if (!this.current) return this.playItems(ids);
-    if (next) this.queue.splice(this.index + 1, 0, ...ids);
-    else this.queue.push(...ids);
+    const queued = this.queued || 0;
+    this.queue.splice(this.index + 1 + (next ? 0 : queued), 0, ...ids);
+    this.queued = queued + ids.length;
     if (this.order) this.order.push(...ids);
-    this.osd(next ? 'Wird als Nächstes gespielt' : 'Zur Warteschlange hinzugefügt');
+    this.osd(next ? 'Wird als Nächstes gespielt' : 'In der Warteschlange');
     this.emit('queue');
+  }
+
+  /** Zum Titel i wechseln; die Warteschlange (eingereihte Titel) wandert mit. */
+  goTo(i) {
+    const d = i - this.index;
+    if (d > 0) this.queued = Math.max(0, (this.queued || 0) - d);
+    else if (d < 0 && this.queued) this.queued -= d; // zurück: die Warteschlange bleibt vor dem Rest
+    this.index = i;
   }
 
   // ---------- Musik: Warteschlange, Mischen, Wiederholen ----------
@@ -252,15 +267,20 @@ class Player extends EventEmitter {
     config.update({ music: { shuffle: !!on } });
     if (!this.ownsMusic() || this.queue.length < 2) { this.emit('queue'); return this.queueInfo(); }
     const cur = this.queue[this.index];
+    const q = this.queued || 0;
+    const waiting = this.queue.slice(this.index + 1, this.index + 1 + q); // Warteschlange bleibt vorn, ungemischt
     if (on) {
       this.order = [...this.queue];
-      const rest = this.queue.filter((_, i) => i !== this.index);
-      this.queue = [cur, ...shuffleList(rest)];
+      const rest = this.queue.filter((_, i) => i !== this.index && !(i > this.index && i <= this.index + q));
+      this.queue = [cur, ...waiting, ...shuffleList(rest)];
       this.index = 0;
     } else if (this.order) {
       const extra = this.queue.filter((id) => !this.order.includes(id)); // inzwischen angehängt
-      this.queue = [...this.order, ...extra];
-      this.index = Math.max(0, this.queue.indexOf(cur));
+      const rest = [...this.order, ...extra];
+      for (const id of waiting) { const k = rest.lastIndexOf(id); if (k >= 0) rest.splice(k, 1); }
+      this.index = Math.max(0, rest.indexOf(cur));
+      rest.splice(this.index + 1, 0, ...waiting);
+      this.queue = rest;
       this.order = null;
     }
     this.emit('queue');
@@ -273,7 +293,7 @@ class Player extends EventEmitter {
     if (mode === 'radio' && this.ownsMusic()) this.fillRadio(3).catch(() => {});
     if (mode !== 'radio' && this.radioIds?.size) {
       // „Offen gemischt“ aus: noch nicht gespielte Zufallstitel wieder herausnehmen
-      const ahead = (id, i) => i > this.index && this.radioIds.has(id);
+      const ahead = (id, i) => i > this.index + (this.queued || 0) && this.radioIds.has(id);
       this.queue = this.queue.filter((id, i) => !ahead(id, i));
       if (this.order) this.order = this.order.filter((id) => this.queue.includes(id));
     }
@@ -327,7 +347,7 @@ class Player extends EventEmitter {
   queueInfo() {
     const m = this.musicMode();
     return {
-      active: this.current?.item?.Type === 'Audio', owner: this.queueOwner?.() || null, index: this.index,
+      active: this.current?.item?.Type === 'Audio', owner: this.queueOwner?.() || null, index: this.index, queued: this.queued || 0,
       ids: this.queue.map((x) => (typeof x === 'string' ? x : null)), radio: [...(this.radioIds || [])],
       shuffle: m.shuffle, repeat: m.repeat,
     };
@@ -338,7 +358,7 @@ class Player extends EventEmitter {
     if (!this.ownsMusic() || !Number.isInteger(i) || i < 0 || i >= this.queue.length) throw new Error('Titel nicht in der Warteschlange');
     if (i === this.index) return this.seekAbsolute(0);
     await this.finishForSwitch();
-    this.index = i;
+    this.goTo(i);
     await this.playCurrent({ startTicks: 0 });
   }
 
@@ -347,6 +367,7 @@ class Player extends EventEmitter {
     if (!this.ownsMusic() || !Number.isInteger(i) || i < 0 || i >= this.queue.length) throw new Error('Titel nicht in der Warteschlange');
     if (i === this.index) return this.next();
     const [id] = this.queue.splice(i, 1);
+    if (i > this.index && i <= this.index + (this.queued || 0)) this.queued -= 1;
     if (i < this.index) this.index -= 1;
     if (this.order) { const k = this.order.indexOf(id); if (k >= 0) this.order.splice(k, 1); }
     this.radioIds?.delete(id);
@@ -373,6 +394,7 @@ class Player extends EventEmitter {
     await this.beforePlay?.();
     if (this.current) await this.stop({ silent: true });
     this.queue = entries.map((e) => ({ yt: true, ...e }));
+    this.queued = 0;
     this.index = Math.min(startIndex, this.queue.length - 1);
     await this.playCurrent();
   }
@@ -780,11 +802,11 @@ class Player extends EventEmitter {
     if (this.nextHook?.()) return; // Musik-Jam: „Nächster“ = im Jam überspringen
     if (this.index + 1 < this.queue.length) {
       await this.finishForSwitch();
-      this.index++;
+      this.goTo(this.index + 1);
       await this.playCurrent({ startTicks: 0 });
     } else if (this.current?.item.Type === 'Audio') {
       const i = this.ownsMusic() ? await this.musicNextIndex(true) : -1;
-      if (i >= 0) { await this.finishForSwitch(); this.index = i; await this.playCurrent({ startTicks: 0 }); }
+      if (i >= 0) { await this.finishForSwitch(); this.goTo(i); await this.playCurrent({ startTicks: 0 }); }
       else this.osd('Letzter Titel');
     } else if (this.current) {
       const nxt = await this.jf.nextEpisode(this.current.item).catch(() => null);
@@ -796,7 +818,7 @@ class Player extends EventEmitter {
   async previous() {
     if (this.state.pos > 15 || this.index === 0) return this.seekAbsolute(0);
     await this.finishForSwitch();
-    this.index--;
+    this.goTo(this.index - 1);
     await this.playCurrent({ startTicks: 0 });
   }
 
@@ -1037,7 +1059,7 @@ class Player extends EventEmitter {
       const i = await this.musicNextIndex(false);
       if (i >= 0) {
         this.current = null;
-        this.index = i;
+        this.goTo(i);
         try { await this.playCurrent({ startTicks: 0 }); return; } catch (err) { this.emit('error', err.message); }
       }
     } else if ((music || config.get().player.autoplayNext) && !cur.upNextCancelled && !cur.stopAfter) {
@@ -1048,7 +1070,7 @@ class Player extends EventEmitter {
       }
       if (nextId) {
         this.current = null;
-        this.index++;
+        this.goTo(this.index + 1);
         try { await this.playCurrent({ startTicks: 0 }); return; } catch (err) { this.emit('error', err.message); }
       }
     }

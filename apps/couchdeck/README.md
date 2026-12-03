@@ -83,7 +83,13 @@ QR-Code zum Ansehen auf dem Handy bleibt als Ausweichweg.
 Titel. Wähle einen Song mit **A**, um ab dort bis zum Albumende zu hören. Bei mehreren
 CDs spielt Couchdeck die Titel in CD-Reihenfolge.
 
-Mit **↓** am unteren Rand erreichst du den Mini-Player. **Jam starten** übernimmt
+**Läuft gerade** zeigt links Cover, Titel, Spulbalken und die drei großen Tasten ⏮ ⏯ ⏭, rechts
+Warteschlange oder Liedtext (**Y** bzw. die Knöpfe darunter). Mischen, Wiederholen, Schlaf-Timer,
+Lautstärke, Radio, Playlist, Jam und Beenden liegen unter **⋯ Mehr**; Lautstärke auch mit **LT/RT**.
+Mit **X** (Controller) bzw. Rechtsklick reihst du Titel ein: **Zur Warteschlange** spielt sie nach dem
+laufenden Titel und vor dem Rest des Albums, **Als Nächstes spielen** ganz vorn.
+
+Mit **↓** am unteren Rand erreichst du den Mini-Player. **Jam starten** (unter **⋯ Mehr**) übernimmt
 den laufenden Titel an seiner aktuellen Stelle und hängt den Rest des Albums an.
 Ein pausierter Titel bleibt pausiert. Für die Übernahme müssen alle verbleibenden
 Titel für den Jam freigegeben sein und in die Warteschlange passen.

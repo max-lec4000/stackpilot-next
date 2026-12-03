@@ -2,6 +2,19 @@
 
 ## 0.5.0 – November 2026
 
+### „Läuft gerade“ aufgeräumt, Warteschlange wie bei Spotify (Couchdeck 0.15.0)
+
+- „Läuft gerade“ neu aufgeteilt: links Cover, Titel mit Herz, Spulbalken und nur noch drei große Tasten
+  (⏮ ⏯ ⏭), darunter „Warteschlange“, „Liedtext“ und „⋯ Mehr“. Rechts eine ruhige Fläche für Warteschlange
+  oder Liedtext; ist sie zu, steht der Player groß in der Mitte.
+- Seltenes liegt im Menü „⋯ Mehr“: Mischen, Wiederholen, Schlaf-Timer, Lautstärke, Radio ab diesem Titel,
+  zu einer Playlist, Jam, Wiedergabe beenden. Lautstärke am Controller auch mit LT/RT. Eine kleine Zeile
+  zeigt nur, was gerade gilt (z. B. gemischt, Schlaf-Timer).
+- Kein zweiter Mini-Player mehr unten, solange „Läuft gerade“ offen ist.
+- Warteschlange wie bei Spotify: Eingereihte Titel („Zur Warteschlange“) kommen direkt nach dem laufenden
+  Titel und vor dem Rest von Album oder Liste, in der Reihenfolge des Einreihens; „Als Nächstes spielen“
+  setzt ganz vorn ein. Mischen lässt die Warteschlange vorn und ungemischt.
+
 ### Musik über Navidrome (Couchdeck 0.14.0)
 
 - „Wer hört?“: Musik-Profile am Fernseher, je Person ein Navidrome-Konto. Mit Profil läuft die

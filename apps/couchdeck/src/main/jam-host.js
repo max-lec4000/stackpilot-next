@@ -103,7 +103,7 @@ class JamHost extends EventEmitter {
       this.jam.start({ volumeLimit: this.settings.volumeLimit ?? 70, playingTracks: tracks });
       if (fromPlayer) {
         p.queue = [current.item.Id];
-        p.index = 0;
+        p.index = 0; p.queued = 0;
         this.playing = { entryId: this.jam.current.id, trackId: current.item.Id };
       }
     });

@@ -28,8 +28,9 @@ Jellyfin; Filme und Serien laufen immer über Jellyfin.
   größten Genres (mindestens 15 Titel). Kommentar `couchdeck:daily:N`.
 - **Radio** ab Titel, Album oder Künstler (oder aus aller Musik): gleiches Genre, ähnliche Zeit (±5 Jahre),
   Navidromes „ähnliche Titel“ und etwas vom selben Künstler, gemischt und ohne Wiederholung. Läuft endlos weiter.
-- **Läuft gerade:** ♥ (Navidrome-Stern), Liedtext synchron mitlaufend, Radio ab hier, zur Playlist hinzufügen
-  (oder neue anlegen) und Schlaf-Timer (15/30/60/90 min oder Ende des Titels).
+- **Läuft gerade:** ♥ (Navidrome-Stern) neben dem Titel, Liedtext synchron mitlaufend (Knopf „Liedtext“);
+  unter „⋯ Mehr“ Radio ab diesem Titel, zu einer Playlist (oder neue anlegen) und Schlaf-Timer
+  (15/30/60/90 min oder Ende des Titels).
 - **Liedtexte:** zuerst aus Navidrome (eingebettet oder `.lrc`). Fehlt dort einer, fragt Couchdeck bei
   [LRCLIB](https://lrclib.net) nach. Dorthin gehen nur Titel, Künstler, Album und Dauer. Das lässt sich in den
   Musik-Einstellungen abschalten.

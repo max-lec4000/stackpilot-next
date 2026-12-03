@@ -96,6 +96,21 @@ async function evaluate(port, expression, ms = 10000) {
   return v;
 }
 
+/** Bildschirmfoto der Oberfläche (nur mit CD_SHOTS=<Ordner>, zum Ansehen des Layouts). */
+const SHOTS = process.env.CD_SHOTS || '';
+async function screenshot(port, file) {
+  const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const page = list.find((p) => p.type === 'page' && /index\.html/.test(p.url));
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  const answer = new Promise((r) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result?.data); }; });
+  ws.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params: { format: 'png' } }));
+  const data = await Promise.race([answer, sleep(10000).then(() => { throw new Error('kein Bild'); })]);
+  ws.close();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(data, 'base64'));
+}
+
 (async () => {
   sudo('install', '-d', '-o', '568', '-g', '568', '-m', '0700', data, path.join(data, '.config'), path.join(data, '.config', 'couchdeck'));
   // Startlautstärke für den Test an (in der VM gibt es nur stumme Ausgänge, kein AirPlay)
@@ -216,9 +231,19 @@ async function evaluate(port, expression, ms = 10000) {
       push(nowPlayingScreen({ showQueue: true }));
       await new Promise((r) => setTimeout(r, 2500));
       const scr = document.querySelector('.now-playing:not([hidden])');
-      const rows = scr.querySelectorAll('.np-row').length;
+      const rows = scr.querySelectorAll('.np-qrow').length;
       const cover = getComputedStyle(scr.querySelector('.np-cover')).backgroundImage;
       const title = scr.querySelector('.np-title').textContent;
+      const big = scr.querySelectorAll('.np-controls .np-ctl').length;
+      const miniHidden = document.getElementById('mini').hidden;
+      // Einreihen: kommt direkt nach dem laufenden Titel (vor dem Rest des Albums), Überschrift „In der Warteschlange“
+      const q0 = await cd.call('player:queue');
+      const pick = q0.items.at(-1).Id;
+      await cd.call('music:enqueue', { ids: [pick] });
+      await new Promise((r) => setTimeout(r, 800));
+      const q1 = await cd.call('player:queue');
+      const queuedNext = q1.queued === 1 && q1.items[q1.index + 1].Id === pick;
+      const queuedHead = [...scr.querySelectorAll('.np-queue h3')].map((n) => n.textContent)[0];
       const sh = await cd.call('player:shuffle', true);
       const rad = await cd.call('player:repeat', 'radio');
       await new Promise((r) => setTimeout(r, 2500));
@@ -226,9 +251,11 @@ async function evaluate(port, expression, ms = 10000) {
       const radioRows = [...scr.querySelectorAll('.np-queue h3')].map((n) => n.textContent);
       await cd.call('player:repeat', 'off'); await cd.call('player:shuffle', false);
       await cd.call('player:control', 'stop');
-      return { rows, cover, title, shuffle: sh.shuffle, repeat: rad.repeat, queueLen: q.items.length, radio: q.radio.length, radioRows };
+      return { rows, cover, title, big, miniHidden, queuedNext, queuedHead, shuffle: sh.shuffle, repeat: rad.repeat, queueLen: q.items.length, radio: q.radio.length, radioRows };
     })()`);
-    assert.ok(r.rows >= 3, 'Warteschlange: ' + r.rows);
+    assert.ok(r.rows >= 2, 'Warteschlange: ' + r.rows);
+    assert.equal(r.big, 3, 'nur ⏮ ⏯ ⏭ groß'); assert.equal(r.miniHidden, true, 'kein zweiter Mini-Player in „Läuft gerade“');
+    assert.equal(r.queuedNext, true, 'Eingereihtes kommt als Nächstes'); assert.equal(r.queuedHead, 'In der Warteschlange');
     assert.match(r.cover, /url\(/, 'Albumcover');
     assert.ok(r.title.length > 0);
     assert.equal(r.shuffle, true); assert.equal(r.repeat, 'radio');
@@ -247,7 +274,12 @@ async function evaluate(port, expression, ms = 10000) {
       await new Promise((r) => setTimeout(r, 1200));
       let scr = document.querySelector('.now-playing:not([hidden])');
       const queueHiddenFirst = scr.querySelector('.np-queue').hidden;
-      const hasVolume = !!scr.querySelector('.np-volume .volbar');
+      const solo = scr.querySelector('.np-layout').classList.contains('solo');
+      [...scr.querySelectorAll('.np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect'));
+      await new Promise((r) => setTimeout(r, 300));
+      const more = [...document.querySelectorAll('#overlay .np-more .setting')].map((b) => b.textContent);
+      const hasVolume = !!document.querySelector('#overlay .np-more .setting.volume .volbar');
+      closeOverlay();
       const hasSeek = !!scr.querySelector('.seekbar');
       const backdrop = [...scr.querySelectorAll('.np-backdrop.on')].map((n) => getComputedStyle(n).backgroundImage).join('');
       const hasBackdropClass = scr.classList.contains('has-backdrop');
@@ -265,12 +297,34 @@ async function evaluate(port, expression, ms = 10000) {
       const queueOpenAgain = !scr.querySelector('.np-queue').hidden;
       pop();
       await cd.call('player:control', 'stop');
-      return { queueHiddenFirst, hasVolume, hasSeek, posAfterSeek, dur, queueOpenAgain, backdrop, hasBackdropClass };
+      return { queueHiddenFirst, solo, more, hasVolume, hasSeek, posAfterSeek, dur, queueOpenAgain, backdrop, hasBackdropClass };
     })()`);
-    assert.equal(r.hasVolume, true, 'Lautstärkeregler im Player'); assert.equal(r.hasSeek, true);
+    assert.equal(r.hasVolume, true, 'Lautstärke im Menü „Mehr“'); assert.equal(r.hasSeek, true);
+    assert.equal(r.solo, true, 'ohne Warteschlange: Player groß in der Mitte');
+    for (const re of [/Mischen/, /Wiederholen/, /Schlaf-Timer/, /Jam starten/, /Wiedergabe beenden/]) assert.ok(r.more.some((t) => re.test(t)), 'Mehr: ' + r.more.join('|'));
     assert.ok(r.dur > 0 && r.posAfterSeek >= r.dur * 0.35 && r.posAfterSeek <= r.dur * 0.75, `Spulen: ${r.posAfterSeek} von ${r.dur}`);
     assert.equal(r.queueHiddenFirst, true); assert.equal(r.queueOpenAgain, true, 'Warteschlange bleibt offen');
     assert.match(r.backdrop, /url\(/, 'Hintergrund aus dem Albumcover'); assert.equal(r.hasBackdropClass, true);
+  });
+  if (SHOTS) await step('Bildschirmfotos „Läuft gerade“ (Warteschlange, groß, Mehr)', async () => {
+    const pause = (ms) => `await new Promise((r) => setTimeout(r, ${ms}));`;
+    const ok = await evaluate(9333, `(async () => {
+      const albums = await cd.call('jf:items', { recursive: true, includeItemTypes: 'MusicAlbum', limit: 5 });
+      await cd.call('player:repeat', 'radio'); await cd.call('player:shuffle', false);
+      await cd.call('music:play', { albumId: albums.Items[0].Id });
+      for (let i = 0; i < 60 && !(S.player?.active && S.player.audio && S.player.duration); i++) ${pause(250)}
+      push(nowPlayingScreen({ showQueue: true })); ${pause(2000)}
+      const q0 = await cd.call('player:queue');
+      await cd.call('music:enqueue', { ids: [q0.items.at(-1).Id] }); ${pause(2500)}
+      return !!document.querySelector('.now-playing:not([hidden]) .np-qrow');
+    })()`, 40000);
+    assert.equal(ok, true, 'Warteschlange sichtbar');
+    await screenshot(9333, path.join(SHOTS, 'np-warteschlange.png'));
+    await evaluate(9333, `(async () => { S.stack.at(-1).onAction('north'); ${pause(800)} return true; })()`);
+    await screenshot(9333, path.join(SHOTS, 'np-gross.png'));
+    await evaluate(9333, `(async () => { [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(800)} return true; })()`);
+    await screenshot(9333, path.join(SHOTS, 'np-mehr.png'));
+    await evaluate(9333, `(async () => { closeOverlay(); S.stack.at(-1).onAction('north'); pop(); await cd.call('player:repeat', 'off'); await cd.call('player:control', 'stop'); return true; })()`);
   });
   await step('Musik-Mixe: Stimmungen und Genres, Zufallsmix aus aller Musik, Titel per X/Rechtsklick in die Warteschlange', async () => {
     const r = await evaluate(9333, `(async () => {
@@ -419,21 +473,27 @@ async function evaluate(port, expression, ms = 10000) {
       await new Promise((r) => setTimeout(r, 2500));
       const scr = document.querySelector('.now-playing:not([hidden])');
       const npCover = getComputedStyle(scr.querySelector('.np-cover')).backgroundImage;
-      const rows = scr.querySelectorAll('.np-row').length;
-      const btn = (re) => [...scr.querySelectorAll('.np-btn')].find((b) => re.test(b.textContent) && !b.hidden);
+      const rows = scr.querySelectorAll('.np-qrow').length;
+      const btn = (re) => [...scr.querySelectorAll('.np-heart, .np-tool')].find((b) => re.test(b.textContent) && !b.hidden);
       fire(btn(/^♡$/));
       const heart = await wait(() => btn(/^♥$/), 5000);
       const starred = (await cd.call('nd:starred', S.player.music.itemId)).starred;
       fire(btn(/Liedtext/));
       await wait(() => /Kein Liedtext|Quelle/.test(scr.querySelector('.np-lyrics').textContent), 8000);
       const lyrics = scr.querySelector('.np-lyrics').textContent;
-      fire(btn(/Schlaf/));
-      const sleepOn = await wait(() => /Schlaf: 15 min/.test(btn(/Schlaf/).textContent), 3000);
+      fire(btn(/Mehr/));
+      await new Promise((r) => setTimeout(r, 300));
+      const moreRows = [...document.querySelectorAll('#overlay .np-more .setting')].map((b) => b.textContent);
+      const sleepRow = () => [...document.querySelectorAll('#overlay .np-more .setting')].find((b) => /Schlaf-Timer/.test(b.textContent));
+      fire(sleepRow());
+      const status = () => scr.querySelector('.np-status').textContent;
+      const sleepOn = await wait(() => /15 min/.test(sleepRow()?.textContent || '') && /Schlaf: 15 min/.test(status()), 3000);
+      closeOverlay();
       for (let i = 0; i < 5; i++) await cd.call('music:sleep');
-      const sleepOff = await wait(() => /Schlaf: Aus/.test(btn(/Schlaf/).textContent), 3000);
+      const sleepOff = await wait(() => !/Schlaf/.test(status()), 3000);
       const pos0 = S.player.music.pos;
       return { before, wrong, profiles: st.profiles.length, mixes: mixes.profiles?.max, homeOk, homeText: homeText.slice(0, 400), cover, albumButtons,
-        playing, npCover, rows, heart, starred, lyrics, sleepOn, sleepOff, pos0 };
+        playing, npCover, rows, heart, starred, lyrics, moreRows, sleepOn, sleepOff, pos0 };
     })()`, 90000);
     assert.equal(r.before.configured, true, 'Navidrome-Adresse aus der Umgebung');
     assert.equal(r.before.enabled, false, 'ohne Profil bleibt Musik bei Jellyfin');
@@ -446,9 +506,10 @@ async function evaluate(port, expression, ms = 10000) {
     assert.ok(r.albumButtons.some((t) => /Radio ab Album/.test(t)) && !r.albumButtons.some((t) => /Albumdetails/.test(t)), r.albumButtons.join('|'));
     assert.equal(r.playing, true, 'Navidrome-Titel läuft im Musik-Player');
     assert.match(r.npCover, /cdcover:/, 'Cover in „Läuft gerade“');
-    assert.ok(r.rows >= 3, 'Warteschlange mit Titeln: ' + r.rows);
+    assert.ok(r.rows >= 2, 'Warteschlange mit Titeln: ' + r.rows);
     assert.equal(r.heart, true); assert.equal(r.starred, true, 'Herz in Navidrome gesetzt');
     assert.match(r.lyrics, /Kein Liedtext/);
+    assert.ok(r.moreRows.some((t) => /Radio ab diesem Titel/.test(t)) && r.moreRows.some((t) => /Zu einer Playlist/.test(t)), 'Mehr (Navidrome): ' + r.moreRows.join('|'));
     assert.equal(r.sleepOn, true, 'Schlaf-Timer 15 min'); assert.equal(r.sleepOff, true, 'Schlaf-Timer wieder aus');
     const r2 = await evaluate(9333, `(async () => {
       const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };

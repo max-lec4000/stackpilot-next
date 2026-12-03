@@ -526,7 +526,7 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
 
 /* Lautstärke */
 .setting.volume { gap: 0.9rem; }
-.volbar { flex: 1; height: 0.55rem; background: rgba(255, 255, 255, 0.12); border-radius: 999px; overflow: hidden; cursor: pointer; padding: 0.5rem 0; background-clip: content-box; }
+.volbar { flex: 1; height: 0.55rem; background: rgba(255, 255, 255, 0.12); border-radius: 999px; overflow: hidden; cursor: pointer; padding: 0.5rem 0; background-clip: content-box; box-sizing: content-box; }
 .volbar i { display: block; height: 100%; background: var(--accent); transition: width 0.15s ease; }
 .setting.volume.focused .volbar i { background: var(--accent-2); }
 .setting.volume .val { min-width: 4.5rem; text-align: right; }
@@ -763,32 +763,10 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 #mini.pip .mini-eq { display: none; }
 #mini.pip .mini-btns { justify-content: center; }
 
-/* Läuft gerade (Musik): großes Cover links, Steuerung, Warteschlange rechts */
-.np-layout { display: grid; grid-template-columns: minmax(18rem, 34rem) minmax(20rem, 1fr) minmax(0, 1fr); gap: 3rem; align-items: start; padding: 0 3.2rem 2rem; }
-.np-cover { aspect-ratio: 1; border-radius: 1.2rem; background: var(--panel) center / cover no-repeat; box-shadow: 0 2rem 4rem rgba(0, 0, 0, 0.45); }
-.np-cover.empty::after { content: '♪'; display: grid; place-items: center; height: 100%; font-size: 8rem; color: var(--muted); }
-.np-title { font-size: 2.6rem; margin: 0.6rem 0 0.4rem; line-height: 1.15; }
-.np-sub { font-size: 1.3rem; color: var(--muted); margin: 0 0 1.6rem; }
-.np-prog { height: 0.4rem; border-radius: 0.2rem; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
-.np-prog i { display: block; height: 100%; background: var(--accent); }
-.np-time { margin: 0.5rem 0 1.4rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.np-controls, .np-extra { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
-.np-extra { margin-top: 1.2rem; }
-.np-btn { min-width: 3.6rem; height: 3.6rem; border-radius: 1.8rem; border: 0; background: var(--panel); color: var(--text); font-size: 1.5rem; cursor: pointer; }
-.np-btn.big { min-width: 4.6rem; height: 4.6rem; border-radius: 2.3rem; background: var(--accent); color: var(--bg-deep, #000); font-size: 1.9rem; }
-.np-btn.wide { font-size: 1.05rem; padding: 0 1.3rem; }
-.np-btn.on { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
-.np-btn[hidden] { display: none; }
-.np-mode { color: var(--muted); margin: 1rem 0 0; }
-.np-note { color: var(--muted); margin: 0.4rem 0 0; }
-.np-queue { display: flex; flex-direction: column; gap: 0.3rem; max-height: calc(100vh - 12rem); overflow-y: auto; }
-.np-queue[hidden] { display: none; }
-.np-queue h3 { margin: 0.8rem 0 0.3rem; color: var(--muted); font-size: 1rem; text-transform: none; }
 .np-row { display: grid; grid-template-columns: 3rem 1fr; grid-template-rows: auto auto; column-gap: 0.8rem; text-align: left; }
 .np-row .np-thumb { grid-row: 1 / span 2; width: 3rem; height: 3rem; border-radius: 0.4rem; background: var(--panel) center / cover no-repeat; }
 .np-row-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-row-sub { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.np-row.current .np-row-title { color: var(--accent); font-weight: 700; }
 .mini-info { cursor: pointer; }
 #mini.pip .mini-btn { width: auto; min-width: 2.6rem; padding: 0 0.8rem; white-space: nowrap; }
 
@@ -805,12 +783,10 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .actions.vertical { flex-direction: column; align-items: stretch; }
 
 /* Spulbalken und Lautstärke in „Läuft gerade“ */
-.np-prog { height: auto; background: none; overflow: visible; }
 .seekbar { display: block; width: 100%; height: 1.4rem; padding: 0.5rem 0; border: 0; background: none; cursor: pointer; position: relative; }
 .seekbar::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 0.4rem; transform: translateY(-50%); border-radius: 0.2rem; background: rgba(255, 255, 255, 0.15); }
 .seekbar > i { display: block; position: relative; height: 0.4rem; border-radius: 0.2rem; background: var(--accent); }
 .seekbar.focused::before, .seekbar:focus-visible::before { box-shadow: 0 0 0 2px var(--accent); }
-.np-volume { margin-top: 1.2rem; }
 .mini-prog { cursor: pointer; }
 
 /* „Läuft gerade“: Hintergrund aus dem Albumcover (weich, dunkel, ruhig – Text bleibt gut lesbar) */
@@ -820,7 +796,6 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .now-playing .np-backdrop-shade { position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 0.9s ease;
   background: radial-gradient(ellipse at 30% 40%, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.55) 75%), linear-gradient(to bottom, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.45)); }
 .now-playing.has-backdrop .np-backdrop-shade { opacity: 1; }
-.now-playing > .scroll { position: relative; z-index: 1; }
 
 /* Bild-in-Bild mit Musik: Musik-Zeile unter dem Video (D8) */
 .mini-music { display: grid; grid-template-columns: 3.4rem 1fr; grid-template-rows: auto auto; column-gap: 0.8rem; row-gap: 0.5rem;
@@ -835,9 +810,6 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 /* ---------- Musik über Navidrome (music-nd.js) ---------- */
 .nd-card .mix-img { background-size: cover; background-position: center; }
 .nd-card.channel .mix-img { border-radius: 50%; }
-.np-side { min-width: 0; }
-.np-lyrics { max-height: calc(100vh - 12rem); overflow-y: auto; padding: 1rem 0.5rem 40vh; font-size: 1.6rem; line-height: 1.45; mask-image: linear-gradient(transparent, #000 8%, #000 80%, transparent); }
-.np-lyrics[hidden] { display: none; }
 .np-line { margin: 0 0 0.7rem; color: rgba(235, 238, 248, 0.45); transition: color 0.3s ease, transform 0.3s ease; transform-origin: left center; }
 .np-line.now { color: #fff; transform: scale(1.04); font-weight: 600; }
 .np-line.plain { color: rgba(235, 238, 248, 0.85); font-size: 1.3rem; }
@@ -862,3 +834,72 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .rb-bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
 .rb-bar i { display: block; width: 100%; min-height: 2px; border-radius: 0.3rem 0.3rem 0 0; background: var(--accent); opacity: 0.85; }
 .rb-bar span { font-size: 0.8rem; color: var(--muted); height: 1.1rem; }
+
+/* ---------- Läuft gerade (Musik) ----------
+   Links der Player (Cover, Titel, Spulbalken, ⏮ ⏯ ⏭, drei ruhige Knöpfe), rechts eine Fläche für Warteschlange
+   oder Liedtext. Ist sie zu (.solo), steht der Player groß in der Mitte: Cover links, Steuerung rechts. */
+.now-playing .np-stage { position: relative; z-index: 1; height: 100%; box-sizing: border-box; padding: 2.4rem 4rem 0.6rem; display: flex; justify-content: center; }
+.np-layout { width: 100%; max-width: 104rem; height: 100%; display: grid; grid-template-columns: 23rem minmax(0, 1fr); gap: 5rem; align-items: center; }
+.np-player { display: flex; flex-direction: column; min-width: 0; }
+.np-info { display: flex; flex-direction: column; min-width: 0; }
+.np-cover { width: 100%; aspect-ratio: 1; border-radius: 1rem; background: var(--panel) center / cover no-repeat; box-shadow: 0 1.6rem 3.6rem rgba(0, 0, 0, 0.5); }
+.np-cover.empty::after { content: '♪'; display: grid; place-items: center; height: 100%; font-size: 7rem; color: var(--muted); }
+.np-meta { display: flex; align-items: center; gap: 0.8rem; margin-top: 1.5rem; }
+.np-titles { flex: 1; min-width: 0; }
+.np-title { margin: 0; font-size: 1.75rem; line-height: 1.15; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.np-sub { margin: 0.35rem 0 0; color: var(--muted); font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-heart { flex: none; width: 3rem; height: 3rem; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 1.7rem; line-height: 1; cursor: pointer; transition: color 0.15s, background 0.15s; }
+.np-heart.on { color: var(--accent); }
+.np-heart[hidden] { display: none; }
+.np-heart.focused { color: #fff; background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.2rem var(--focus); }
+.np-prog { margin-top: 1.1rem; }
+.np-times { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.np-controls { display: flex; justify-content: center; align-items: center; gap: 2.4rem; margin: 0.9rem 0 1.3rem; }
+.np-ctl { width: 4.4rem; height: 4.4rem; border: 0; border-radius: 50%; background: none; color: var(--text); font-size: 2.1rem; line-height: 1; cursor: pointer; transition: transform 0.15s, background 0.15s; }
+.np-ctl.play { width: 6rem; height: 6rem; background: #fff; color: #0b0d12; font-size: 2.3rem; box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.35); }
+.np-ctl.focused { background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.2rem var(--focus); transform: scale(1.08); }
+.np-ctl.play.focused { background: linear-gradient(in oklch 135deg, var(--accent), var(--accent-2)); color: var(--on-accent);
+  box-shadow: 0 0 0 0.25rem var(--focus), 0 0.8rem 2.4rem var(--focus-glow); }
+.np-tools { display: flex; justify-content: center; gap: 0.6rem; }
+.np-tool { height: 2.5rem; padding: 0 1.1rem; border: 0; border-radius: 1.25rem; background: rgba(255, 255, 255, 0.07); color: var(--muted);
+  font-size: 0.95rem; font-weight: 600; white-space: pre; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.np-tool.on { color: var(--text); background: rgba(255, 255, 255, 0.16); }
+.np-tool.focused { color: var(--on-accent); background: linear-gradient(in oklch 135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 0 0.2rem var(--focus); }
+.np-status { min-height: 1.3em; margin: 0.9rem 0 0; text-align: center; color: var(--muted); font-size: 0.9rem; white-space: pre; }
+
+/* Ohne rechte Fläche: groß und mittig */
+.np-layout.solo { grid-template-columns: minmax(0, 1fr); max-width: 78rem; }
+.np-layout.solo .np-player { display: grid; grid-template-columns: 30rem minmax(0, 1fr); gap: 4.5rem; align-items: center; }
+.np-layout.solo .np-meta { margin-top: 0; }
+.np-layout.solo .np-title { font-size: 2.4rem; }
+.np-layout.solo .np-sub { font-size: 1.3rem; }
+.np-layout.solo .np-controls { justify-content: flex-start; margin-left: -0.6rem; }
+.np-layout.solo .np-tools, .np-layout.solo .np-status { justify-content: flex-start; text-align: left; }
+.np-layout.solo .np-side { display: none; }
+
+/* Rechte Fläche: Warteschlange oder Liedtext */
+.np-side { align-self: stretch; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 1.3rem 1rem 0.4rem;
+  border-radius: 1.2rem; background: rgba(0, 0, 0, 0.26); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.np-side-head { margin: 0 0.7rem 0.5rem; font-size: 1.3rem; }
+.np-queue { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.1rem; padding: 0.3rem 0.3rem 1.2rem; }
+.np-queue[hidden] { display: none; }
+.np-queue::-webkit-scrollbar, .np-side .np-lyrics::-webkit-scrollbar { display: none; }
+.np-queue h3 { margin: 1rem 0.5rem 0.35rem; color: var(--muted); font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; }
+.np-queue h3:first-child { margin-top: 0.2rem; }
+.np-qrow { flex: none; display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto; align-items: center; gap: 1rem; width: 100%;
+  padding: 0.4rem 0.5rem; border: 0; border-radius: 0.6rem; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.np-qrow:hover { background: rgba(255, 255, 255, 0.06); }
+.np-qrow.focused { background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.2rem var(--focus); }
+.np-qrow .np-thumb { width: 3rem; height: 3rem; border-radius: 0.35rem; background: var(--panel) center / cover no-repeat; }
+.np-row-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.np-qrow .np-row-title { font-size: 1.05rem; }
+.np-qrow .np-row-sub { font-size: 0.9rem; }
+.np-row-dur { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.np-empty { margin: 1rem 0.6rem; }
+.np-lyrics[hidden] { display: none; }
+.np-side .np-lyrics { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 0.8rem 40%; font-size: 1.6rem; line-height: 1.45;
+  mask-image: linear-gradient(transparent, #000 8%, #000 80%, transparent); }
+
+/* Menü „⋯ Mehr“ */
+.dialog.np-more { width: 32rem; text-align: left; }
+.dialog.np-more h2 { text-align: center; margin-bottom: 1.2rem; }

@@ -196,7 +196,7 @@ function ndTrackDialog(t) {
     h('div', { class: 'actions vertical' },
       h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: run(() => call('music:play-ids', { ids: [t.id] })) }, '▶ Jetzt spielen'),
       h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id], next: true }); toast('Wird als Nächstes gespielt'); }) }, '⏭ Als Nächstes'),
-      h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id] }); toast('Ans Ende der Warteschlange'); }) }, '＋ Ans Ende der Warteschlange'),
+      h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id] }); toast('In der Warteschlange'); }) }, '＋ Zur Warteschlange'),
       h('button', { class: 'action focusable', oncdselect: run(() => ndRadio({ kind: 'track', id: t.id })) }, '📻 Radio ab diesem Titel'),
       h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); addToPlaylistDialog([t.id], t.title); } }, '☰ Zu einer Playlist'),
       t.albumId ? h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); push(albumScreen(ndAlbumStub({ id: t.albumId, title: t.album, artist: t.artist, artistId: t.artistId, cover: t.cover }))); } }, '💿 Zum Album') : null,
@@ -283,25 +283,13 @@ function ndSearchScreen() {
 
 // ---------- Läuft gerade: Herz, Liedtext, Radio, Playlist, Schlaf-Timer ----------
 
-function nowPlayingExtras({ onLyricsOpen } = {}) {
-  let item = null; let lyrics = null; let open = false; let lastLine = -1; let starred = false;
-  const mk = (label, fn, title = '', cls = 'wide') => {
-    const b = h('button', { class: `np-btn focusable ${cls}`, title, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
-    b.addEventListener('cdselect', fn);
-    return b;
-  };
-  const heart = mk('♡', () => toggleStar(), 'Herz', '');
-  const lyricsBtn = mk('📝 Liedtext', () => toggleLyrics());
-  const radioBtn = mk('📻 Radio ab hier', () => item && ndRadio({ kind: 'track', id: item.Id }));
-  const plBtn = mk('☰ Zur Playlist', () => item && addToPlaylistDialog([item.Id], item.Name));
-  const sleepBtn = mk('🌙 Schlaf: Aus', async () => { try { drawSleep(await call('music:sleep')); } catch { /* call zeigt den Fehler */ } });
+function nowPlayingExtras({ onLyricsOpen, onSleep } = {}) {
+  let item = null; let lyrics = null; let open = false; let lastLine = -1; let starred = false; let sleep = null;
+  const heart = h('button', { class: 'np-heart focusable', title: 'Herz', onclick: (e) => { e.stopPropagation(); toggleStar(); } }, '♡');
+  heart.addEventListener('cdselect', () => toggleStar());
   const panel = h('div', { class: 'np-lyrics' });
   panel.hidden = true;
-  function drawSleep(s) {
-    const mine = s?.on && s.music;
-    sleepBtn.textContent = `🌙 Schlaf: ${mine ? s.label : 'Aus'}`;
-    sleepBtn.classList.toggle('on', !!mine);
-  }
+  function drawSleep(s) { sleep = s?.on && s.music ? s : null; onSleep?.(sleep); }
   sleepWatchers.add(drawSleep);
   cd.call('music:sleep-state').then(drawSleep).catch(() => {});
   function drawHeart() { heart.textContent = starred ? '♥' : '♡'; heart.classList.toggle('on', starred); }
@@ -310,10 +298,9 @@ function nowPlayingExtras({ onLyricsOpen } = {}) {
     const want = !starred;
     try { await call('nd:star', { id: item.Id, on: want }); starred = want; drawHeart(); toast(want ? 'Zu deinen Lieblingssongs' : 'Herz entfernt'); } catch { /* call zeigt den Fehler */ }
   }
-  function toggleLyrics(force) {
-    open = typeof force === 'boolean' ? force : !open;
+  function setLyrics(on) {
+    open = !!on;
     panel.hidden = !open;
-    lyricsBtn.classList.toggle('on', open);
     if (open) { onLyricsOpen?.(); loadLyrics(); }
   }
   async function loadLyrics() {
@@ -323,17 +310,17 @@ function nowPlayingExtras({ onLyricsOpen } = {}) {
     const r = await cd.call('nd:lyrics', it.Id).catch(() => ({ none: true, lines: [] }));
     if (item !== it) return;
     lyrics = r; lastLine = -1;
-    if (!r.lines?.length) { panel.replaceChildren(h('p', { class: 'muted' }, r.instrumental ? 'Instrumental – ohne Text.' : 'Kein Liedtext gefunden.')); return; }
+    if (!r.lines?.length) { panel.replaceChildren(h('p', { class: 'muted np-empty' }, r.instrumental ? 'Instrumental – ohne Text.' : 'Kein Liedtext gefunden.')); return; }
     panel.replaceChildren(...r.lines.map((l) => h('p', { class: `np-line${r.synced ? '' : ' plain'}` }, l.text || '♪')),
       h('p', { class: 'np-lyrics-src' }, `Quelle: ${r.source || 'Navidrome'}${r.synced ? '' : ' · ohne Zeitangaben'}`));
   }
+  const isNd = () => !!item && isNdId(item.Id) && !!S.nd?.enabled;
   function track(it) {
     if (!it || it.Id === item?.Id) return;
     item = it; lyrics = null; lastLine = -1;
-    const nd = isNdId(it.Id) && !!S.nd?.enabled;
-    heart.hidden = !nd; radioBtn.hidden = !nd; plBtn.hidden = !nd;
+    heart.hidden = !isNd();
     starred = !!it.starred; drawHeart();
-    if (nd) cd.call('nd:starred', it.Id).then((r) => { if (item === it) { starred = r.starred; drawHeart(); } }).catch(() => {});
+    if (isNd()) cd.call('nd:starred', it.Id).then((r) => { if (item === it) { starred = r.starred; drawHeart(); } }).catch(() => {});
     if (open) loadLyrics();
   }
   function state(p) {
@@ -347,8 +334,15 @@ function nowPlayingExtras({ onLyricsOpen } = {}) {
     lines.forEach((n, k) => n.classList.toggle('now', k === i));
     lines[Math.max(0, i)]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
-  return { buttons: [heart, lyricsBtn, radioBtn, plBtn, sleepBtn], panel, track, state,
-    close: () => { if (open) toggleLyrics(false); }, destroy() { sleepWatchers.delete(drawSleep); } };
+  return {
+    heart, panel, track, state, setLyrics, isNd,
+    lyricsOpen: () => open,
+    sleep: () => sleep,
+    cycleSleep: async () => { try { drawSleep(await call('music:sleep')); } catch { /* call zeigt den Fehler */ } return sleep; },
+    radio: () => item && ndRadio({ kind: 'track', id: item.Id }),
+    toPlaylist: () => item && addToPlaylistDialog([item.Id], item.Name),
+    destroy() { sleepWatchers.delete(drawSleep); },
+  };
 }
 
 // ---------- Einstellungen, Freigaben ----------

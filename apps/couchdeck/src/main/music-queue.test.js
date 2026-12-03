@@ -89,3 +89,37 @@ test('Springen und Entfernen; der Jam bestimmt selbst (dann keine Änderungen)',
   p.setShuffle(true);
   assert.deepEqual(p.queue, before, 'im Jam nicht umsortiert');
 });
+
+test('Warteschlange wie bei Spotify: Eingereihtes kommt vor dem Rest des Albums, in Reihenfolge des Einreihens', async () => {
+  mode(false, 'off');
+  const { p } = setup(['a1', 'a2', 'a3', 'a4'], { index: 0 });
+  p.emit = () => {};
+  p.enqueue(['x'], false);
+  p.enqueue(['y'], false);
+  assert.deepEqual(p.queue, ['a1', 'x', 'y', 'a2', 'a3', 'a4']);
+  p.enqueue(['z'], true); // „Als Nächstes“: ganz vorn in die Warteschlange
+  assert.deepEqual(p.queue, ['a1', 'z', 'x', 'y', 'a2', 'a3', 'a4']);
+  assert.equal(p.queueInfo().queued, 3);
+  await p.next(); // z läuft; x, y bleiben vor a2
+  assert.equal(p.queueInfo().queued, 2);
+  p.enqueue(['w'], false);
+  assert.deepEqual(p.queue.slice(p.index + 1), ['x', 'y', 'w', 'a2', 'a3', 'a4']);
+  await p.removeAt(p.index + 1); // x raus
+  assert.equal(p.queueInfo().queued, 2);
+  await p.jumpTo(p.queue.indexOf('a3')); // in den Albumrest springen: Warteschlange übersprungen
+  assert.equal(p.queueInfo().queued, 0);
+  p.enqueue(['v'], false);
+  assert.deepEqual(p.queue.slice(p.index + 1), ['v', 'a4']);
+});
+
+test('Warteschlange beim Mischen: bleibt vorn und ungemischt; Mischen aus = Album-Reihenfolge, Warteschlange davor', () => {
+  mode(false, 'off');
+  const { p } = setup(['a', 'b', 'c', 'd', 'e'], { index: 1 });
+  p.emit = () => {};
+  p.enqueue(['x', 'y'], false);
+  p.setShuffle(true);
+  assert.deepEqual(p.queue.slice(0, 3), ['b', 'x', 'y']);
+  assert.deepEqual(p.queue.slice(3).sort(), ['a', 'c', 'd', 'e']);
+  p.setShuffle(false);
+  assert.deepEqual(p.queue, ['a', 'b', 'x', 'y', 'c', 'd', 'e']); assert.equal(p.index, 1);
+});

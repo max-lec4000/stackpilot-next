@@ -1,6 +1,6 @@
 {
   "name": "couchdeck",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Controller-first Vollbild-Oberfläche für Jellyfin & Co. auf einem headless Server",
   "main": "src/main/main.js",
   "private": true,

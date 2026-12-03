@@ -2,6 +2,13 @@
 
 ## 0.5.0 – November 2026
 
+### Ruhigere Oberfläche, Liedtext neben der Warteschlange (Couchdeck 0.16.0)
+
+- Die Tastenhinweise unten rechts sind standardmäßig aus (Einstellungen → Oberfläche → „Tastenhinweise unten rechts“).
+- „Läuft gerade“: Lautstärke direkt unter den Tasten statt im Menü „Mehr“. Warteschlange und Liedtext lassen sich
+  unabhängig öffnen und stehen dann nebeneinander.
+- „⋯ Mehr“ führt zum Album und (mit Navidrome) zum Künstler des laufenden Titels.
+
 ### „Läuft gerade“ aufgeräumt, Warteschlange wie bei Spotify (Couchdeck 0.15.0)
 
 - „Läuft gerade“ neu aufgeteilt: links Cover, Titel mit Herz, Spulbalken und nur noch drei große Tasten

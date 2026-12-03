@@ -1070,7 +1070,7 @@ async function queueView() {
 
 /** Navidrome-Titel in der Form der Jellyfin-Warteschlange (NdCover → cdcover:// in der Oberfläche). */
 function ndQueueItem(t) {
-  return { Id: t.id, Name: t.title, Type: 'Audio', Album: t.album, AlbumId: t.albumId, AlbumArtist: t.artist,
+  return { Id: t.id, Name: t.title, Type: 'Audio', Album: t.album, AlbumId: t.albumId, AlbumArtist: t.artist, ArtistId: t.artistId,
     Artists: t.artist ? [t.artist] : [], RunTimeTicks: Math.round((t.duration || 0) * TICKS), NdCover: t.cover, starred: !!t.starred };
 }
 

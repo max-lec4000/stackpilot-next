@@ -278,8 +278,9 @@ async function screenshot(port, file) {
       [...scr.querySelectorAll('.np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect'));
       await new Promise((r) => setTimeout(r, 300));
       const more = [...document.querySelectorAll('#overlay .np-more .setting')].map((b) => b.textContent);
-      const hasVolume = !!document.querySelector('#overlay .np-more .setting.volume .volbar');
       closeOverlay();
+      const hasVolume = !!scr.querySelector('.np-info .np-vol .volbar');
+      const hintsHidden = document.getElementById('hints').hidden;
       const hasSeek = !!scr.querySelector('.seekbar');
       const backdrop = [...scr.querySelectorAll('.np-backdrop.on')].map((n) => getComputedStyle(n).backgroundImage).join('');
       const hasBackdropClass = scr.classList.contains('has-backdrop');
@@ -297,11 +298,12 @@ async function screenshot(port, file) {
       const queueOpenAgain = !scr.querySelector('.np-queue').hidden;
       pop();
       await cd.call('player:control', 'stop');
-      return { queueHiddenFirst, solo, more, hasVolume, hasSeek, posAfterSeek, dur, queueOpenAgain, backdrop, hasBackdropClass };
+      return { queueHiddenFirst, solo, more, hasVolume, hintsHidden, hasSeek, posAfterSeek, dur, queueOpenAgain, backdrop, hasBackdropClass };
     })()`);
-    assert.equal(r.hasVolume, true, 'Lautstärke im Menü „Mehr“'); assert.equal(r.hasSeek, true);
+    assert.equal(r.hasVolume, true, 'Lautstärke direkt im Player'); assert.equal(r.hasSeek, true);
+    assert.equal(r.hintsHidden, true, 'Tastenhinweise standardmäßig aus');
     assert.equal(r.solo, true, 'ohne Warteschlange: Player groß in der Mitte');
-    for (const re of [/Mischen/, /Wiederholen/, /Schlaf-Timer/, /Jam starten/, /Wiedergabe beenden/]) assert.ok(r.more.some((t) => re.test(t)), 'Mehr: ' + r.more.join('|'));
+    for (const re of [/Zum Album/, /Mischen/, /Wiederholen/, /Schlaf-Timer/, /Jam starten/, /Wiedergabe beenden/]) assert.ok(r.more.some((t) => re.test(t)), 'Mehr: ' + r.more.join('|'));
     assert.ok(r.dur > 0 && r.posAfterSeek >= r.dur * 0.35 && r.posAfterSeek <= r.dur * 0.75, `Spulen: ${r.posAfterSeek} von ${r.dur}`);
     assert.equal(r.queueHiddenFirst, true); assert.equal(r.queueOpenAgain, true, 'Warteschlange bleibt offen');
     assert.match(r.backdrop, /url\(/, 'Hintergrund aus dem Albumcover'); assert.equal(r.hasBackdropClass, true);
@@ -320,6 +322,15 @@ async function screenshot(port, file) {
     })()`, 40000);
     assert.equal(ok, true, 'Warteschlange sichtbar');
     await screenshot(9333, path.join(SHOTS, 'np-warteschlange.png'));
+    const both = await evaluate(9333, `(async () => {
+      const scr = document.querySelector('.now-playing:not([hidden])');
+      [...scr.querySelectorAll('.np-tool')].find((b) => /Liedtext/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(1500)}
+      const sides = [...scr.querySelectorAll('.np-side')].filter((n) => !n.hidden && n.getBoundingClientRect().width > 100).length;
+      return sides;
+    })()`);
+    assert.equal(both, 2, 'Warteschlange und Liedtext nebeneinander');
+    await screenshot(9333, path.join(SHOTS, 'np-beide.png'));
+    await evaluate(9333, `(async () => { [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Liedtext/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(500)} return true; })()`);
     await evaluate(9333, `(async () => { S.stack.at(-1).onAction('north'); ${pause(800)} return true; })()`);
     await screenshot(9333, path.join(SHOTS, 'np-gross.png'));
     await evaluate(9333, `(async () => { [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(800)} return true; })()`);
@@ -509,7 +520,7 @@ async function screenshot(port, file) {
     assert.ok(r.rows >= 2, 'Warteschlange mit Titeln: ' + r.rows);
     assert.equal(r.heart, true); assert.equal(r.starred, true, 'Herz in Navidrome gesetzt');
     assert.match(r.lyrics, /Kein Liedtext/);
-    assert.ok(r.moreRows.some((t) => /Radio ab diesem Titel/.test(t)) && r.moreRows.some((t) => /Zu einer Playlist/.test(t)), 'Mehr (Navidrome): ' + r.moreRows.join('|'));
+    for (const re of [/Zum Album/, /Zum Künstler/, /Radio ab diesem Titel/, /Zu einer Playlist/]) assert.ok(r.moreRows.some((t) => re.test(t)), 'Mehr (Navidrome): ' + r.moreRows.join('|'));
     assert.equal(r.sleepOn, true, 'Schlaf-Timer 15 min'); assert.equal(r.sleepOff, true, 'Schlaf-Timer wieder aus');
     const r2 = await evaluate(9333, `(async () => {
       const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };

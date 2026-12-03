@@ -129,6 +129,7 @@ const DEFAULTS = {
   },
   ui: {
     screensaverMin: 5, // Bildschirmschoner nach X Minuten ohne Eingabe (0 = aus)
+    hints: false, // Tastenhinweise unten rechts (A/B/X/Y …)
     accent: 'violett',
   },
   // Nur lesender Zugriff (Status-Pings). Nichts davon wird verändert.

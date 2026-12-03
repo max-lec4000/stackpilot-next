@@ -296,6 +296,7 @@ function contextHints() {
 }
 
 function updateHints() {
+  $('#hints').hidden = !S.settings?.ui?.hints; // Einstellung „Tastenhinweise“ (standardmäßig aus)
   const list = contextHints();
   const key = JSON.stringify(list);
   if (key === lastHintKey) return;
@@ -1752,6 +1753,7 @@ function settingRow({ label, section, key, values }) {
     const next = values[(Math.max(0, i) + d + values.length) % values.length][0];
     S.settings[section] = await call('sys:setting', { section, key, value: next });
     if (section === 'ui' && key === 'screensaverMin') resetIdle();
+    if (section === 'ui' && key === 'hints') updateHints();
     draw();
   }
   node.onAdjust = step;
@@ -1779,6 +1781,7 @@ function settingsScreen() {
     settingRow({ label: 'Sponsor-Abschnitte automatisch überspringen', section: 'youtube', key: 'sponsorAuto', values: [[false, 'Aus (Knopf)'], [true, 'An']] }),
     ytLoginRow(),
     h('h3', {}, 'Oberfläche'),
+    settingRow({ label: 'Tastenhinweise unten rechts', section: 'ui', key: 'hints', values: onOff }),
     settingRow({ label: 'Bildschirmschoner nach', section: 'ui', key: 'screensaverMin', values: [[0, 'Aus'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min']] }),
     h('h3', {}, 'Controller'),
     h('button', { class: 'setting focusable', oncdselect: () => push(controllerTestScreen()) },
@@ -2581,6 +2584,9 @@ const REPEAT_NEXT = { off: 'one', one: 'all', all: 'radio', radio: 'off' };
 const NP_QUEUE_KEY = 'couchdeck.nowPlaying.queueOpen';
 function storedQueueOpen() { try { return localStorage.getItem(NP_QUEUE_KEY) === '1'; } catch { return false; } }
 function storeQueueOpen(on) { try { localStorage.setItem(NP_QUEUE_KEY, on ? '1' : '0'); } catch { /* ohne Speicher */ } }
+const NP_LYRICS_KEY = 'couchdeck.nowPlaying.lyricsOpen';
+function storedLyricsOpen() { try { return localStorage.getItem(NP_LYRICS_KEY) === '1'; } catch { return false; } }
+function storeLyricsOpen(on) { try { localStorage.setItem(NP_LYRICS_KEY, on ? '1' : '0'); } catch { /* ohne Speicher */ } }
 
 const REPEAT_LABEL = { off: 'Aus', one: 'Diesen Titel', all: 'Ganze Liste', radio: 'Danach offen gemischt' };
 const REPEAT_STATUS = { one: '🔂 Titel wiederholen', all: '🔁 Liste wiederholen', radio: '∞ Danach offen gemischt' };
@@ -2608,26 +2614,29 @@ function nowPlayingScreen({ showQueue } = {}) {
   };
   const ctl = (cmd) => () => cd.call('player:control', { cmd, target: 'music' });
   let q = null; let sleep = null;
-  let panelMode = showQueue ? 'queue' : null; // 'queue' | 'lyrics' | null
+  let queueOpen = showQueue; let lyricsOpen = storedLyricsOpen(); // rechts: Warteschlange und/oder Liedtext
   const playBtn = button('np-ctl play', '⏯', ctl('toggle'), 'Pause/Weiter');
   playBtn.dataset.autofocus = '';
   const controls = h('div', { class: 'np-controls' },
     button('np-ctl', '⏮', ctl('prev'), 'Zurück'), playBtn, button('np-ctl', '⏭', ctl('next'), 'Weiter'));
   const ndx = nowPlayingExtras({ onSleep: (s) => { sleep = s; drawStatus(); } });
-  const queueBtn = button('np-tool', '☰  Warteschlange', () => setPanel(panelMode === 'queue' ? null : 'queue'));
-  const lyricsBtn = button('np-tool', '♪  Liedtext', () => setPanel(panelMode === 'lyrics' ? null : 'lyrics'));
+  const queueBtn = button('np-tool', '☰  Warteschlange', () => setPanels({ queue: !queueOpen }));
+  const lyricsBtn = button('np-tool', '♪  Liedtext', () => setPanels({ lyrics: !lyricsOpen }));
   const moreBtn = button('np-tool', '⋯  Mehr', () => moreMenu());
   const list = h('div', { class: 'np-queue' });
-  const sideHead = h('h2', { class: 'np-side-head' });
-  const side = h('div', { class: 'np-side' }, sideHead, list, ndx.panel);
+  const queueSide = h('div', { class: 'np-side' }, h('h2', { class: 'np-side-head' }, 'Warteschlange'), list);
+  const lyricsSide = h('div', { class: 'np-side' }, h('h2', { class: 'np-side-head' }, 'Liedtext'), ndx.panel);
+  const inSide = (n) => queueSide.contains(n) || lyricsSide.contains(n);
   const seek = seekBar(bar, timeLabel);
+  const vol = volumeControl();
+  vol.classList.add('np-vol');
   const layout = h('div', { class: 'np-layout' },
     h('div', { class: 'np-player' }, cover,
       h('div', { class: 'np-info' },
         h('div', { class: 'np-meta' }, h('div', { class: 'np-titles' }, title, sub), ndx.heart),
         h('div', { class: 'np-prog' }, seek), h('div', { class: 'np-times' }, tPos, tDur),
-        controls, h('div', { class: 'np-tools' }, queueBtn, lyricsBtn, moreBtn), status)),
-    side);
+        controls, vol, h('div', { class: 'np-tools' }, queueBtn, lyricsBtn, moreBtn), status)),
+    queueSide, lyricsSide);
   // Hintergrund aus dem Albumcover (weichgezeichnet, abgedunkelt); zwei Ebenen für weiches Überblenden.
   // Ohne Cover bleibt der normale Bereichshintergrund sichtbar.
   const backLayers = [h('div', { class: 'np-backdrop' }), h('div', { class: 'np-backdrop' })];
@@ -2644,19 +2653,21 @@ function nowPlayingScreen({ showQueue } = {}) {
   }
   node.append(...backLayers, h('div', { class: 'np-backdrop-shade' }), h('div', { class: 'np-stage' }, layout));
   // Mausrad irgendwo in der Ansicht = Lautstärke (außer über Warteschlange/Liedtext: dort wird gescrollt)
-  node.addEventListener('wheel', (e) => { if (!side.contains(e.target)) { e.preventDefault(); wheelVolume(e); } }, { passive: false });
+  node.addEventListener('wheel', (e) => { if (!inSide(e.target)) { e.preventDefault(); wheelVolume(e); } }, { passive: false });
 
-  function setPanel(mode) {
-    const wasInside = focused && side.contains(focused);
-    panelMode = mode;
-    if (mode !== 'lyrics' || !ndx.lyricsOpen()) ndx.setLyrics(mode === 'lyrics');
-    if (mode !== 'lyrics') storeQueueOpen(mode === 'queue');
-    layout.classList.toggle('solo', !mode);
-    queueBtn.classList.toggle('on', mode === 'queue');
-    lyricsBtn.classList.toggle('on', mode === 'lyrics');
-    sideHead.textContent = mode === 'lyrics' ? 'Liedtext' : 'Warteschlange';
+  /** Rechte Seite: Warteschlange und Liedtext unabhängig – beide offen = nebeneinander, keins = Player groß. */
+  function setPanels({ queue = queueOpen, lyrics = lyricsOpen } = {}) {
+    const wasInside = focused && inSide(focused);
+    queueOpen = !!queue; lyricsOpen = !!lyrics;
+    storeQueueOpen(queueOpen); storeLyricsOpen(lyricsOpen);
+    if (ndx.lyricsOpen() !== lyricsOpen) ndx.setLyrics(lyricsOpen);
+    queueSide.hidden = !queueOpen; lyricsSide.hidden = !lyricsOpen;
+    layout.classList.toggle('solo', !queueOpen && !lyricsOpen);
+    layout.classList.toggle('both', queueOpen && lyricsOpen);
+    queueBtn.classList.toggle('on', queueOpen);
+    lyricsBtn.classList.toggle('on', lyricsOpen);
     drawQueue();
-    if (wasInside && !mode) setFocus(playBtn, { scroll: false });
+    if (wasInside && !(focused && inSide(focused) && !focused.closest('[hidden]'))) setFocus(playBtn, { scroll: false });
     updateHints();
   }
 
@@ -2683,12 +2694,12 @@ function nowPlayingScreen({ showQueue } = {}) {
   }
 
   function drawQueue() {
-    list.hidden = panelMode !== 'queue';
+    list.hidden = !queueOpen;
     if (!q) return;
     const own = !q.owner;
     const keep = focused && list.contains(focused) ? focused.queueIndex : null;
     list.textContent = '';
-    if (panelMode !== 'queue') return;
+    if (!queueOpen) return;
     const radio = new Set(q.radio || []);
     const queuedEnd = q.index + (q.queued || 0);
     let section = null;
@@ -2738,6 +2749,7 @@ function nowPlayingScreen({ showQueue } = {}) {
   /** „⋯ Mehr“: alles, was man selten braucht – als ruhige Liste im Dialog. */
   function moreMenu() {
     const own = q && !q.owner;
+    const cur = q?.items?.[q.index];
     const rows = [];
     const row = (label, value, fn, { close = false, cls = '' } = {}) => {
       const val = h('span', { class: 'val' }, value ?? '');
@@ -2749,6 +2761,14 @@ function nowPlayingScreen({ showQueue } = {}) {
       rows.push(b);
       return b;
     };
+    // Zum Album / zum Künstler (Künstlerseite gibt es mit Navidrome)
+    if (cur?.AlbumId) {
+      const album = isNdId(cur.Id)
+        ? ndAlbumStub({ id: cur.AlbumId, title: cur.Album, artist: cur.AlbumArtist, artistId: cur.ArtistId, cover: cur.NdCover })
+        : { Id: cur.AlbumId, Name: cur.Album, AlbumArtist: cur.AlbumArtist, Type: 'MusicAlbum' };
+      row('💿  Zum Album', cur.Album || '', () => push(albumScreen(album)), { close: true });
+    }
+    if (cur?.ArtistId && isNdId(cur.Id)) row('👤  Zum Künstler', cur.AlbumArtist || '', () => push(ndArtistScreen({ id: cur.ArtistId, title: cur.AlbumArtist })), { close: true });
     if (own) {
       row('⤮  Mischen', q.shuffle ? 'An' : 'Aus', async () => {
         try { applyQueue(await call('player:shuffle', !q.shuffle)); } catch { /* call zeigt den Fehler */ }
@@ -2760,8 +2780,6 @@ function nowPlayingScreen({ showQueue } = {}) {
       });
     }
     row('🌙  Schlaf-Timer', sleep ? sleep.label : 'Aus', async () => { await ndx.cycleSleep(); return sleep ? sleep.label : 'Aus'; });
-    const vol = volumeControl();
-    rows.push(vol);
     if (ndx.isNd()) {
       row('📻  Radio ab diesem Titel', '', () => ndx.radio(), { close: true });
       row('＋  Zu einer Playlist', '', () => ndx.toPlaylist(), { close: true });
@@ -2778,7 +2796,7 @@ function nowPlayingScreen({ showQueue } = {}) {
     row('⏹  Wiedergabe beenden', '', () => ctl('stop')(), { close: true, cls: 'danger' });
     rows[0].dataset.autofocus = '';
     showOverlay(h('div', { class: 'dialog np-more' }, h('h2', {}, 'Mehr'), h('div', { class: 'np-more-rows' }, ...rows)),
-      { centered: true, hints: () => (focused === vol ? [['◀ ▶', 'left', 'Lautstärke'], ['A', 'a', 'Stumm'], ['B', 'b', 'Schließen']] : [['A', 'a', 'Auswählen'], ['B', 'b', 'Schließen']]) });
+      { centered: true, hints: () => [['A', 'a', 'Auswählen'], ['B', 'b', 'Schließen']] });
   }
 
   const onQueue = () => loadQueue();
@@ -2786,7 +2804,7 @@ function nowPlayingScreen({ showQueue } = {}) {
     node, nowPlaying: true,
     render() {
       playerWatchers.add(drawState); queueWatchers.add(onQueue);
-      setPanel(panelMode);
+      setPanels();
       drawState(S.player); loadQueue();
     },
     destroy() { playerWatchers.delete(drawState); queueWatchers.delete(onQueue); ndx.destroy(); },
@@ -2796,7 +2814,7 @@ function nowPlayingScreen({ showQueue } = {}) {
         call('player:queue-remove', focused.queueIndex).then(() => toast('Aus der Warteschlange genommen')).catch(() => {});
         return true;
       }
-      if (a === 'north') { setPanel(panelMode === 'queue' ? null : 'queue'); return true; } // Y: Warteschlange ein/aus
+      if (a === 'north') { setPanels({ queue: !queueOpen }); return true; } // Y: Warteschlange ein/aus
       if (a === 'lt' || a === 'rt') { // Trigger: Lautstärke
         cd.call('sys:changeVolume', a === 'rt' ? 5 : -5).then((v) => v?.volume != null && toast(v.mute ? 'Stumm' : `Lautstärke ${v.volume} %`)).catch(() => {});
         return true;
@@ -2804,6 +2822,7 @@ function nowPlayingScreen({ showQueue } = {}) {
       return false;
     },
     hints: () => (focused === seek ? [['◀ ▶', 'left', 'Spulen −10/+30 s'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']]
+      : focused === vol ? [['◀ ▶', 'left', 'Lautstärke'], ['A', 'a', 'Stumm'], ['B', 'b', 'Zurück']]
       : focused?.queueIndex != null ? [['A', 'a', 'Hierhin springen'], ['X', 'x', 'Entfernen'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']]
         : [['A', 'a', 'Auswählen'], ['LT RT', 'dir', 'Lautstärke'], ['Y', 'y', 'Warteschlange'], ['B', 'b', 'Zurück']]),
   };

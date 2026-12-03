@@ -83,9 +83,10 @@ QR-Code zum Ansehen auf dem Handy bleibt als Ausweichweg.
 Titel. Wähle einen Song mit **A**, um ab dort bis zum Albumende zu hören. Bei mehreren
 CDs spielt Couchdeck die Titel in CD-Reihenfolge.
 
-**Läuft gerade** zeigt links Cover, Titel, Spulbalken und die drei großen Tasten ⏮ ⏯ ⏭, rechts
-Warteschlange oder Liedtext (**Y** bzw. die Knöpfe darunter). Mischen, Wiederholen, Schlaf-Timer,
-Lautstärke, Radio, Playlist, Jam und Beenden liegen unter **⋯ Mehr**; Lautstärke auch mit **LT/RT**.
+**Läuft gerade** zeigt links Cover, Titel, Spulbalken, die drei großen Tasten ⏮ ⏯ ⏭ und die Lautstärke
+(auch **LT/RT**), rechts Warteschlange und/oder Liedtext – beide offen stehen nebeneinander (**Y** bzw. die
+Knöpfe darunter). Zum Album, zum Künstler, Mischen, Wiederholen, Schlaf-Timer, Radio, Playlist, Jam und
+Beenden liegen unter **⋯ Mehr**. Die Tastenhinweise unten rechts sind standardmäßig aus (Einstellungen).
 Mit **X** (Controller) bzw. Rechtsklick reihst du Titel ein: **Zur Warteschlange** spielt sie nach dem
 laufenden Titel und vor dem Rest des Albums, **Als Nächstes spielen** ganz vorn.
 

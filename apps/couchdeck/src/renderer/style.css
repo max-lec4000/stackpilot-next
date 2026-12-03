@@ -839,7 +839,9 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
    Links der Player (Cover, Titel, Spulbalken, ⏮ ⏯ ⏭, drei ruhige Knöpfe), rechts eine Fläche für Warteschlange
    oder Liedtext. Ist sie zu (.solo), steht der Player groß in der Mitte: Cover links, Steuerung rechts. */
 .now-playing .np-stage { position: relative; z-index: 1; height: 100%; box-sizing: border-box; padding: 2.4rem 4rem 0.6rem; display: flex; justify-content: center; }
-.np-layout { width: 100%; max-width: 104rem; height: 100%; display: grid; grid-template-columns: 23rem minmax(0, 1fr); gap: 5rem; align-items: center; }
+.np-layout { width: 100%; max-width: 104rem; height: 100%; display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: 5rem; align-items: center; }
+/* Warteschlange und Liedtext nebeneinander */
+.np-layout.both { max-width: 128rem; grid-template-columns: 21rem minmax(0, 1fr) minmax(0, 1.1fr); gap: 3rem; }
 .np-player { display: flex; flex-direction: column; min-width: 0; }
 .np-info { display: flex; flex-direction: column; min-width: 0; }
 .np-cover { width: 100%; aspect-ratio: 1; border-radius: 1rem; background: var(--panel) center / cover no-repeat; box-shadow: 0 1.6rem 3.6rem rgba(0, 0, 0, 0.5); }
@@ -854,12 +856,18 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .np-heart.focused { color: #fff; background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.2rem var(--focus); }
 .np-prog { margin-top: 1.1rem; }
 .np-times { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
-.np-controls { display: flex; justify-content: center; align-items: center; gap: 2.4rem; margin: 0.9rem 0 1.3rem; }
+.np-controls { display: flex; justify-content: center; align-items: center; gap: 2.4rem; margin: 0.8rem 0 0.8rem; }
 .np-ctl { width: 4.4rem; height: 4.4rem; border: 0; border-radius: 50%; background: none; color: var(--text); font-size: 2.1rem; line-height: 1; cursor: pointer; transition: transform 0.15s, background 0.15s; }
 .np-ctl.play { width: 6rem; height: 6rem; background: #fff; color: #0b0d12; font-size: 2.3rem; box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.35); }
 .np-ctl.focused { background: rgba(255, 255, 255, 0.16); box-shadow: 0 0 0 0.2rem var(--focus); transform: scale(1.08); }
 .np-ctl.play.focused { background: linear-gradient(in oklch 135deg, var(--accent), var(--accent-2)); color: var(--on-accent);
   box-shadow: 0 0 0 0.25rem var(--focus), 0 0.8rem 2.4rem var(--focus-glow); }
+/* Lautstärke direkt im Player: schlank, ohne Kasten */
+.setting.np-vol { background: none; margin: 0 0 0.9rem; padding: 0.35rem 0.6rem; gap: 0.7rem; font-size: 1rem; border-radius: 1.4rem; }
+.setting.np-vol .volicon { font-size: 1.1rem; }
+.setting.np-vol .volbtn { width: 1.9rem; height: 1.9rem; font-size: 1.1rem; background: none; }
+.setting.np-vol .val { min-width: 3.4rem; font-size: 0.9rem; }
+.setting.np-vol.focused { background: rgba(255, 255, 255, 0.16); }
 .np-tools { display: flex; justify-content: center; gap: 0.6rem; }
 .np-tool { height: 2.5rem; padding: 0 1.1rem; border: 0; border-radius: 1.25rem; background: rgba(255, 255, 255, 0.07); color: var(--muted);
   font-size: 0.95rem; font-weight: 600; white-space: pre; cursor: pointer; transition: background 0.15s, color 0.15s; }
@@ -875,7 +883,7 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .np-layout.solo .np-sub { font-size: 1.3rem; }
 .np-layout.solo .np-controls { justify-content: flex-start; margin-left: -0.6rem; }
 .np-layout.solo .np-tools, .np-layout.solo .np-status { justify-content: flex-start; text-align: left; }
-.np-layout.solo .np-side { display: none; }
+.np-layout.solo .np-side, .np-side[hidden] { display: none; }
 
 /* Rechte Fläche: Warteschlange oder Liedtext */
 .np-side { align-self: stretch; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 1.3rem 1rem 0.4rem;
@@ -903,3 +911,6 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 /* Menü „⋯ Mehr“ */
 .dialog.np-more { width: 32rem; text-align: left; }
 .dialog.np-more h2 { text-align: center; margin-bottom: 1.2rem; }
+
+#hints[hidden] { display: none; }
+.dialog.np-more .setting .val { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

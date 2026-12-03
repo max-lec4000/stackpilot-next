@@ -27,10 +27,10 @@ test('Ein/Aus: mpv schwebend in die Spalte, Fokus zurück an die Oberfläche; zu
   const st = await p.enter();
   assert.equal(st.active, true);
   assert.equal(st.rect.w, 576);
-  assert.match(calls[1][0], /^\[app_id="couchdeck-mpv"\] fullscreen disable, floating enable, border none, resize set 576 324, move absolute position 1306 38/);
+  assert.match(calls[1][0], /^\[app_id="couchdeck-player"\] fullscreen disable, floating enable, border none, resize set 576 324, move absolute position 1306 38/);
   assert.equal(calls[2][0], '[pid=4242] fullscreen disable, focus');
   const off = await p.exit();
   assert.equal(off.active, false); assert.equal(off.rect, null);
-  assert.equal(calls[3][0], '[app_id="couchdeck-mpv"] floating disable, fullscreen enable, focus');
+  assert.equal(calls[3][0], '[app_id="couchdeck-player"] floating disable, fullscreen enable, focus');
   await p.enter(); assert.equal(p.reset().active, false);
 });

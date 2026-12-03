@@ -4,7 +4,9 @@
 // (NAS-Abbild); unter cage gibt es immer nur ein Fenster.
 const { execFile } = require('child_process');
 
-const MPV = '[app_id="couchdeck-mpv"]';
+// Fensterkennung des Couchdeck-Players (player.js: --wayland-app-id=couchdeck-player)
+const APP_ID = 'couchdeck-player';
+const MPV = `[app_id="${APP_ID}"]`;
 
 /** Spalte rechts: Video 16:9 mit ~30 % der Breite, Rand 2 %. Ganze Pixel. */
 function geometry(out) {
@@ -60,4 +62,4 @@ class Pip {
   state() { return { available: this.available, active: this.active, rect: this.active ? this.rect : null }; }
 }
 
-module.exports = { Pip, geometry, MPV };
+module.exports = { Pip, geometry, MPV, APP_ID };

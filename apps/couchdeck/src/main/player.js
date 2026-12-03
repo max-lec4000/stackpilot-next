@@ -34,7 +34,7 @@ class Mpv extends EventEmitter {
     const args = [
       '--idle=yes', '--force-window=no', '--keep-open=no',
       `--input-ipc-server=${SOCKET}`,
-      '--fullscreen', '--wayland-app-id=couchdeck-mpv', '--quiet', '--msg-level=all=warn,ytdl_hook=warn', '--term-osd=no', '--term-status-msg=', '--osd-level=1', '--osd-bar=no', // keine zweite (weiße) Fortschrittsleiste
+      '--fullscreen', '--quiet', '--msg-level=all=warn,ytdl_hook=warn', '--term-osd=no', '--term-status-msg=', '--osd-level=1', '--osd-bar=no', // keine zweite (weiße) Fortschrittsleiste
       `--hwdec=${p.hwdec}`, '--vo=gpu', '--ao=pipewire,pulse,alsa',
       '--cache=yes', '--demuxer-max-bytes=300MiB', '--demuxer-readahead-secs=30',
       '--sub-auto=no', '--audio-file-auto=no', '--volume-max=100',

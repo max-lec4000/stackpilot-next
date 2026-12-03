@@ -135,16 +135,21 @@ async function evaluate(port, expression) {
     const tree = () => JSON.parse(dexec(sw + 'swaymsg -t get_tree -r'));
     const find = (n, pred) => (pred(n) ? n : (n.nodes || []).concat(n.floating_nodes || []).map((c) => find(c, pred)).find(Boolean));
     const elPid = Number(dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone'").trim());
+    // Das echte mpv von Couchdeck trägt die Fensterkennung, die Bild-in-Bild sucht (letzte Angabe zählt)
+    const mpvArgs = dexec("pgrep -a -x mpv | head -1");
+    const ids = [...mpvArgs.matchAll(/--wayland-app-id=(\S+)/g)].map((m) => m[1]);
+    const { APP_ID } = require(path.join(__dirname, '..', '..', 'apps', 'couchdeck', 'src', 'main', 'pip.js'));
+    assert.equal(ids.at(-1), APP_ID, 'mpv: ' + ids.join(','));
     assert.ok(find(tree(), (n) => n.pid === elPid), 'Oberfläche als Fenster unter sway');
     // Testbild (kein Ton, kein Netz) mit derselben Fensterkennung wie der Couchdeck-Player
-    docker('exec', '-d', '-u', '568', NAME, 'bash', '-c', sw + 'exec mpv --no-config --ao=null --fullscreen --wayland-app-id=couchdeck-mpv --loop=inf av://lavfi:testsrc=size=640x360:rate=10');
-    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.fullscreen_mode === 1), 20000, 'Testvideo im Vollbild');
+    docker('exec', '-d', '-u', '568', NAME, 'bash', '-c', sw + 'exec mpv --no-config --ao=null --fullscreen --wayland-app-id=couchdeck-player --loop=inf av://lavfi:testsrc=size=640x360:rate=10');
+    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-player' && n.fullscreen_mode === 1), 20000, 'Testvideo im Vollbild');
     // Echter Steuerbaustein (pip.js) gegen das echte sway
     const pipJs = (method) => dexec(sw + `ELECTRON_RUN_AS_NODE=1 /opt/couchdeck/electron/electron -e "const { Pip } = require('/opt/couchdeck/app/src/main/pip.js'); new Pip({ pid: ${elPid} }).${method}().then((s) => console.log(JSON.stringify(s)))"`);
     const st = JSON.parse(pipJs('enter').trim().split('\n').at(-1));
     assert.equal(st.active, true);
     const out = JSON.parse(dexec(sw + 'swaymsg -t get_outputs -r')).find((o) => o.active).rect;
-    const win = await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.type === 'floating_con'), 10000, 'schwebendes Video');
+    const win = await until(() => find(tree(), (n) => n.app_id === 'couchdeck-player' && n.type === 'floating_con'), 10000, 'schwebendes Video');
     assert.ok(Math.abs(win.rect.width - st.rect.w) <= 2 && Math.abs(win.rect.x + win.rect.width + st.rect.margin - out.width) <= 2, JSON.stringify(win.rect));
     assert.ok(win.rect.width < out.width * 0.35, 'klein');
     assert.equal(find(tree(), (n) => n.focused)?.pid, elPid, 'Fokus bei der Oberfläche');
@@ -153,7 +158,7 @@ async function evaluate(port, expression) {
       const w = document.getElementById('screens').getBoundingClientRect().width; b.classList.remove('pip'); return { w, full: innerWidth }; })()`);
     assert.ok(Math.abs(css.full - css.w - st.rect.column) <= 2, JSON.stringify(css));
     pipJs('exit');
-    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-mpv' && n.fullscreen_mode === 1), 10000, 'zurück im Vollbild');
+    await until(() => find(tree(), (n) => n.app_id === 'couchdeck-player' && n.fullscreen_mode === 1), 10000, 'zurück im Vollbild');
     dexec("pkill -f 'lavfi[:]testsrc'");
   });
   if (!process.argv.includes('--ohne-entdecken')) await step('Entdecken: echte Quellen (HN, TKSST, 1 Themensuche), Karten mit Herkunft, Rückmeldung wirkt', async () => {

@@ -2,6 +2,12 @@
 
 ## 0.5.0 – November 2026
 
+### Couchdeck 0.10.1
+
+- Bild-in-Bild funktionierte auf dem NAS nicht („… failed“): die Steuerung suchte das
+  Player-Fenster unter einer falschen Kennung. Jetzt einheitlich `couchdeck-player`; die
+  Containerprüfung kontrolliert die Kennung des echten Players.
+
 ### Hörprotokoll für den Musik-Rückblick (Couchdeck 0.10.0)
 
 - Kleiner, ListenBrainz-kompatibler Empfänger im Couchdeck-Container (Port 4180, nur

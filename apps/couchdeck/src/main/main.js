@@ -21,6 +21,7 @@ const { JamHost, qrDataUri } = require('./jam-host');
 const { WebServer, OPEN_MODES, THEMES } = require('./web-server');
 const { Devices } = require('./web-devices');
 const { WebHost } = require('./web-host');
+const { Pointer } = require('./pointer');
 const { Inbox } = require('./web-inbox');
 const { Browse } = require('./web-browse');
 const { Watchlist } = require('./watchlist');
@@ -1036,12 +1037,20 @@ const devices = new Devices({
     send('web', webStatus());
   },
 });
+// Zeiger vom Touchpad der Weboberfläche: nur, wenn die Oberfläche zu sehen ist (kein Video im Vollbild darüber)
+const pointer = new Pointer({
+  wc: () => (win && !win.isDestroyed() ? win.webContents : null),
+  size: () => { const [width, height] = win.getContentSize(); return { width, height }; },
+  send: (ch, p) => send(ch, p),
+  usable: () => !headless && !(player.active && !audioOnly() && !pip.active),
+});
 webHost = new WebHost({
   playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, headless,
   jfItem: (id) => jf.item(id),
   coverNd: (id, size) => (profiles.enabled ? ndMusic.cover(id, size) : null),
   coverJf: (id, size) => music.cover(id, size),
   input: (action) => { pads.emit('action', action); pads.emit('action-up', action); },
+  pointer,
   sendText: (t) => send('web-text', t),
   notify: (text) => { toast(text); if (player.active && !audioOnly()) player.osd(text, 2500); },
   inbox,

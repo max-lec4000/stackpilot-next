@@ -83,6 +83,12 @@ body {
   background-color: var(--bg-shadow);
 }
 body.mouse { cursor: default; }
+/* Zeiger vom Touchpad der Weboberfläche (echte Mausereignisse, hier nur gezeichnet) */
+.vcursor { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none; width: 34px; height: 48px;
+  margin: -2px 0 0 -2px; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.65)); transition: opacity 0.3s ease; will-change: transform; }
+.vcursor svg { width: 100%; height: 100%; display: block; }
+.vcursor.click svg { animation: vcursor-click 0.25s ease-out; }
+@keyframes vcursor-click { 50% { transform: scale(0.82); } }
 img { display: block; }
 button { font: inherit; color: inherit; }
 

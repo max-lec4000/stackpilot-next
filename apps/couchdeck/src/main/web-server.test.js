@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 const { EventEmitter } = require('events');
-const { WebServer, COMMANDS, guessName } = require('./web-server');
+const { WebServer, COMMANDS, guessName, isPointer } = require('./web-server');
 const { Devices } = require('./web-devices');
 const { SendError } = require('./web-inbox');
 
@@ -16,6 +16,7 @@ function fakeHost() {
   h.textOpen = true;
   h.state = (d) => ({ now: { title: 'Lied' }, device: d.name });
   h.input = async (a, d) => { h.calls.push(['input', a, d.name]); };
+  h.pointer = async (p) => { h.calls.push(['pointer', JSON.stringify(p)]); return { pointer: true }; };
   h.text = (t) => { h.calls.push(['text', t.value, t.submit]); return h.textOpen; };
   h.command = async (name, arg) => { h.calls.push(['cmd', name, arg]); if (name === 'queue-jump' && arg === 99) throw new Error('Titel nicht in der Warteschlange'); return { name }; };
   h.coverAllowed = (ref) => ref === 'nd:al-1';
@@ -158,6 +159,35 @@ test('Seitendateien: gzip, ETag/304, Verzierung je Farbwelt; Farbwelt als Befehl
     assert.equal((await request(port, 'POST', '/api/cmd', { body: { name: 'theme', arg: 'lila' }, cookie })).status, 400);
     assert.deepEqual(host.calls.at(-1), ['cmd', 'theme', 'moos']);
   } finally { await server.stop(); }
+});
+
+test('Zeiger: nur mit Fernbedienungsrecht, geprüfte Angaben, eigene Grenze', async () => {
+  const { server, port, pair, host } = await setup('send');
+  try {
+    assert.equal((await request(port, 'POST', '/api/pointer', { body: { move: [5, 5] } })).status, 403, 'ohne Koppeln (Nur Schicken) kein Zeiger');
+    const cookie = await pair();
+    const ok = await request(port, 'POST', '/api/pointer', { body: { move: [12, -7] }, cookie });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.pointer, true);
+    assert.equal((await request(port, 'POST', '/api/pointer', { body: { click: 'left' }, cookie })).status, 200);
+    for (const bad of [{ move: [1.5, 2] }, { move: [1] }, { move: [3000, 0] }, { click: 'middle' }, { move: [1, 1], click: 'left' }, { wheel: '1,2' }, [1, 2]]) {
+      assert.equal((await request(port, 'POST', '/api/pointer', { body: bad, cookie })).status, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual(host.calls.filter((c) => c[0] === 'pointer').map((c) => c[1]), ['{"move":[12,-7]}', '{"click":"left"}']);
+    // viele Zeigerbewegungen zählen nicht gegen die Grenze für Tasten und Befehle
+    for (let i = 0; i < 700; i++) server.tooFast(server.devices.list()[0].id, 'pointer', 4000);
+    assert.equal((await request(port, 'POST', '/api/input', { body: { action: 'up' }, cookie })).status, 200);
+  } finally { await server.stop(); }
+});
+
+test('Zeigerangaben', () => {
+  assert.equal(isPointer({ move: [0, 0] }), true);
+  assert.equal(isPointer({ wheel: [-2000, 2000] }), true);
+  assert.equal(isPointer({ click: 'right' }), true);
+  assert.equal(isPointer({ move: [2001, 0] }), false);
+  assert.equal(isPointer({ move: ['1', 2] }), false);
+  assert.equal(isPointer(null), false);
+  assert.equal(isPointer({}), false);
 });
 
 test('Freigabeliste prüft Argumente', () => {

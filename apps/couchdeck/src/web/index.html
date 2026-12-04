@@ -289,9 +289,11 @@
     <section id="screen-remote" class="screen" hidden>
       <div class="remote">
         <div class="pad-wrap tile" data-slot="hero">
-          <div id="touchpad" class="touchpad" aria-label="Touchpad: wischen = Richtung, tippen = Auswählen" hidden>
-            <span class="pad-hint">wischen · tippen</span>
+          <div id="touchpad" class="touchpad" aria-label="Touchpad: Finger bewegen = Zeiger am Fernseher, tippen = klicken">
+            <span id="pad-hint" class="pad-hint">Finger bewegen · tippen = klicken<br>zwei Finger: scrollen · tippen = zurück</span>
           </div>
+        </div>
+        <div class="remote-side">
           <div id="dpad" class="dpad">
             <button data-key="up" class="d up" aria-label="Hoch">▲</button>
             <button data-key="left" class="d left" aria-label="Links">◀</button>
@@ -299,15 +301,14 @@
             <button data-key="right" class="d right" aria-label="Rechts">▶</button>
             <button data-key="down" class="d down" aria-label="Runter">▼</button>
           </div>
-        </div>
-        <div class="keys">
-          <button data-key="back" class="key">↩ Zurück</button>
-          <button data-key="home" class="key">⌂ Start</button>
-          <button data-key="menu" class="key">☰ Menü</button>
-          <button data-key="lb" class="key">◀ Bereich</button>
-          <button data-key="rb" class="key">Bereich ▶</button>
-          <button id="text-open" class="key">⌨ Tippen</button>
-          <button id="pad-toggle" class="key subtle">Touchpad</button>
+          <div class="keys">
+            <button data-key="back" class="key">↩ Zurück</button>
+            <button data-key="home" class="key">⌂ Start</button>
+            <button data-key="menu" class="key">☰ Menü</button>
+            <button data-key="lb" class="key">◀ Bereich</button>
+            <button data-key="rb" class="key">Bereich ▶</button>
+            <button id="text-open" class="key">⌨ Tippen</button>
+          </div>
         </div>
       </div>
       <div id="mini" class="mini tile" data-slot="w1" hidden>

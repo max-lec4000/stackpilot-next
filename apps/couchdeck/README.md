@@ -128,7 +128,7 @@ Seite) den Jam, auch bei ausgeschaltetem Fernseher. Details: `docs/musik-jam.md`
 Couchdeck lässt sich auch im Browser bedienen: **Menü → 📲 Weboberfläche** einschalten und die angezeigte Adresse
 (oder den QR-Code) am Mobilgerät öffnen. Die Startseite zeigt große Kacheln (Läuft gerade, Weiterschauen, Kino,
 Musik, Geschickt …); Bereiche wechselst du durch Wischen, die Farbwelt (Holz, Ziegel, Moos, Messing, Schlicht) unter
-Status. Damit hast du Steuerkreuz bzw. Touchpad, kannst statt mit der Bildschirmtastatur
+Status. Damit hast du ein Touchpad mit Zeiger am Fernseher (wie eine Maus) und ein Steuerkreuz, kannst statt mit der Bildschirmtastatur
 direkt am Mobilgerät tippen, siehst „Läuft gerade“ mit Warteschlange, Liedtext und Lautstärke und kannst **Fotos, PDFs,
 Links und Text auf den Fernseher schicken** (auch per Kurzbefehl aus dem Teilen-Menü; nach 30 Tagen weg).
 Unter **Stöbern** suchst du Filme, Serien und Musik, setzt am Fernseher fort, merkst Filme „📌 Später am TV“ (Zeile

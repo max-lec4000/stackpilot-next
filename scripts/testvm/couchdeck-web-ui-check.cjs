@@ -31,6 +31,8 @@ let index = 1;
 let openMode = 'send'; // Einstellung „ohne Koppeln“
 let showState = { open: false };
 let theme = 'holz'; // Farbwelt (web.theme)
+let pointerOk = true; // Zeiger möglich (kein Video im Vollbild)
+let ptr = { x: 0, y: 0, clicks: [], wheel: 0 };
 const inbox = new Inbox({
   dir: fs.mkdtempSync(path.join(os.tmpdir(), 'cd-web-ui-')) + '/geschickt',
   thumb: (buf) => ({ data: buf, width: 640, height: 480 }), // Vorschau = Foto selbst (ohne Electron)
@@ -40,6 +42,7 @@ const svgCover = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 host.state = () => ({
   screen: true,
   theme,
+  pointer: pointerOk,
   now: { front: 'music', music: true, title: QUEUE[index], artist: 'Testband', paused, pos, duration: 200, source: 'navidrome', itemId: 'nd-x' + index, cover: 'nd:al-1' },
   queue: { active: true, index, queued: 1, count: QUEUE.length, shuffle: false, repeat: 'all' },
   volume: { volume: vol, mute: false },
@@ -57,6 +60,13 @@ host.send = async ({ data, name, show }, d) => {
 host.sentList = () => inbox.list();
 host.sentThumb = (id) => { const it = inbox.get(id); return it?.thumb ? { type: 'image/jpeg', data: fs.readFileSync(inbox.filePath(it, 'thumb')) } : null; };
 host.input = async (a) => { log.push('input:' + a); };
+host.pointer = async (p) => {
+  if (!pointerOk) { if (p.click) log.push('input:' + (p.click === 'right' ? 'back' : 'select')); return { pointer: false }; }
+  if (p.move) { ptr.x += p.move[0]; ptr.y += p.move[1]; }
+  if (p.click) ptr.clicks.push(p.click);
+  if (p.wheel) ptr.wheel += p.wheel[1];
+  return { pointer: true };
+};
 host.text = ({ value, submit }) => { if (!textOpen) return false; textValue = value; log.push(`text:${value}${submit ? ':⏎' : ''}`); host.emit('state'); return true; };
 host.coverAllowed = (ref) => ref === 'nd:al-1';
 host.cover = async () => ({ type: 'image/svg+xml', data: svgCover });
@@ -114,6 +124,8 @@ async function until(fn, ms, what) {
   throw new Error(what + ' nicht erreicht');
 }
 const results = [];
+// Bereich wechseln: die Bereichsliste ist unsichtbar (keine Punkte unten) – wie Wischen/Kachel über die Liste selbst
+const tabTo = (page, tab) => page.$eval(`.tab[data-tab=${tab}]`, (b) => b.click());
 async function step(name, fn) {
   try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', process.env.CD_DEBUG ? e.message.split('\n').slice(0, 14).join('\n    ') : e.message.split('\n')[0]); }
 }
@@ -135,7 +147,7 @@ async function step(name, fn) {
   };
 
   for (const [engine, browserType] of [['webkit', webkit], ['chromium', chromium]]) {
-    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; theme = 'holz'; // gleicher Ausgangszustand je Browser
+    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; theme = 'holz'; pointerOk = true; // gleicher Ausgangszustand je Browser
     for (const it of inbox.list()) inbox.remove(it.id);
     const browser = await browserType.launch();
     const errors = [];
@@ -149,10 +161,11 @@ async function step(name, fn) {
 
     await step(tag('Ohne Koppeln (Nur Schicken): nur Schicken/Status; Koppeln per Code (falscher, dann richtiger)'), async () => {
       await page.goto(base + '/');
-      await page.waitForSelector('#tabs:not([hidden])');
+      await page.waitForSelector('#tabs:not([hidden])', { state: 'attached' });
+      assert.equal(await page.isVisible('#tabs'), false, 'keine Punkte unten');
       const visible = await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab));
       assert.deepEqual(visible, ['home', 'send', 'status'], 'Stufe „Nur Schicken“');
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       await page.click('#pair-start');
       await page.waitForSelector('#screen-pair:not([hidden])');
       assert.equal(await page.isVisible('#pair-skip'), true, 'ohne Koppeln weiter möglich');
@@ -165,13 +178,13 @@ async function step(name, fn) {
       await page.fill('#code-input', p.code);
       await page.fill('#name-input', 'iPad ' + engine);
       await page.click('#pair-form button[type=submit]');
-      await page.waitForSelector('#tabs:not([hidden])');
+      await page.waitForSelector('#tabs:not([hidden])', { state: 'attached' });
       assert.equal(devices.list().at(-1).name, 'iPad ' + engine);
       await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 6, 3000, 'alle Bereiche nach dem Koppeln');
     });
 
     await step(tag('Start: Kacheln, Läuft gerade mit Lautstärke −/+, Weiterschauen, Materialverzierung, Kachel → Bereich, Wischen'), async () => {
-      await page.click('.tab[data-tab=home]');
+      await tabTo(page, 'home');
       await page.waitForSelector('#screen-home:not([hidden])');
       await until(async () => (await page.textContent('#h-title')) === QUEUE[index], 3000, 'Titel in der Kachel');
       await until(() => page.evaluate(() => document.getElementById('h-cover').naturalWidth > 0), 3000, 'Cover in der Kachel');
@@ -211,7 +224,7 @@ async function step(name, fn) {
     });
 
     await step(tag('Farbwelt wählen (Status): Ziegel lädt seine Verzierung, Schlicht ohne, zurück zu Holz'), async () => {
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       log.length = 0;
       await page.click('.swatch[data-theme=ziegel]');
       await until(() => log.includes('cmd:theme:"ziegel"'), 3000, 'Befehl theme');
@@ -220,48 +233,63 @@ async function step(name, fn) {
       if (engine === 'webkit') await shot(page, 'web-status-ziegel-ipad');
       await page.click('.swatch[data-theme=moos]');
       await until(() => page.evaluate(() => !!document.querySelector('use[href="#moos-wall"]')), 4000, 'Moos-Verzierung');
-      await page.click('.tab[data-tab=home]');
+      await tabTo(page, 'home');
       if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-moos-ipad'); }
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       await page.click('.swatch[data-theme=messing]');
       await until(() => page.evaluate(() => !!document.querySelector('use[href="#messing-wall"]')), 4000, 'Messing-Verzierung');
-      await page.click('.tab[data-tab=home]');
+      await tabTo(page, 'home');
       if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-messing-ipad'); }
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       await page.click('.swatch[data-theme=grau]');
       await until(() => page.evaluate(() => !document.querySelector('use[href]') && !document.querySelector('#deko svg')), 3000, 'Schlicht ohne Verzierung');
-      await page.click('.tab[data-tab=home]');
+      await tabTo(page, 'home');
       if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-schlicht-ipad'); }
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       await page.click('.swatch[data-theme=holz]');
       await until(() => page.evaluate(() => !!document.querySelector('use[href="#holz-wall"]')), 4000, 'wieder Holz');
       assert.equal(await page.evaluate(() => localStorage.getItem('cdweb.theme')), 'holz');
     });
 
-    await step(tag('Fernbedienung: Steuerkreuz (Standard), Touchpad wischen/tippen, Tasten, Mini-Leiste'), async () => {
-      await page.click('.tab[data-tab=remote]');
+    await step(tag('Fernbedienung: Touchpad bewegt den Zeiger (relativ, beschleunigt), tippen = Klick; Video: wischen = Richtung; Steuerkreuz daneben'), async () => {
+      await tabTo(page, 'remote');
       await page.waitForSelector('#mini:not([hidden])');
       assert.equal(await page.textContent('#mini-title'), QUEUE[index]);
-      await until(() => page.evaluate(() => document.getElementById('mini-cover').naturalWidth > 0), 3000, 'Cover in der Mini-Leiste')
-        .catch(async (e) => { if (process.env.CD_DEBUG) console.log('  mini-cover:', JSON.stringify(await page.evaluate(() => { const i = document.getElementById('mini-cover'); return { src: i.getAttribute('src'), ds: { ...i.dataset }, c: i.complete, w: i.naturalWidth }; }))); throw e; });
-      assert.equal(await page.isVisible('#dpad'), true, 'Steuerkreuz ist Standard');
+      await until(() => page.evaluate(() => document.getElementById('mini-cover').naturalWidth > 0), 3000, 'Cover in der Mini-Leiste');
+      assert.equal(await page.isVisible('#touchpad'), true, 'Touchpad ist die große Fläche');
+      assert.equal(await page.isVisible('#dpad'), true, 'Steuerkreuz daneben');
+      const pad = await page.locator('#touchpad').boundingBox(); const dp = await page.locator('#dpad').boundingBox();
+      assert.ok(dp.x >= pad.x + pad.width || dp.y >= pad.y + pad.height, 'Steuerkreuz liegt nicht im Touchpad');
+      assert.match(await page.textContent('#pad-hint'), /tippen = klicken/);
+      const cx = pad.x + pad.width / 2; const cy = pad.y + pad.height / 2;
+      ptr = { x: 0, y: 0, clicks: [], wheel: 0 };
+      // langsam 100 px nach rechts, dann schnell 100 px nach links: schnell = weiter (Beschleunigung)
+      await page.mouse.move(cx - 50, cy); await page.mouse.down();
+      for (let i = 1; i <= 20; i++) { await page.mouse.move(cx - 50 + i * 5, cy); await sleep(16); }
+      await page.mouse.up();
+      await until(() => ptr.x >= 150, 3000, 'Zeiger bewegt sich (langsam): ' + ptr.x);
+      const slow = ptr.x;
+      await page.mouse.move(cx + 50, cy + 20); await page.mouse.down(); await page.mouse.move(cx - 50, cy + 20, { steps: 2 }); await page.mouse.up();
+      await sleep(300);
+      assert.ok(slow - ptr.x > slow * 1.2, `schnell weiter als langsam (langsam ${slow}, danach ${ptr.x})`);
+      assert.ok(Math.abs(ptr.y) < 20, 'waagrecht bleibt waagrecht: ' + ptr.y);
+      await page.mouse.click(cx, cy);
+      await until(() => ptr.clicks.includes('left'), 3000, 'Tippen = Klick');
       log.length = 0;
       await page.click('.dpad [data-key=up]');
-      await until(() => log.includes('input:up'), 3000, 'Steuerkreuz');
-      await shot(page, `web-fernbedienung-${engine}`);
-      await page.click('#pad-toggle');
-      await page.waitForSelector('#touchpad:not([hidden])');
-      const box = await page.locator('#touchpad').boundingBox();
-      const cx = box.x + box.width / 2; const cy = box.y + box.height / 2;
-      log.length = 0;
-      await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 120, cy, { steps: 8 }); await page.mouse.up();
-      await page.mouse.click(cx, cy);
       await page.click('.keys [data-key=back]');
-      await until(() => log.includes('input:back'), 3000, 'Zurück');
-      assert.ok(log.filter((x) => x === 'input:right').length >= 2, 'langer Wischer = mehrere Schritte: ' + log.join(','));
-      assert.ok(log.includes('input:select'), 'Tippen = OK');
-      await page.click('#pad-toggle');
-      await page.waitForSelector('#dpad:not([hidden])');
+      await until(() => log.includes('input:up') && log.includes('input:back'), 3000, 'Steuerkreuz und Tasten');
+      await shot(page, `web-fernbedienung-${engine}`);
+      // Video im Vollbild am TV: kein Zeiger → wischen = Richtung, tippen = OK
+      pointerOk = false; host.emit('state');
+      await until(async () => /Video läuft/.test(await page.textContent('#pad-hint')), 3000, 'Hinweis „Video läuft“');
+      log.length = 0;
+      await page.mouse.move(cx - 60, cy); await page.mouse.down(); await page.mouse.move(cx + 60, cy, { steps: 8 }); await page.mouse.up();
+      await page.mouse.click(cx, cy);
+      await until(() => log.includes('input:select'), 3000, 'Tippen = OK');
+      assert.ok(log.filter((x) => x === 'input:right').length >= 2, 'wischen = Richtung: ' + log.join(','));
+      pointerOk = true; host.emit('state');
+      await until(async () => /tippen = klicken/.test(await page.textContent('#pad-hint')), 3000, 'wieder Zeiger');
     });
 
     await step(tag('Texteingabe öffnet sich, wenn am TV ein Textfeld offen ist'), async () => {
@@ -277,7 +305,7 @@ async function step(name, fn) {
     });
 
     await step(tag('Läuft gerade: Cover, Zeitleiste, Pause, Lautstärke, Warteschlange, Liedtext'), async () => {
-      await page.click('.tab[data-tab=now]');
+      await tabTo(page, 'now');
       await page.waitForSelector('#now:not([hidden])');
       assert.equal(await page.textContent('#now-title'), QUEUE[index]);
       await until(() => page.evaluate(() => document.getElementById('now-cover').naturalWidth > 0), 3000, 'Cover geladen');
@@ -312,7 +340,7 @@ async function step(name, fn) {
     });
 
     await step(tag('Schicken: PDF + Foto auswählen, Text, Liste mit Vorschau, Zeigen-Steuerung, Löschen, HEIC abgelehnt'), async () => {
-      await page.click('.tab[data-tab=send]');
+      await tabTo(page, 'send');
       assert.equal(await page.inputValue('#sc-url'), base + '/api/send', 'Adresse für den Kurzbefehl');
       const jpeg = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d');
         g.fillStyle = '#e8a25a'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#3b2f8f'; g.beginPath(); g.arc(320, 240, 150, 0, 7); g.fill(); return c.toDataURL('image/jpeg', 0.8).split(',')[1]; }), 'base64');
@@ -343,7 +371,7 @@ async function step(name, fn) {
 
     await step(tag('Stöbern: Startseite, Suche, Blatt (Fortsetzen, Merken), Album als Nächstes, Seerr anfragen, Album wünschen'), async () => {
       browseLater = false;
-      await page.click('.tab[data-tab=browse]');
+      await tabTo(page, 'browse');
       await until(async () => (await page.locator('#br-body .br-sec').count()) === 3, 3000, 'Startseite (Weiterschauen, Später, Anfragen)');
       await page.fill('#br-q', 'test');
       await until(async () => (await page.locator('#br-body .ptile').count()) === 4, 4000, 'Ergebnisse');
@@ -389,24 +417,34 @@ async function step(name, fn) {
     });
 
     await step(tag('Hochformat und Status'), async () => {
+      // großer Bildschirm (Laptop/Browserfenster): Cover und Schrift wachsen mit, keine leere Fläche
+      await page.setViewportSize({ width: 1820, height: 1060 });
+      await tabTo(page, 'now');
+      await sleep(600);
+      const big = await page.evaluate(() => { const c = document.querySelector('.now-cover-box').getBoundingClientRect(); const h = document.querySelector('.now-hero').getBoundingClientRect(); return { c: c.height, h: h.height }; });
+      assert.ok(big.c > big.h * 0.5, `Cover füllt die große Kachel (${Math.round(big.c)} von ${Math.round(big.h)} px)`);
+      if (engine === 'chromium') await shot(page, 'web-laeuft-gerade-gross');
+      await tabTo(page, 'home');
+      await sleep(600);
+      if (engine === 'chromium') await shot(page, 'web-start-gross');
       await page.setViewportSize({ width: 810, height: 1080 });
-      await page.click('.tab[data-tab=home]');
+      await tabTo(page, 'home');
       await sleep(600);
       if (engine === 'webkit') await shot(page, 'web-start-hoch-ipad');
-      await page.click('.tab[data-tab=now]');
-      await sleep(300);
+      await tabTo(page, 'now');
+      await sleep(600);
       if (engine === 'webkit') await shot(page, 'web-laeuft-gerade-hoch-ipad');
-      await page.click('.tab[data-tab=status]');
+      await tabTo(page, 'status');
       await until(async () => /7,1 TB frei/.test(await page.textContent('#st-storage')), 3000, 'Speicher');
       assert.match(await page.textContent('#st-services'), /Seerr/);
       if (engine === 'webkit') await shot(page, 'web-status-hoch-ipad');
-      await page.click('.tab[data-tab=remote]');
-      await sleep(300);
+      await tabTo(page, 'remote');
+      await sleep(600);
       if (engine === 'webkit') await shot(page, 'web-fernbedienung-hoch-ipad');
-      await page.click('.tab[data-tab=send]');
-      await sleep(300);
+      await tabTo(page, 'send');
+      await sleep(600);
       if (engine === 'webkit') await shot(page, 'web-schicken-hoch-ipad');
-      await page.click('.tab[data-tab=browse]');
+      await tabTo(page, 'browse');
       await page.fill('#br-q', 'test');
       await until(async () => (await page.locator('#br-body .ptile').count()) === 4, 4000, 'Ergebnisse hoch');
       if (engine === 'webkit') await shot(page, 'web-stoebern-hoch-ipad');
@@ -419,13 +457,13 @@ async function step(name, fn) {
       const id = devices.list().at(-1).id;
       devices.remove(id); server.kick(id);
       await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 6, 5000, 'alle Bereiche ohne Koppeln');
-      await page.click('.tab[data-tab=remote]');
+      await tabTo(page, 'remote');
       log.length = 0;
       await page.click('.keys [data-key=home]');
       await until(() => log.includes('input:home'), 3000, 'Fernbedienung ohne Koppeln');
       openMode = 'music-send'; server.refreshRights();
       await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab).join())) === 'home,now,browse,send,status', 5000, 'Musik + Schicken');
-      await page.click('.tab[data-tab=browse]');
+      await tabTo(page, 'browse');
       await until(async () => (await page.$$eval('#br-scopes .chip', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.scope).join())) === 'music', 3000, 'nur Musik suchbar');
       await page.fill('#br-q', 'test');
       await until(async () => (await page.locator('#br-body .ptile').count()) === 1, 4000, 'nur Musik-Ergebnisse');

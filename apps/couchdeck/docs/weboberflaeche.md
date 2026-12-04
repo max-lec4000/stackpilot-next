@@ -36,17 +36,19 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
   Titel, ⏮ ⏯ ⏭, Lautstärke mit − / + in 5er-Schritten) und **Weiterschauen** (letzter angefangener Film, sonst
   der erste Eintrag der Merkliste). Kleine Kacheln führen in die Bereiche: **Kino**, **Musik**, **YouTube** (nur wenn
   YouTube eingerichtet ist), **Geschickt**, **Merkliste**, **Status**. Kacheln ohne Recht fehlen.
-- **Bereiche:** Start, Läuft gerade, Stöbern, Schicken, Status, Fernbedienung. Wechseln über die Punkte unten oder
-  durch **Wischen nach links/rechts**. In einem Bereich führt oben **‹ Start** zurück.
-- **Farbwelten** (unter **Status → Farbwelt**): **Holz** (Standard, waagrechte Bretter mit Ästen), **Ziegel**,
+- **Bereiche:** Start, Läuft gerade, Stöbern, Schicken, Status, Fernbedienung. Wechseln über die Kacheln, oben
+  **Suchen** / **Fernbedienung**, **‹ Start** oder durch **Wischen nach links/rechts** (keine Punkte unten).
+- **Farbwelten** (unter **Status → Farbwelt**): **Holz** (Standard, ruhiges Furnier, Wand aus breiten Dielen), **Ziegel**,
   **Moos**, **Messing** (Art-déco-Fächer) und **Schlicht** (ohne Verzierung, am sparsamsten). Die Wahl gilt für alle
   Geräte und wird am Fernseher gespeichert (`web.theme` in `config.json`).
 
 ## Was geht
 
-- **Fernbedienung:** Steuerkreuz (Standard) oder Touchpad (Knopf **Touchpad** schaltet um, das Gerät merkt sich die
-  Wahl; wischen = Richtung, tippen = OK, mit zwei Fingern tippen = Zurück); Zurück, Start, Menü, Bereich wechseln.
-  Mit Tastatur gehen auch Pfeiltasten, Enter und Esc.
+- **Fernbedienung:** Die große Fläche ist ein **Touchpad wie am Laptop**: der Finger bewegt einen **Zeiger am
+  Fernseher** (relativ, schnelle Bewegungen tragen weiter), **tippen = klicken**, **zwei Finger = scrollen**
+  (Mausrad), **mit zwei Fingern tippen = Zurück** (Rechtsklick). Daneben Steuerkreuz mit OK und die Tasten Zurück,
+  Start, Menü, Bereich wechseln, Tippen. Liegt am Fernseher ein Video im Vollbild, gibt es keinen Zeiger: dann gilt
+  wischen = Richtung, tippen = OK (Hinweis im Touchpad). Mit Tastatur gehen auch Pfeiltasten, Enter und Esc.
 - **Tippen statt Bildschirmtastatur:** Ist am Fernseher eine Suche oder ein Textfeld offen, öffnet sich am
   Mobilgerät ein Eingabefeld. Der Text erscheint sofort am Fernseher, Diktieren über die Bildschirmtastatur geht auch.
   Passwortfelder zeigt das Mobilgerät verdeckt an, und der Wert geht an kein anderes Gerät.
@@ -122,6 +124,13 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
   Holz-Verzierung schrumpft so von etwa 380 auf unter 100 KB.
 - Befehl `theme` (Recht `status`, nur die fünf bekannten Namen) speichert `web.theme`; der Zustand trägt `theme`, so
   wechseln offene Seiten mit.
+- **Zeiger** (`src/main/pointer.js`): `POST /api/pointer` mit genau einer Angabe `{move:[dx,dy]}`,
+  `{wheel:[dx,dy]}` (ganze Zahlen bis ±2000) oder `{click:'left'|'right'}`, Recht `remote`, eigene Grenze
+  4000 je Minute und Gerät (zählt nicht gegen die 600 Befehle). Couchdeck schickt daraus **echte Mausereignisse** an
+  sein Fenster (`webContents.sendInputEvent`: Bewegung, Hover, Klick, Rechtsklick = Zurück, Mausrad); die Oberfläche
+  zeichnet den Zeiger (`#vcursor`, nach 6 s Ruhe oder bei Controller-Eingaben weg). Liegt ein Video im Vollbild über
+  der Oberfläche (mpv, nicht Bild-in-Bild), meldet der Zustand `pointer: false`; ein Klick wird dann zu OK bzw.
+  Zurück. Das iPad schickt höchstens alle 25 ms eine Bewegung (gesammelt, eine Anfrage zugleich).
 
 - Port **8766** (`web.port` in `config.json`), eigener Dienst neben der Jam-Gästeseite (8765).
   Im NAS-Container ist das Host-Netz, es ist keine Portfreigabe nötig.
@@ -160,14 +169,15 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
 ## Prüfung
 
 - Unit-Tests: `web-devices.test.js`, `web-server.test.js` (inkl. Rechte-Stufen, Schicken, Stöbern, gzip/ETag,
-  Verzierung, Farbwelt), `web-host.test.js`,
+  Verzierung, Farbwelt, Zeiger), `web-host.test.js`, `pointer.test.js`,
   `web-inbox.test.js` (Typen, Links, Grenzen, 30 Tage, Seitenbilder; mit Poppler auch eine echte PDF),
   `web-browse.test.js`, `watchlist.test.js`, `lidarr.test.js`.
 - Containerprüfung (`scripts/testvm/couchdeck-check-test-ubuntu.sh`):
   - Schritt „Weboberfläche“:
     1. Einschalten; der Merker wird geprüft. Mit „Nur Schicken“ ist die Fernbedienung ohne Koppeln gesperrt.
     2. Am TV koppeln (QR-Code und Code) mit einem falschen und dem richtigen Code.
-    3. Die Fernbedienung bewegt den Fokus.
+    3. Die Fernbedienung bewegt den Fokus; der Zeiger fährt relativ auf ein Element (Hover), Klick trifft es,
+       Mausrad (Richtung), Rechtsklick = Zurück.
     4. Text erscheint im Suchfeld.
     5. Musik live: Cover, Warteschlange ohne Rohdaten, SSE, Pause und Lautstärke.
     6. Gerät entfernen und Ausschalten.
@@ -195,7 +205,8 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
   - Koppeln;
   - Start (Kacheln, Läuft gerade mit − / + und Pause, Weiterschauen, Kachel → Bereich, Wischen in Chromium);
   - Farbwelten (Verzierung je Welt geladen, Schlicht ohne, Wahl als Befehl);
-  - Steuerkreuz, Touchpad und Tasten;
+  - Touchpad bewegt den Zeiger (relativ, beschleunigt), tippen = Klick; bei Video wischen = Richtung;
+    Steuerkreuz neben dem Touchpad, Tasten;
   - Texteingabe;
   - Läuft gerade;
   - Schicken (Dateiauswahl, Text, Liste, Zeigen-Knöpfe, Löschen, HEIC);

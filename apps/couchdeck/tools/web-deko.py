@@ -32,174 +32,112 @@ def tone(W, H, rng, light=None):
             f'fill-opacity="{rng.uniform(0.02, 0.05) if light else rng.uniform(0.05, 0.13):.3f}"></rect>')
 
 # =====================================================================  HOLZ
+# Ruhiges Furnier: feine, gemeinsam fließende Maserung mit wenig Kontrast; jede Kachel ein durchgehendes Stück.
+# Nur die große Kachel trägt einen zarten Bogen (Fladerung). Wand: breite Dielen, wenige kleine Äste.
 DARK, LIGHT = '#120a05', '#f6d7a8'
 
-def knot_svg(kx, ky, rx, ry, rng, rot=0):
-    out = [f'<g transform="rotate({rot} {n(kx)} {n(ky)})">',
-           f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx*1.9)}" ry="{n(ry*1.9)}" fill="{LIGHT}" fill-opacity="0.05"></ellipse>']
-    for i in range(6, 0, -1):
-        f = i / 6
-        out.append(f'<ellipse cx="{n(kx + rng.uniform(-1, 1))}" cy="{n(ky + rng.uniform(-1, 1))}" rx="{n(rx*f*1.5)}" ry="{n(ry*f*1.5)}" '
-                   f'fill="none" stroke="{DARK}" stroke-opacity="{0.18 + 0.3*(1-f):.2f}" stroke-width="{n(1 + (1-f)*1.6)}"></ellipse>')
-    out.append(f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx*0.62)}" ry="{n(ry*0.62)}" fill="#5a3018" fill-opacity="0.45"></ellipse>')
-    out.append(f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx*0.4)}" ry="{n(ry*0.4)}" fill="{DARK}" fill-opacity="0.75"></ellipse>')
-    out.append(f'<path d="M{n(kx - rx*0.2)} {n(ky)} l{n(rx*0.5)} {n(ry*0.15)}" stroke="#000" stroke-opacity="0.5" stroke-width="1"></path></g>')
-    return ''.join(out)
+def flow(rng, amp=6.0):
+    """Gemeinsamer Verlauf aller Fasern eines Stücks (zwei langsame Wellen) – so fließt die Maserung zusammen."""
+    a1, p1, f1 = rng.uniform(0.4, 1) * amp, rng.uniform(260, 520), rng.uniform(0, 6.3)
+    a2, p2, f2 = rng.uniform(0.2, 0.5) * amp, rng.uniform(90, 180), rng.uniform(0, 6.3)
+    return lambda x, y: a1 * math.sin(x / p1 + f1 + y / 900) + a2 * math.sin(x / p2 + f2 + y / 300)
 
-def straight_grain(W, H, rng, knots=(), vertical=False, dense=1.0, flecks=False, step=16):
-    out, y0 = [], -8
-    L, S = (H, W) if vertical else (W, H)  # L = Länge entlang der Faser
-    while y0 < S + 8:
-        y0 += rng.uniform(4, 15) / dense
-        amp, per, ph = rng.uniform(0.5, 3.5), rng.uniform(60, 220), rng.uniform(0, 6.3)
+def fine_grain(W, H, rng, amp=6.0, gap=(3.5, 9.0), op=(0.06, 0.17), step=24, knot=None):
+    """Feine Fasern; dazwischen breite, sehr leise Hell-/Dunkelbänder (Früh-/Spätholz)."""
+    f, out, y0 = flow(rng, amp), [], -12.0
+    while y0 < H + 12:
+        y0 += rng.uniform(*gap)
+        jit, jp, jf = rng.uniform(0.2, 0.9), rng.uniform(40, 120), rng.uniform(0, 6.3)
         pts = []
-        xs = set(range(0, int(L) + step + 1, step))
-        for kx, ky, rx, ry in knots:
-            xs |= set(range(max(0, int(kx - rx * 5)), min(int(L) + 1, int(kx + rx * 5)), 10))
-        for i in sorted(xs):
-            x = float(i); y = y0 + amp * math.sin(x / per + ph)
-            for kx, ky, rx, ry in knots:
-                kxx, kyy = kx, ky
-                d = y0 - kyy
-                infl = math.exp(-((x - kxx) / (rx * 2.6)) ** 2) * ry * 2.2 * math.exp(-abs(d) / (ry * 3.5))
-                y += infl * (1 if d >= 0 else -1)
-            pts.append((y, x) if vertical else (x, y))
+        for i in range(0, int(W) + step + 1, step):
+            x = float(i); y = y0 + f(x, y0) + jit * math.sin(x / jp + jf)
+            if knot:  # Faser weicht dem Ast aus
+                kx, ky, rx, ry = knot
+                d = y0 - ky
+                y += math.exp(-((x - kx) / (rx * 3)) ** 2) * ry * 2.4 * math.exp(-abs(d) / (ry * 4)) * (1 if d >= 0 else -1)
+            pts.append((x, y))
         d = polyi(pts)
-        if rng.random() < 0.3:
-            out.append(f'<path d="{d}" fill="none" stroke="{LIGHT}" stroke-opacity="{rng.uniform(0.03, 0.07):.2f}" stroke-width="{rng.randint(3, 7)}"></path>')
-        out.append(f'<path d="{d}" fill="none" stroke="{DARK}" stroke-opacity="{rng.uniform(0.18, 0.4):.2f}" stroke-width="{n(rng.uniform(0.7, 2.2))}"></path>')
-    if flecks:  # Spiegel/Markstrahlen bei Riftschnitt: flache, schimmernde Linsen in Gruppen
-        for _ in range(9):
-            gx, gy = rng.uniform(0, W), rng.uniform(0, H)
-            for _ in range(rng.randint(3, 6)):
-                x, y, L = gx + rng.uniform(-40, 40), gy + rng.uniform(-14, 14), rng.uniform(10, 30)
-                out.append(f'<path d="M{n(x)} {n(y)} q{n(L / 2)} {n(-rng.uniform(1.5, 3))} {n(L)} 0 q{n(-L / 2)} {n(rng.uniform(1.5, 3))} {n(-L)} 0z" '
-                           f'fill="{LIGHT}" fill-opacity="{rng.uniform(0.05, 0.1):.3f}"></path>')
+        r = rng.random()
+        if r < 0.12:
+            out.append(f'<path d="{d}" fill="none" stroke="{DARK}" stroke-opacity="{rng.uniform(0.04, 0.08):.3f}" stroke-width="{rng.randint(4, 9)}"></path>')
+        elif r < 0.22:
+            out.append(f'<path d="{d}" fill="none" stroke="{LIGHT}" stroke-opacity="{rng.uniform(0.02, 0.045):.3f}" stroke-width="{rng.randint(3, 8)}"></path>')
+        out.append(f'<path d="{d}" fill="none" stroke="{DARK}" stroke-opacity="{rng.uniform(*op):.3f}" stroke-width="{n(rng.uniform(0.6, 1.3))}"></path>')
     return ''.join(out)
 
-def cathedral(W, H, rng, cy, tip, open_right=True, rings=16):
-    """Gefladert: zugespitzte, unregelmäßige Bögen (Parabeln mit Rauschen), Abstände wechselnd eng/weit."""
-    out, r = [], rng.uniform(3, 6)
+def soft_arch(W, H, rng, cy, tip, open_right=True, rings=9, op=(0.08, 0.17)):
+    """Zarte Fladerung: wenige, weich zugespitzte Bögen mit geringer Deckkraft."""
+    out, r = [], rng.uniform(5, 8)
     end = W + 10 if open_right else -10
     for k in range(rings):
-        r += rng.uniform(3, 7) if rng.random() < 0.6 else rng.uniform(9, 17)
-        t = tip - (k * rng.uniform(9, 16)) * (1 if open_right else -1)
-        span = abs(end - t)
-        ex = rng.uniform(0.55, 0.8)
-        ph, amp = rng.uniform(0, 6.3), rng.uniform(1, 4)
+        r += rng.uniform(5, 9) if rng.random() < 0.65 else rng.uniform(11, 16)
+        t = tip - (k * rng.uniform(12, 18)) * (1 if open_right else -1)
+        ex = rng.uniform(0.6, 0.78)
         up, lo = [], []
-        sl = rng.uniform(0.9, 1.1)
-        for i in range(0, 41):
-            f = i / 40
-            x = t + (end - t) * f
-            w = r * (f ** ex) + amp * math.sin(f * 7 + ph) * f
-            up.append((x, cy - w - k * 0.6)); lo.append((x, cy + w * sl + k * 0.4))
+        for i in range(0, 33):
+            q = i / 32
+            x = t + (end - t) * q
+            w = r * (q ** ex)
+            up.append((x, cy - w - k * 0.4)); lo.append((x, cy + w + k * 0.3))
         d = poly(list(reversed(up)) + lo[1:])
-        if rng.random() < 0.55:
-            out.append(f'<path d="{d}" fill="none" stroke="{LIGHT}" stroke-opacity="{rng.uniform(0.035, 0.08):.3f}" stroke-width="{n(rng.uniform(3, 9))}"></path>')
-        out.append(f'<path d="{d}" fill="none" stroke="{DARK}" stroke-opacity="{rng.uniform(0.2, 0.45):.2f}" stroke-width="{n(rng.uniform(0.7, 2.6))}" stroke-linejoin="round"></path>')
+        if rng.random() < 0.35:
+            out.append(f'<path d="{d}" fill="none" stroke="{LIGHT}" stroke-opacity="{rng.uniform(0.02, 0.04):.3f}" stroke-width="{n(rng.uniform(4, 8))}"></path>')
+        out.append(f'<path d="{d}" fill="none" stroke="{DARK}" stroke-opacity="{rng.uniform(*op):.3f}" stroke-width="{n(rng.uniform(0.7, 1.5))}" stroke-linejoin="round"></path>')
     return ''.join(out)
 
-def pores(W, H, rng, k):
-    return ''.join(f'<path d="M{n(rng.uniform(0, W))} {n(rng.uniform(0, H))} h{n(rng.uniform(2, 6))}" stroke="{DARK}" '
-                   f'stroke-opacity="{rng.uniform(0.15, 0.35):.2f}" stroke-width="1.1" stroke-linecap="round"></path>' for _ in range(k))
+def small_knot(kx, ky, rx, ry):
+    """Kleiner, dunkler Ast mit zwei leisen Ringen – kein Zielscheiben-Look."""
+    return (f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx * 1.9)}" ry="{n(ry * 1.7)}" fill="none" stroke="{DARK}" stroke-opacity="0.12" stroke-width="1"></ellipse>'
+            f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx * 1.35)}" ry="{n(ry * 1.25)}" fill="none" stroke="{DARK}" stroke-opacity="0.2" stroke-width="1.2"></ellipse>'
+            f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx)}" ry="{n(ry)}" fill="#3a2010" fill-opacity="0.55"></ellipse>'
+            f'<ellipse cx="{n(kx)}" cy="{n(ky)}" rx="{n(rx * 0.55)}" ry="{n(ry * 0.55)}" fill="{DARK}" fill-opacity="0.6"></ellipse>')
 
-def crack(x, y, L, rng):
-    pts, cx = [], x
-    for i in range(10):
-        pts.append((cx, y + rng.uniform(-1.5, 1.5))); cx += L / 9
-    return (f'<path d="{poly(pts)}" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="1.6"></path>'
-            f'<path d="{poly([(px, py + 1.6) for px, py in pts])}" fill="none" stroke="{LIGHT}" stroke-opacity="0.08" stroke-width="1"></path>')
+def sheen(W, H, rng):
+    """Leichter Glanz quer über das Stück (lackiertes Furnier)."""
+    gid = f'holz-sheen-{rng.randint(0, 9999)}'
+    GRAD.append(f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="0.35">'
+                f'<stop offset="0" stop-color="{LIGHT}" stop-opacity="0"></stop>'
+                f'<stop offset="{rng.uniform(0.35, 0.6):.2f}" stop-color="{LIGHT}" stop-opacity="0.045"></stop>'
+                f'<stop offset="1" stop-color="{LIGHT}" stop-opacity="0"></stop></linearGradient>')
+    return f'<rect width="{W}" height="{H}" fill="url(#{gid})"></rect>'
 
-def light_patch(cx, cy, rx, ry, rng):
-    """Heller, ausgeblichener Fleck (Vorlage: Bretterwand mit weißlichen Stellen)."""
-    GRAD.append('<radialGradient id="holz-lp"><stop offset="0" stop-color="#f3e6cf" stop-opacity="0.11"></stop>'
-                '<stop offset="0.6" stop-color="#f3e6cf" stop-opacity="0.04"></stop><stop offset="1" stop-color="#f3e6cf" stop-opacity="0"></stop></radialGradient>')
-    return f'<ellipse cx="{n(cx)}" cy="{n(cy)}" rx="{n(rx)}" ry="{n(ry)}" fill="url(#holz-lp)"></ellipse>'
+TINT = ['#8a5428', '#9a6230', '#7a4622']
 
-def pin_knot(x, y, rng):
-    r = rng.uniform(1.8, 3.6)
-    return (f'<ellipse cx="{n(x)}" cy="{n(y)}" rx="{n(r * 2.4)}" ry="{n(r * 1.5)}" fill="none" stroke="{DARK}" stroke-opacity="0.3" stroke-width="1"></ellipse>'
-            f'<ellipse cx="{n(x)}" cy="{n(y)}" rx="{n(r * 1.2)}" ry="{n(r)}" fill="{DARK}" fill-opacity="0.7"></ellipse>')
+def veneer(W, H, rng, light):
+    return (f'<rect width="{W}" height="{H}" fill="{rng.choice(TINT)}" fill-opacity="{rng.uniform(0.04, 0.09):.3f}"></rect>'
+            f'<rect width="{W}" height="{H}" fill="{"#fff3dd" if light else "#000"}" fill-opacity="{0.025 if light else 0.06}"></rect>')
 
-def knot_rings(kx, ky, rx, ry, rng):
-    """Ringe rund um das Astloch, nach außen exzentrisch auslaufend (Vorlage: Kiefer mit zwei Ästen)."""
-    out = []
-    for i in range(1, 6):
-        f = 1.6 + i * 0.55
-        out.append(f'<ellipse cx="{n(kx + i * rng.uniform(1, 3))}" cy="{n(ky + rng.uniform(-1, 1))}" rx="{n(rx * f * 1.25)}" ry="{n(ry * f * 0.85)}" '
-                   f'fill="none" stroke="{DARK}" stroke-opacity="{0.32 - i * 0.04:.2f}" stroke-width="{n(1.4 - i * 0.12)}"></ellipse>')
-    return ''.join(out)
-
-def plank(x, y, L, h, rng, ring_chance=0.22, step=28, dense=(0.9, 1.4)):
-    """Ein Brett: eigener Farbton, feine Maserung, ab und zu Astloch mit Ringen, Fladerung, heller Fleck, Punktäste."""
-    g = [f'<svg x="{n(x)}" y="{n(y)}" width="{n(L)}" height="{n(h)}" overflow="hidden">',
-         woodtint(L, h, rng, 0.2), tone(L, h, rng, light=rng.random() < 0.55)]
-    kn = []
-    if rng.random() < 0.45:
-        kn.append((rng.uniform(50, max(60, L - 50)), h * rng.uniform(0.3, 0.7), rng.uniform(9, 15), rng.uniform(5.5, 9)))
-        if L > 520 and rng.random() < 0.35:
-            kn.append((rng.uniform(50, L - 50), h * rng.uniform(0.3, 0.7), rng.uniform(7, 11), rng.uniform(4.5, 7)))
-    if not kn and rng.random() < ring_chance:
-        g.append(cathedral(L, h, rng, cy=h * rng.uniform(0.4, 0.6), tip=L * rng.uniform(0.3, 0.7),
-                           open_right=rng.random() < 0.5, rings=rng.randint(7, 10)))
-        g.append(straight_grain(L, h, rng, dense=0.45, step=step))
-    else:
-        g.append(straight_grain(L, h, rng, knots=kn, dense=rng.uniform(*dense), step=step))
-    for k in kn:
-        g.append(knot_rings(*k, rng)); g.append(knot_svg(*k, rng, rot=rng.uniform(-6, 6)))
-    if rng.random() < 0.3:
-        g.append(light_patch(rng.uniform(0, L), h * rng.uniform(0.3, 0.7), rng.uniform(50, 120), h * rng.uniform(0.25, 0.4), rng))
-    for _ in range(rng.choice([0, 0, 1, 2])):
-        g.append(pin_knot(rng.uniform(10, L - 10), rng.uniform(8, h - 8), rng))
-    g.append('</svg>')
-    return ''.join(g)
-
-def planks(W, H, rng, hmin, hmax, Lmin, Lmax, ring_chance=0.22, y=None, step=28, dense=(0.9, 1.4)):
-    """Waagrechte Bretter mit versetzten Stößen, jedes anders."""
-    out, y = [], (-rng.uniform(0, 30) if y is None else y)
+def floor(W, H, rng):
+    """Wand: breite, lange Dielen mit leisen Fugen; nur wenige kleine Äste."""
+    out, y, knots = [], -rng.uniform(0, 40), 0
     while y < H:
-        h = rng.uniform(hmin, hmax)
-        x = -rng.uniform(0, Lmin * 0.8)
+        h = rng.uniform(104, 132)
+        x = -rng.uniform(0, 500)
         while x < W:
-            L = rng.uniform(Lmin, Lmax)
-            out.append(plank(x, y, L, h, rng, ring_chance, step, dense))
-            out.append(f'<path d="M{n(x + L + 1.5)} {n(y)} v{n(h)}" stroke="#000" stroke-opacity="0.65" stroke-width="3"></path>')
-            x += L + 3
-        out.append(f'<path d="M0 {n(y + h + 1.5)} H{W}" stroke="#000" stroke-opacity="0.7" stroke-width="3"></path>'
-                   f'<path d="M0 {n(y + h + 3.5)} H{W}" stroke="{LIGHT}" stroke-opacity="0.07" stroke-width="1"></path>')
-        y += h + 3
+            L = rng.uniform(700, 1150)
+            kn = None
+            if knots < 3 and rng.random() < 0.16:
+                kn = (rng.uniform(80, L - 80), h * rng.uniform(0.35, 0.65), rng.uniform(5, 8), rng.uniform(3.5, 5)); knots += 1
+            out.append(f'<svg x="{n(x)}" y="{n(y)}" width="{n(L)}" height="{n(h)}" overflow="hidden">' + veneer(L, h, rng, rng.random() < 0.5)
+                       + fine_grain(L, h, rng, amp=4, gap=(4, 11), op=(0.05, 0.14), step=60, knot=kn) + (small_knot(*kn) if kn else '') + '</svg>')
+            out.append(f'<path d="M{n(x + L + 1)} {n(y)} v{n(h)}" stroke="#000" stroke-opacity="0.4" stroke-width="2"></path>')
+            x += L + 2
+        out.append(f'<path d="M0 {n(y + h + 1)} H{W}" stroke="#000" stroke-opacity="0.45" stroke-width="2"></path>'
+                   f'<path d="M0 {n(y + h + 2.5)} H{W}" stroke="{LIGHT}" stroke-opacity="0.04" stroke-width="1"></path>')
+        y += h + 2
     return ''.join(out)
 
 def holz(slot, W, H, rng):
     if slot == 'wall':
-        return planks(W, H, rng, 58, 92, 380, 820, step=60, dense=(0.6, 0.95))
-    if slot in ('s1', 'w1', 's6'):  # Kacheln aus mehreren Brettern
-        return planks(W, H, rng, *{'s1': (62, 78, 300, 520), 'w1': (96, 118, 420, 700), 's6': (98, 112, 300, 420)}[slot], ring_chance=0.35, step=40, dense=(0.8, 1.2))
-    out = [tone(W, H, rng, light={'hero': True, 'w1': False, 'w2': True, 's1': False, 's2': True, 's3': False,
-                                  's4': True, 's5': False, 's6': True}[slot]), woodtint(W, H, rng)]
+        return floor(W, H, rng)
+    light = slot in ('hero', 'w2', 's2', 's4', 's6')
+    out = [veneer(W, H, rng, light)]
     if slot == 'hero':
-        out.append(cathedral(W, H, rng, cy=H * 0.46, tip=W * 0.42, open_right=True, rings=22)); out.append(straight_grain(W, H * 0.16, rng, dense=1.2))
-        out.append(knot_svg(W * 0.84, H * 0.2, 18, 11, rng, rot=-8))
-        out.append(pores(W, H, rng, 60))
-    elif slot == 'w1':
-        k = (W * 0.8, H * 0.5, 13, 9)
-        out.append(straight_grain(W, H, rng, knots=[k])); out.append(knot_svg(*k, rng, rot=4)); out.append(pores(W, H, rng, 30))
-    elif slot == 'w2':
-        out.append(cathedral(W, H, rng, cy=H * 0.5, tip=W * 0.7, open_right=False, rings=16)); out.append(pores(W, H, rng, 30))
-    elif slot == 's1':
-        out.append(straight_grain(W, H, rng, dense=1.5)); out.append(pores(W, H, rng, 18))
-    elif slot == 's2':
-        out.append(cathedral(W, H, rng, cy=H * 0.38, tip=W * 0.3, open_right=True, rings=12))
-    elif slot == 's3':
-        k = (W * 0.78, H * 0.22, 9, 6)
-        out.append(straight_grain(W, H, rng, knots=[k])); out.append(knot_svg(*k, rng, rot=-12))
-    elif slot == 's4':
-        out.append(straight_grain(W, H, rng, dense=0.7)); out.append(crack(W * 0.45, H * 0.3, W * 0.45, rng))
-    elif slot == 's5':
-        out.append(cathedral(W, H, rng, cy=H * 0.36, tip=W * 0.82, open_right=False, rings=12)); out.append(pores(W, H, rng, 14))
-    elif slot == 's6':
-        out.append(straight_grain(W, H, rng, dense=1.1, flecks=True))
+        out.append(fine_grain(W, H * 0.3, rng, amp=5))
+        out.append(soft_arch(W, H, rng, cy=H * 0.58, tip=W * 0.5, open_right=True, rings=9))
+    else:
+        out.append(fine_grain(W, H, rng, amp=6 if W > 400 else 4))
+    out.append(sheen(W, H, rng))
     return ''.join(out)
 
 # =====================================================================  ZIEGEL
@@ -570,7 +508,8 @@ def messing(slot, W, H, rng):
         for x, y, sx, sy in [(0, 0, 1, 1), (W, 0, -1, 1), (0, H, 1, -1), (W, H, -1, -1)]:
             out.append(stepped_corner(x, y, sx, sy, k=3, s=12, op=0.42))
     elif slot == 'w1':
-        out.append(chevrons(W * 0.62, H * 0.42, W * 0.34, k=3, op=0.32)); out.append(screws(W, H, rng))
+        # Steuerknöpfe/Weiterschauen füllen die Kachel – Verzierung nur unten rechts in der Ecke
+        out.append(stepped_corner(W, H, -1, -1, k=3, s=12, op=0.4)); out.append(screws(W, H, rng))
     elif slot == 'w2':
         out.append(fluting(W * 0.74, 18, W * 0.22, H - 36, 6)); out.append(screws(W, H, rng))
     elif slot == 's1':
@@ -590,17 +529,15 @@ def messing(slot, W, H, rng):
 # =====================================================================  Zusammenbau
 MATS = {'holz': holz, 'ziegel': ziegel, 'moos': moos, 'messing': messing}
 DIM = {'holz': 0.28, 'ziegel': 0.3, 'moos': 0.38, 'messing': 0.4}
-EDGE = {'holz': ('#f6d7a8', 0.5), 'ziegel': ('#f0dccb', 0.4), 'moos': ('#cfe08e', 0.38), 'messing': ('#f6d79c', 0.7)}
+EDGE = {'holz': ('#f6d7a8', 0.38), 'ziegel': ('#f0dccb', 0.4), 'moos': ('#cfe08e', 0.38), 'messing': ('#f6d79c', 0.7)}
 for _k, (_c, _o) in EDGE.items():
     GRAD.append(f'<linearGradient id="edge-{_k}" x1="0" y1="0" x2="1" y2="1">'
                 f'<stop offset="0" stop-color="{_c}" stop-opacity="{_o}"></stop><stop offset="0.35" stop-color="{_c}" stop-opacity="{_o * 0.25:.2f}"></stop>'
                 f'<stop offset="0.6" stop-color="#000" stop-opacity="0.12"></stop><stop offset="1" stop-color="#000" stop-opacity="0.65"></stop></linearGradient>')
 
 def edge(key, W, H, r):
-    """Materialkante: Licht oben links, Schatten unten rechts; Holz mit zusätzlicher Fase, Messing poliert."""
+    """Materialkante: Licht oben links, Schatten unten rechts; Messing poliert mit zweiter Goldlinie."""
     out = f'<rect x="1.5" y="1.5" width="{W - 3}" height="{H - 3}" rx="{r - 1.5}" fill="none" stroke="url(#edge-{key})" stroke-width="3"></rect>'
-    if key == 'holz':
-        out += f'<rect x="6" y="6" width="{W - 12}" height="{H - 12}" rx="{r - 6}" fill="none" stroke="#120a05" stroke-opacity="0.45" stroke-width="1.2"></rect>'
     if key == 'messing':
         out += f'<rect x="4.5" y="4.5" width="{W - 9}" height="{H - 9}" rx="{r - 4.5}" fill="none" stroke="#f0c987" stroke-opacity="0.16" stroke-width="1"></rect>'
     return out

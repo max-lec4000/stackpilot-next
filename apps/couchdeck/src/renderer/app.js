@@ -4086,7 +4086,7 @@ async function openBluetooth() {
 
 function handleAction(a, { fromMouse = false } = {}) {
   if (noteActivity()) return; // erste Eingabe beendet nur den Bildschirmschoner
-  if (!fromMouse) document.body.classList.remove('mouse');
+  if (!fromMouse) { document.body.classList.remove('mouse'); hideVCursor(); }
   if ((a === 'lb' || a === 'rb') && !S.overlay && !S.stack.at(-1)?.ownsBumpers) { stepSection(a === 'rb' ? 1 : -1); return; }
   if (bar.active && !S.overlay) { if (barAction(a)) return; if (a === 'menu' || a === 'home') leaveBar(); }
   if (!S.overlay && focused && mini.el?.contains(focused) && miniAction(a)) return;
@@ -4161,7 +4161,7 @@ document.addEventListener('keydown', (e) => {
   if (a) { e.preventDefault(); handleAction(a); }
 });
 // Maus (z. B. beim Entwickeln) funktioniert ebenfalls
-document.addEventListener('contextmenu', (e) => { e.preventDefault(); handleAction('back'); });
+document.addEventListener('contextmenu', (e) => { e.preventDefault(); handleAction('back', { fromMouse: true }); });
 document.addEventListener('mousemove', () => { document.body.classList.add('mouse'); noteActivity(); });
 document.getElementById('overlay').addEventListener('click', (e) => {
   if (e.target.id === 'overlay') closeOverlay();
@@ -4184,6 +4184,31 @@ cd.on('auth', (a) => {
 });
 cd.on('player-state', (p) => { S.player = p; drawMini(p); for (const fn of playerWatchers) fn(p); if (p.active) stopSaver(); else resetIdle(); });
 cd.on('player-queue', (q) => { for (const fn of queueWatchers) fn(q); });
+// Zeiger vom Touchpad der Weboberfläche: der Hauptprozess schickt echte Mausereignisse, hier wird er nur gezeichnet
+const vcursor = document.getElementById('vcursor');
+let vcursorTimer = 0;
+function hideVCursor() { clearTimeout(vcursorTimer); vcursor.hidden = true; }
+cd.on('pointer', (p) => {
+  vcursor.style.transform = `translate(${p.x}px, ${p.y}px)`;
+  vcursor.hidden = false;
+  if (p.click) { vcursor.classList.remove('click'); void vcursor.offsetWidth; vcursor.classList.add('click'); }
+  clearTimeout(vcursorTimer);
+  vcursorTimer = setTimeout(() => { vcursor.hidden = true; }, 6000);
+});
+// Mausrad vom Touchpad (zwei Finger): erst als wheel-Ereignis an das Element unter dem Zeiger (z. B. Lautstärke),
+// sonst das nächste scrollbare Element darüber scrollen
+cd.on('pointer-wheel', ({ x, y, dx, dy }) => {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return;
+  const ev = new WheelEvent('wheel', { deltaX: dx, deltaY: dy, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true });
+  if (!el.dispatchEvent(ev)) return;
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const cs = getComputedStyle(n);
+    const canY = /auto|scroll/.test(cs.overflowY) && n.scrollHeight > n.clientHeight;
+    const canX = /auto|scroll/.test(cs.overflowX) && n.scrollWidth > n.clientWidth;
+    if (canY || canX) { n.scrollBy({ left: canX ? dx : 0, top: canY ? dy : 0, behavior: 'smooth' }); return; }
+  }
+});
 // Bild-in-Bild: Oberfläche rückt nach links, rechts steht oben das kleine Video, darunter die Leiste
 cd.on('pip', (st) => {
   S.pip = st;

@@ -37,6 +37,17 @@ const COOKIE = 'cdweb';
 const REF = /^(nd|jf):[A-Za-z0-9_-]{1,80}$/;
 
 /** Tasten wie am Controller (gehen in dieselbe Eingabe wie das Gamepad). */
+/** Zeiger-Nachricht prüfen: genau eine von move/wheel (zwei ganze Zahlen) oder click. */
+function isPointer(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+  const keys = Object.keys(p);
+  if (keys.length !== 1) return false;
+  const pair = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && Math.abs(x) <= 2000);
+  if (keys[0] === 'move' || keys[0] === 'wheel') return pair(p[keys[0]]);
+  if (keys[0] === 'click') return p.click === 'left' || p.click === 'right';
+  return false;
+}
+
 const INPUT = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'home', 'menu', 'north', 'west', 'lb', 'rb', 'lt', 'rt',
   'playpause', 'next', 'previous', 'stop', 'volup', 'voldown', 'rewind', 'fastforward', 'view']);
 
@@ -109,7 +120,7 @@ class WebServer {
   /**
    * @param devices  Devices (web-devices.js)
    * @param host     EventEmitter mit state(device), input(action, device), text({ value, submit }, device),
-   *                 command(name, arg, device), cover(ref, size) → { type, data } | null, coverAllowed(ref);
+   *                 command(name, arg, device), pointer(p, device), cover(ref, size) → { type, data } | null, coverAllowed(ref);
    *                 meldet 'state' bei jeder Änderung
    */
   constructor({ devices, host, log = () => {}, staticDir = STATIC_DIR, interfaces = () => os.networkInterfaces(), now = () => Date.now(), openMode = () => 'all' }) {
@@ -234,6 +245,13 @@ class WebServer {
       let body;
       try { body = await readJson(req); } catch (e) { return this.json(res, 400, { ok: false, error: e.message }); }
       if (api === 'pair') return this.pair(req, res, body, remote);
+      // Zeiger: eigene, höhere Grenze (Bewegungen kommen bis zu ~30-mal je Sekunde)
+      if (api === 'pointer') {
+        if (this.tooFast(who.id, 'pointer', 4000)) return this.json(res, 429, { ok: false, error: 'Zu viele Anfragen – kurz warten.' });
+        if (!who.rights.has('remote')) return deny();
+        if (!isPointer(body)) return this.json(res, 400, { ok: false, error: 'Ungültige Zeigerangabe.' });
+        return this.json(res, 200, { ok: true, ...(await this.host.pointer(body, who)) });
+      }
       if (this.tooFast(who.id)) return this.json(res, 429, { ok: false, error: 'Zu viele Anfragen – kurz warten.' });
       if (api === 'unpair') {
         if (who.guest) return this.json(res, 400, { ok: false, error: 'Dieses Gerät ist nicht gekoppelt.' });
@@ -412,13 +430,14 @@ class WebServer {
     if (this.bad.size > 1000) this.bad.delete(this.bad.keys().next().value);
   }
 
-  /** Höchstens 600 Befehle je Minute und Gerät (Touchpad-Wiederholung bleibt darunter). */
-  tooFast(id) {
+  /** Höchstens 600 Befehle je Minute und Gerät; Zeigerbewegungen haben einen eigenen Zähler (4000/min). */
+  tooFast(id, kind = 'cmd', max = 600) {
     const t = this.now();
-    const list = (this.rate.get(id) || []).filter((x) => t - x < 60_000);
+    const key = kind + ':' + id;
+    const list = (this.rate.get(key) || []).filter((x) => t - x < 60_000);
     list.push(t);
-    this.rate.set(id, list);
-    return list.length > 600;
+    this.rate.set(key, list);
+    return list.length > max;
   }
 
   tooManySends(id) {
@@ -466,4 +485,4 @@ function readBody(req, limit) {
   });
 }
 
-module.exports = { WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, THEMES, readBody, guessName };
+module.exports = { WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, THEMES, readBody, guessName, isPointer };

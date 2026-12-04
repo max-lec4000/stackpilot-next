@@ -113,7 +113,24 @@ class WebHost extends EventEmitter {
       show: this.show,
       sent: this.sentBrief(),
       theme: this.d.theme?.() || 'holz',
+      pointer: !!this.d.pointer?.usable(), // Zeiger möglich (kein Video im Vollbild)
     };
+  }
+
+  /**
+   * Zeiger (Touchpad wie Maus): { move: [dx, dy] } | { click: 'left'|'right' } | { wheel: [dx, dy] }.
+   * Liegt ein Video im Vollbild über der Oberfläche, gibt es keinen Zeiger: ein Klick wird zu OK (bzw. Zurück).
+   */
+  pointer(p) {
+    const ptr = this.d.pointer;
+    if (ptr?.usable()) {
+      if (p.move) ptr.move(p.move[0], p.move[1]);
+      else if (p.click) ptr.click(p.click);
+      else if (p.wheel) ptr.wheel(p.wheel[0], p.wheel[1]);
+      return { pointer: true };
+    }
+    if (p.click) this.d.input(p.click === 'right' ? 'back' : 'select');
+    return { pointer: false };
   }
 
   input(action, device) {

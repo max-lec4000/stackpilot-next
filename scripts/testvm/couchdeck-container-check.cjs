@@ -599,7 +599,7 @@ async function screenshot(port, file) {
     assert.doesNotMatch(appLog(), /geheim123/, 'Passwort nicht im Protokoll');
     assert.equal(sudo('stat', '-c', '%a', path.join(data, '.config', 'couchdeck', 'config.json')).trim(), '600', 'Konfiguration (mit Passwörtern) nur für den Besitzer');
   }
-  await step('Weboberfläche: einschalten, koppeln, Fernbedienung bewegt den Fokus, Text ins Suchfeld, Läuft gerade live, Gerät entfernen, aus', async () => {
+  await step('Weboberfläche: einschalten, koppeln, Fernbedienung bewegt den Fokus, Zeiger (Bewegung, Hover, Klick, Mausrad, Rechtsklick), Text ins Suchfeld, Läuft gerade live, Gerät entfernen, aus', async () => {
     const pause = (ms) => sleep(ms);
     const st = await evaluate(9333, "cd.call('web:enable', true)");
     assert.equal(st.running, true, 'Webdienst läuft');
@@ -661,7 +661,29 @@ async function screenshot(port, file) {
     const f1 = await where();
     const seen = await evaluate(9333, 'JSON.stringify(window.__webInputs)');
     assert.notEqual(f1, f0, `Fokus bewegt (${f0} → ${f1}; am TV angekommen: ${seen})`);
-    await evaluate(9333, 'pop(), true');
+
+    // Zeiger (Touchpad wie Maus): relative Bewegung, Hover, Klick, Mausrad, Rechtsklick = Zurück – echte Mausereignisse
+    assert.equal((await get('/api/state')).body.state.pointer, true, 'Zeiger möglich (kein Video)');
+    assert.equal((await post('/api/pointer', { move: [0, 0] }, cookie)).status, 200);
+    const cur = () => evaluate(9333, `(() => { const v = document.getElementById('vcursor'); const m = /translate\\((-?\\d+)px, (-?\\d+)px\\)/.exec(v.style.transform); return v.hidden || !m ? null : [+m[1], +m[2]]; })()`);
+    const c0 = await until(cur, 3000, 'Zeiger am TV sichtbar');
+    const target = await evaluate(9333, `(() => { const els = [...activeRoot().querySelectorAll('.focusable')].filter((e) => e !== focused && e.getBoundingClientRect().height > 20);
+      const e = els[2] || els[0]; e.id ||= 'zeiger-ziel'; const r = e.getBoundingClientRect(); return { id: e.id, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    assert.equal((await post('/api/pointer', { move: [target.x - c0[0], target.y - c0[1]] }, cookie)).status, 200);
+    await until(async () => { const c = await cur(); return c && c[0] === target.x && c[1] === target.y; }, 3000, 'Zeiger am Ziel');
+    assert.equal(await until(() => evaluate(9333, `document.getElementById('${target.id}').matches(':hover') && 'ok'`), 3000, 'Hover über dem Ziel'), 'ok');
+    await evaluate(9333, `(() => { window.__ptr = { click: null, wheel: null };
+      window.addEventListener('click', (e) => { __ptr.click = e.target.closest('.focusable')?.id || '?'; e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true });
+      window.addEventListener('wheel', (e) => { __ptr.wheel = e.deltaY; e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true, passive: false });
+      return true; })()`);
+    assert.equal((await post('/api/pointer', { click: 'left' }, cookie)).status, 200);
+    assert.equal(await until(() => evaluate(9333, '__ptr.click'), 3000, 'Klick am TV'), target.id, 'Klick trifft das Element unter dem Zeiger');
+    assert.equal((await post('/api/pointer', { wheel: [0, -40] }, cookie)).status, 200);
+    const wy = await until(() => evaluate(9333, '__ptr.wheel'), 3000, 'Mausrad am TV');
+    assert.ok(wy > 0, `Finger nach oben = Inhalt scrollt nach unten (deltaY ${wy})`);
+    const depth = await evaluate(9333, 'S.stack.length');
+    assert.equal((await post('/api/pointer', { click: 'right' }, cookie)).status, 200);
+    await until(async () => (await evaluate(9333, 'S.stack.length')) < depth, 3000, 'Rechtsklick = Zurück');
     assert.equal((await post('/api/input', { action: 'sys:power' }, cookie)).status, 400, 'nur Controller-Tasten');
 
     // Tippen statt Bildschirmtastatur: Suche öffnen, Text vom „iPad“

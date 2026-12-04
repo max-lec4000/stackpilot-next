@@ -263,45 +263,86 @@
   for (const b of document.querySelectorAll('[data-key]')) b.addEventListener('click', () => press(b.dataset.key));
   for (const b of document.querySelectorAll('[data-ctl]')) b.addEventListener('click', () => cmd('control', { cmd: b.dataset.ctl }).catch(() => {}));
 
-  // Steuerkreuz ist Standard; das Touchpad gibt es auf Wunsch
-  function setPad(touch) {
-    $('touchpad').hidden = !touch; $('dpad').hidden = touch;
-    $('pad-toggle').textContent = touch ? 'Steuerkreuz' : 'Touchpad';
-    localStorage.setItem('cdweb.pad', touch ? 'touch' : '');
+  // Touchpad wie am Laptop: ein Finger bewegt den Zeiger am Fernseher (schnell = weiter), tippen = klicken,
+  // zwei Finger scrollen, mit zwei Fingern tippen = Zurück. Liegt am TV ein Video im Vollbild (kein Zeiger),
+  // gilt wie früher: wischen = Richtung, tippen = OK.
+  const usePointer = () => S.state?.pointer !== false;
+  let hintMode = null;
+  function padHint() {
+    if (hintMode === usePointer()) return;
+    hintMode = usePointer();
+    $('pad-hint').textContent = '';
+    const lines = usePointer() ? ['Finger bewegen · tippen = klicken', 'zwei Finger: scrollen · tippen = zurück']
+      : ['Video läuft: wischen = Richtung', 'tippen = OK · zwei Finger tippen = zurück'];
+    lines.forEach((t, i) => { if (i) $('pad-hint').append(document.createElement('br')); $('pad-hint').append(t); });
   }
-  $('pad-toggle').addEventListener('click', () => setPad($('touchpad').hidden));
-  setPad(localStorage.getItem('cdweb.pad') === 'touch');
-
-  // Touchpad: wischen = Richtung (lange Wischer = mehrere Schritte), tippen = OK, zwei Finger tippen = Zurück
   (() => {
     const pad = $('touchpad');
-    const STEP = 46;
-    let start = null; let moved = false; let fingers = 0; let t0 = 0;
+    const STEP = 46; // Wischweg je Richtungsschritt (ohne Zeiger)
+    const TAP_MS = 320; const TAP_PX = 10;
+    const pts = new Map(); // Finger → letzte Lage
+    let maxFingers = 0; let t0 = 0; let travel = 0; let swipeFrom = null; let swiped = false;
+    const out = { mx: 0, my: 0, wx: 0, wy: 0 }; let busy = false; let lastSend = 0; let timer = 0;
     const flash = (dir) => { pad.dataset.dir = dir; clearTimeout(pad._t); pad._t = setTimeout(() => { delete pad.dataset.dir; }, 140); };
-    pad.addEventListener('touchstart', (e) => { fingers = Math.max(fingers, e.touches.length); }, { passive: true });
+    const take = (k) => { const v = Math.trunc(out[k]); out[k] -= v; return v; };
+    // höchstens eine Anfrage unterwegs und alle 25 ms; Bewegungen dazwischen werden zusammengefasst
+    function flush() {
+      if (busy) return;
+      const wait = 25 - (Date.now() - lastSend);
+      if (wait > 0) { clearTimeout(timer); timer = setTimeout(flush, wait); return; }
+      let msg = null;
+      const mx = take('mx'); const my = take('my');
+      if (mx || my) msg = { move: [mx, my] };
+      else { const wx = take('wx'); const wy = take('wy'); if (wx || wy) msg = { wheel: [wx, wy] }; }
+      if (!msg) return;
+      busy = true; lastSend = Date.now();
+      api('pointer', msg).catch(() => {}).finally(() => { busy = false; if (Math.abs(out.mx) >= 1 || Math.abs(out.my) >= 1 || Math.abs(out.wx) >= 1 || Math.abs(out.wy) >= 1) flush(); });
+    }
+    const center = () => { let x = 0; let y = 0; for (const q of pts.values()) { x += q.x; y += q.y; } return { x: x / pts.size, y: y / pts.size }; };
     pad.addEventListener('pointerdown', (e) => {
-      if (e.isPrimary === false) return;
       pad.setPointerCapture(e.pointerId);
-      start = { x: e.clientX, y: e.clientY }; moved = false; t0 = Date.now();
-      if (e.pointerType !== 'touch') fingers = 1;
+      if (!pts.size) { maxFingers = 0; t0 = Date.now(); travel = 0; swiped = false; swipeFrom = { x: e.clientX, y: e.clientY }; }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+      maxFingers = Math.max(maxFingers, pts.size);
+      pad.classList.add('active');
     });
     pad.addEventListener('pointermove', (e) => {
-      if (!start || e.isPrimary === false) return;
-      const dx = e.clientX - start.x; const dy = e.clientY - start.y;
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < STEP) return;
-      const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-      press(dir); flash(dir);
-      start = { x: e.clientX, y: e.clientY }; moved = true;
+      const q = pts.get(e.pointerId);
+      if (!q) return;
+      const before = pts.size > 1 ? center() : null;
+      const dx = e.clientX - q.x; const dy = e.clientY - q.y; const dt = Math.max(1, e.timeStamp - q.t);
+      q.x = e.clientX; q.y = e.clientY; q.t = e.timeStamp;
+      travel += Math.hypot(dx, dy);
+      if (!usePointer()) {
+        if (pts.size > 1 || !swipeFrom) return;
+        const sx = e.clientX - swipeFrom.x; const sy = e.clientY - swipeFrom.y;
+        if (Math.max(Math.abs(sx), Math.abs(sy)) < STEP) return;
+        const dir = Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? 'right' : 'left') : (sy > 0 ? 'down' : 'up');
+        press(dir); flash(dir); swipeFrom = { x: e.clientX, y: e.clientY }; swiped = true;
+        return;
+      }
+      if (pts.size > 1) { // zwei Finger: scrollen (Mitte der Finger)
+        const after = center();
+        out.wx += (after.x - before.x) * 3; out.wy += (after.y - before.y) * 3;
+      } else { // ein Finger: Zeiger mit Beschleunigung wie am Laptop
+        const v = Math.hypot(dx, dy) / dt; // px je ms
+        const gain = 1.7 + Math.min(3.6, v * 2.4);
+        out.mx += dx * gain; out.my += dy * gain;
+      }
+      flush();
     });
     const end = (e) => {
-      if (!start || e.isPrimary === false) return;
-      const tap = !moved && Date.now() - t0 < 450;
-      start = null;
-      if (tap) { const a = fingers >= 2 ? 'back' : 'select'; press(a); flash(a); }
-      fingers = 0;
+      if (!pts.delete(e.pointerId) || pts.size) return;
+      pad.classList.remove('active');
+      const tap = Date.now() - t0 < TAP_MS && travel < TAP_PX * maxFingers && !swiped;
+      if (!tap) return;
+      const two = maxFingers >= 2;
+      flash(two ? 'back' : 'select');
+      if (usePointer()) api('pointer', { click: two ? 'right' : 'left' }).catch((err) => toast(err.message));
+      else press(two ? 'back' : 'select');
     };
     pad.addEventListener('pointerup', end);
-    pad.addEventListener('pointercancel', () => { start = null; fingers = 0; });
+    pad.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); if (!pts.size) pad.classList.remove('active'); });
   })();
 
   // Tastatur (Laptop, Tablet mit Tastatur): Pfeile, Enter, Esc/Backspace
@@ -366,6 +407,7 @@
     renderVol(st);
     if (S.tab === 'home') renderHome();
     if (S.tab === 'now') renderNow(st);
+    if (S.tab === 'remote') padHint();
     renderShow(st);
     const sentKey = `${st.sent?.count}|${st.sent?.last}`;
     if (S.tab === 'send' && sentKey !== S.sentKey) loadSent();

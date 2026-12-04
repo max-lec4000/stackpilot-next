@@ -107,6 +107,24 @@ test('Farbwelt: Standard Holz, Wahl wird gespeichert und an alle Geräte verteil
   assert.ok(changes >= 1, 'Geräte bekommen den neuen Zustand');
 });
 
+test('Zeiger: an die Maus des Fernsehers; ohne Zeiger (Video im Vollbild) wird Klick zu OK/Zurück', () => {
+  const calls = [];
+  let usable = true;
+  const pointer = { usable: () => usable, move: (x, y) => calls.push(['move', x, y]), click: (b) => calls.push(['click', b]), wheel: (x, y) => calls.push(['wheel', x, y]) };
+  const d = deps({ pointer });
+  const host = new WebHost(d);
+  assert.equal(host.state().pointer, true);
+  assert.deepEqual(host.pointer({ move: [3, 4] }), { pointer: true });
+  host.pointer({ click: 'left' }); host.pointer({ wheel: [0, -9] });
+  assert.deepEqual(calls, [['move', 3, 4], ['click', 'left'], ['wheel', 0, -9]]);
+  usable = false;
+  assert.equal(host.state().pointer, false);
+  assert.deepEqual(host.pointer({ move: [3, 4] }), { pointer: false });
+  host.pointer({ click: 'left' }); host.pointer({ click: 'right' });
+  assert.deepEqual(d.calls.filter((c) => c[0] === 'input'), [['input', 'select'], ['input', 'back']]);
+  assert.equal(calls.length, 3, 'keine Mausereignisse ohne Zeiger');
+});
+
 test('Film-Infos und Hinweis am TV (gedrosselt)', async () => {
   const d = deps({ playback: { publicState: () => ({ active: true, audio: false, source: 'jellyfin', itemId: 'film1', title: 'Matrix' }) } });
   const host = new WebHost(d);

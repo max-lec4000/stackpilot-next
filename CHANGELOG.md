@@ -2,6 +2,17 @@
 
 ## 0.5.0 – November 2026
 
+### Weboberfläche: Zeiger wie mit der Maus, ruhigeres Holz (Couchdeck 0.21.0)
+
+- **Fernbedienung mit Zeiger:** Das Touchpad am Mobilgerät bewegt einen Zeiger am Fernseher wie eine Maus (relativ,
+  beschleunigt); tippen = klicken, zwei Finger = scrollen, mit zwei Fingern tippen = Zurück. Steuerkreuz und Tasten
+  stehen daneben. Bei einem Video im Vollbild gilt weiter wischen = Richtung, tippen = OK.
+- **Holz neu:** ruhiges Furnier statt Brettern, Astlöchern und Rissen in jeder Kachel; Wand aus breiten Dielen.
+- Keine Punkte mehr unten (Wechsel über Kacheln, ‹ Start, Wischen); größere Symbole in den Kacheln; Farbwahl unter
+  Status als Quadrate.
+- **Großes Fenster:** In „Läuft gerade“ wachsen Cover, Titel und Künstler mit der Kachel; auf der Startseite
+  ebenso die Kachel „Läuft gerade“. Messing: Verzierung nicht mehr neben den Steuerknöpfen.
+
 ### Weboberfläche: neues Design mit Kacheln und Farbwelten (Couchdeck 0.20.0)
 
 - Neue **Startseite** fürs iPad im Wohnzimmer: Uhr, große Kachel **Läuft gerade** (⏯, Lautstärke − / +),

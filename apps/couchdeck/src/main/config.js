@@ -113,6 +113,8 @@ const DEFAULTS = {
     volumeLimit: 70, // Gäste dürfen höchstens so laut stellen (Prozent)
     libraries: [], // durchsuchbare Jellyfin-Musikbibliotheken (leer = alle)
   },
+  // Weboberfläche für gekoppelte Geräte (iPad, Handy, Laptop) – siehe docs/weboberflaeche.md. Ab Werk aus.
+  web: { enabled: false, port: 8766, open: 'all' }, // open: was Geräte ohne Koppeln dürfen (all | music-send | send)
   // Musik: Mischen und Wiederholen (off | one = Titel | all = Album/Liste | radio = offen gemischt aus aller Musik)
   // afterVideo: was nach einem Video mit pausierter Musik passiert (offer | resume | stay, siehe playback.js)
   music: { shuffle: false, repeat: 'off', afterVideo: 'offer', lyricsOnline: true },

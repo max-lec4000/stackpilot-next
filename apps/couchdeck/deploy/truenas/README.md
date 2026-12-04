@@ -9,6 +9,7 @@ braucht es dafür nicht: Jellyfin, Seerr und die Medienordner werden direkt ange
 | `entrypoint.sh` | startet als root nur mit SETUID/SETGID, ermittelt die Gruppen von `/dev/dri`, `/dev/input`, `/dev/snd`, wechselt dann endgültig zu 568:568 ohne Sonderrechte |
 | `run.sh` | Ton (D-Bus-Sitzung, PipeWire, WirePlumber), GPU-Treiber, AirPlay-Ausgänge, danach die Startschleife `deploy/bash_profile` (Bildschirm an → Oberfläche, aus → warten oder Musik-Jam ohne Bild) |
 | `set-seerr-key` | Seerr-API-Schlüssel verdeckt abfragen, prüfen, in `/data/.config/couchdeck/seerr.json` speichern |
+| `set-lidarr-key` | Lidarr-API-Schlüssel verdeckt abfragen, prüfen, in `/data/.config/couchdeck/lidarr.json` speichern (Musikwünsche) |
 | `couchdeck-app.yaml` | Vorlage für „Install via YAML“ |
 
 ## Einrichten (einmalig)
@@ -16,12 +17,14 @@ braucht es dafür nicht: Jellyfin, Seerr und die Medienordner werden direkt ange
 2. App per YAML anlegen (`couchdeck-app.yaml`, Platzhalter ersetzen: Ports der HexOS-Apps, Pools, Abbild-Besitzer).
 3. Am Fernseher mit Quick Connect anmelden (Konto `wohnzimmer`).
 4. Seerr verbinden: `sudo docker exec -it -u 568 $(sudo docker ps -qf name=couchdeck) /opt/couchdeck/set-seerr-key`.
+5. Optional Lidarr verbinden (Musikwünsche in der Weboberfläche): `sudo docker exec -it -u 568 $(sudo docker ps -qf name=couchdeck) /opt/couchdeck/set-lidarr-key`.
 
 ## Umgebung
 | Variable | Bedeutung |
 |---|---|
 | `COUCHDECK_JELLYFIN_URL` | Jellyfin-Adresse (gilt bei jedem Start; eine StackPilot-Übergabe hätte Vorrang) |
 | `COUCHDECK_SEERR_URL` | Seerr-Adresse, falls `seerr.json` keine enthält |
+| `COUCHDECK_LIDARR_URL` | Lidarr-Adresse, falls `lidarr.json` keine enthält |
 | `COUCHDECK_MEDIA_DIRS` | Medienordner im Container, durch `:` getrennt – für „… frei“ und die Belegung im Menü |
 | `COUCHDECK_SERVICES` | Statusanzeige im Menü: `Name=URL,Name=URL` |
 | `COUCHDECK_AIRPLAY` | AirPlay-Lautsprecher fest nach Adresse: `WiiM=<IPv4>[:Port]` (im Container gibt es kein mDNS) |
@@ -47,3 +50,33 @@ Couchdeck wechselt nicht und meldet keinen Fehler.
 
 ## Prüfen in der Test-VM
 `scripts/testvm/couchdeck-container-check.cjs` (Ablauf im Kopf der Datei).
+
+Seit Dezember 2026 auf der Ubuntu-Test-VM **test-ubuntu** (Hexmax, ohne StackPilot) – die ganze Runde vom
+Laptop aus:
+
+```bash
+scripts/testvm/couchdeck-check-test-ubuntu.sh --bilder <lokaler ordner>
+```
+
+- Kopiert den Arbeitsstand des Repos (versionierte und neue, nicht ignorierte Dateien) frisch nach `~/cd-test`
+  und startet dort `scripts/testvm/couchdeck-check-test-ubuntu-vm.sh`: Unit-Tests → `docker build` (Abbild
+  `couchdeck:cdtest`, Protokoll `~/cd-test-build.log`) → Test-Jellyfin → Containerprüfung (mit
+  `CD_SHOTS`) → Aufräumen. Mit `--bilder` kommen die Bildschirmfotos („Läuft gerade“: `np-warteschlange.png`,
+  `np-beide.png`, `np-gross.png`, `np-mehr.png`) in den lokalen Ordner.
+- Test-Jellyfin: `scripts/testvm/couchdeck-fixture-standalone.mjs setup|cleanup <lauf>` startet einen eigenen
+  Container `cd-test-jellyfin` (Abbild `jellyfin/jellyfin:12.4`, nur `127.0.0.1:18096`, läuft als VM-Benutzer,
+  alle Daten in `~/cd-test-lauf`), erzeugt mit dessen ffmpeg sechs Sinus-Titel mit Cover und einen 60-s-Testfilm,
+  richtet Jellyfin ohne Oberfläche ein (Testkonto mit Zufallspasswort) und schreibt `config.json` (600,
+  Ton/Bild aus). `cleanup` entfernt Container und Laufordner.
+- Navidrome-Schritt: die Prüfung startet `deluan/navidrome:0.65.0` selbst (Abbild holt das VM-Skript); das
+  ffmpeg dafür kommt aus dem Abbild von `CD_JELLYFIN_CONTAINER` (hier `cd-test-jellyfin`).
+- Optionen: `--mit-entdecken` (echte Abrufe HN/TKSST/1 YouTube-Suche – sparsam), `--behalte-abbild`.
+- Voraussetzungen in der VM: `docker.io` + `docker-buildx` (sudo ohne Passwort), Node 24 in `~/.local/node`.
+  Jellyfin-/Navidrome-Abbilder und der Bau-Cache bleiben liegen (schnellerer nächster Lauf).
+- Kein Ton, kein AirPlay (ohne `COUCHDECK_AIRPLAY` gibt es im Container keinen AirPlay-Ausgang), nie der WiiM.
+  Couchdeck selbst lauscht während der Prüfung im Heimnetz der VM (Jam 8765, Cast/DIAL, Hörprotokoll 4180);
+  am Ende sind alle Testcontainer entfernt.
+- Grafik in der VM: QXL ohne Render-Knoten (nur `/dev/dri/card1`, Auflösung 1024×768); Oberfläche in cage,
+  Bild-in-Bild unter sway und Bildschirmfotos laufen damit (VA-API/Hardware-Dekodierung wird nicht geprüft).
+- In sp-test (reatest, nicht mehr in Gebrauch) lief die Prüfung mit `couchdeck-jam-fixture.mjs` gegen die
+  StackPilot-Installation.

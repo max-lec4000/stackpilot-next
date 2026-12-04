@@ -35,13 +35,16 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
   state() { [ -n "$CTL" ] && echo "$1 $(date -Is)" > "$CTL/state" 2>/dev/null; return 0; }
   pads() { ls /dev/input/js* 2>/dev/null | wc -l; }
 
-  # Musik-Jam ohne Bild: Läuft ein Jam (Couchdeck sichert ihn mit keepAlive) oder hat StackPilot
-  # „Jam starten“ angefordert, spielt Couchdeck ohne Fernseher weiter (couchdeck-headless).
+  # Ohne Bild weiterlaufen: Läuft ein Jam (Couchdeck sichert ihn mit keepAlive), hat StackPilot
+  # „Jam starten“ angefordert oder ist die Weboberfläche an (Merker web-on), läuft Couchdeck ohne
+  # Fernseher weiter (couchdeck-headless).
   JAM_STATE="$HOME/.config/couchdeck/jam-state.json"
+  WEB_ON="$HOME/.config/couchdeck/web-on"
   jam_wanted() {
     grep -qs '"keepAlive":true' "$JAM_STATE" && return 0
     [ -n "$CTL" ] && [ -f "$CTL/jam-start" ]
   }
+  headless_wanted() { jam_wanted || [ -f "$WEB_ON" ]; }
   pad_base=""
 
   waiting_logged=0
@@ -60,9 +63,9 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
     fi
     pad_base=""   # Merker wurde (auch von StackPilot) entfernt: beim nächsten Ausschalten neu zählen
     if ! has_display; then
-      if [ ! -f "$OFF_FLAG" ] && [ "${hl_fails:-0}" -lt 3 ] && jam_wanted; then
-        state jam
-        log "Kein Bildschirm – Musik-Jam läuft ohne Bild weiter"
+      if [ ! -f "$OFF_FLAG" ] && [ "${hl_fails:-0}" -lt 3 ] && headless_wanted; then
+        if jam_wanted; then state jam; log "Kein Bildschirm – Musik-Jam läuft ohne Bild weiter"
+        else state web; log "Kein Bildschirm – Couchdeck bleibt für die Weboberfläche ohne Bild erreichbar"; fi
         hl_start=$(date +%s)
         /opt/couchdeck/couchdeck-headless >> "$LOG" 2>&1 &
         HL=$!
@@ -79,7 +82,7 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
             seen=0
           fi
           [ -n "$why" ] || continue
-          log "$why – Jam wechselt zur Oberfläche"
+          log "$why – wechsle zur Oberfläche"
           kill -TERM "$HL" 2>/dev/null   # Couchdeck sichert den Jam, die Oberfläche setzt ihn fort
           for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$HL" 2>/dev/null || break; sleep 1; done
           break

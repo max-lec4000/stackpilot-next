@@ -2,6 +2,48 @@
 
 ## 0.5.0 – November 2026
 
+### Weboberfläche: Stöbern, „Später am TV“, Musikwünsche (Couchdeck 0.19.0, Stufe W2a)
+
+- Neu in der Weboberfläche: **Stöbern** – eine Suche über Filme, Serien und Musik, dazu YouTube und „Album wünschen“
+  auf Knopfdruck. Startseite mit Weiterschauen, „📌 Später am TV“, „Meine Anfragen“ und „Meine Musikwünsche“.
+- Filme und Folgen am iPad **fortsetzen oder von vorn** starten, am TV öffnen; Serien setzen bei der nächsten Folge
+  fort. Musik **abspielen, als Nächstes oder in die Warteschlange**.
+- **Merkliste „Später am TV“:** am iPad merken, am Fernseher als Zeile „📌 Später ansehen“ auf der Kino-Startseite
+  und als Knopf in den Details; Gesehenes fällt heraus. Zweiter Kurzbefehl „Später am TV“ fürs Teilen-Menü
+  (YouTube → „Später ansehen“, Jellyfin → Merkliste).
+- **Seerr:** Fehlendes direkt aus der Suche anfragen (Film oder fehlende Staffeln); TMDB-/IMDb-Links öffnen am TV
+  die Seerr-Seite.
+- **Musikwünsche über Lidarr** (Entscheidung Max): genau das gewünschte Album suchen lassen, neue Künstler ohne
+  Überwachung weiterer Alben; Stand je Wunsch. Verbinden mit `set-lidarr-key` (Schlüssel verdeckt, `lidarr.json` 600).
+- Ist der Fernseher aus, startet ein Auftrag vom iPad beim Einschalten von selbst (10 Minuten gültig).
+- Rechte: In „Musik + Schicken“ ist ohne Koppeln nur Musik suchbar; Filme, Merken, Anfragen und Wünsche brauchen
+  „Alles“ oder ein gekoppeltes Gerät.
+
+### Weboberfläche: Schicken und Zeigen, offen im Heimnetz (Couchdeck 0.18.0, Stufe W3)
+
+- Neu: **Fotos, PDFs, Links und Text vom iPad auf den Fernseher schicken** (Weboberfläche → „Schicken“) und dort
+  groß zeigen: PDF blättern (←/→, LB/RB) und zoomen (LT/RT, A = Seitenbreite), Fotos mit Diashow (A), Links mit
+  QR-Code; YouTube-Links spielen direkt, Jellyfin-Links öffnen den Eintrag. Am iPad gibt es dazu Blättern/Zoom-Knöpfe.
+- **„Geschickt“** am TV (Menü → Vom Handy und iPad) und am iPad: Vorschau, wer, wann, Löschen. **Keine Ablage:**
+  alles ist nach 30 Tagen automatisch weg (höchstens 2 GB, 50 MB je Datei, 20 Sendungen pro Minute).
+- **Teilen-Menü:** Kurzbefehl „Auf Couchdeck zeigen“ (Anleitung in der Weboberfläche) schickt direkt aus Fotos,
+  Dateien oder Safari.
+- **Ohne Koppeln erreichbar** (Entscheidung Max): Am TV wählbar, was Geräte im Heimnetz/Tailnet ohne Koppeln
+  dürfen – **Alles** (Standard), Musik + Schicken oder Nur Schicken. Gekoppelte Geräte dürfen immer alles.
+- PDFs werden in Couchdeck mit Poppler zu Seitenbildern (neu im Abbild: `poppler-utils`); die PDF selbst wird nie
+  in der Oberfläche geöffnet. Typ wird am Inhalt erkannt, HEIC wird mit Hinweis abgelehnt.
+
+### Weboberfläche fürs iPad: Fernbedienung (Couchdeck 0.17.0, Stufe W1)
+
+- Neu: Couchdeck vom iPad, Handy oder Laptop im Browser bedienen. Am Fernseher unter **Menü → 📲 Weboberfläche**
+  einschalten (ab Werk aus) und das Gerät per QR-Code oder 6-stelligem Code koppeln.
+- Touchpad bzw. Steuerkreuz, **Tippen statt Bildschirmtastatur** (der Text erscheint sofort im Suchfeld am TV),
+  „Läuft gerade“ mit Zeitleiste, ⏮ ⏯ ⏭, Lautstärke, Warteschlange, Liedtext bzw. Filminfos, Status-Kachel.
+- Nur Heimnetz und Tailnet (Port 8766). Gekoppelte Geräte dürfen, was der Controller darf; Einstellungen,
+  Anmeldungen, Koppeln und Ausschalten bleiben am Fernseher. Geräte am TV jederzeit entfernbar.
+- Ist die Weboberfläche an, bleibt Couchdeck auch bei ausgeschaltetem Fernseher ohne Bild erreichbar.
+- Details: `apps/couchdeck/docs/weboberflaeche.md`.
+
 ### Ruhigere Oberfläche, Liedtext neben der Warteschlange (Couchdeck 0.16.0)
 
 - Die Tastenhinweise unten rechts sind standardmäßig aus (Einstellungen → Oberfläche → „Tastenhinweise unten rechts“).

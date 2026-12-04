@@ -1,5 +1,5 @@
 # Couchdeck als TrueNAS/HexOS-App: Vollbild-Oberfläche am Fernseher des NAS, ohne StackPilot.
-# Enthalten: Electron, cage (Wayland-Kiosk), mpv, PipeWire, yt-dlp, VA-API-Treiber für AMD und Intel.
+# Enthalten: Electron, cage (Wayland-Kiosk), mpv, PipeWire, yt-dlp, Poppler (PDF-Seiten für „Geschickt“), VA-API-Treiber für AMD und Intel.
 # Läuft im Host-Netz mit /dev/dri, /dev/input, /dev/snd und /run/udev (lesend); siehe couchdeck-app.yaml.
 # Bauen im Repo-Wurzelordner:  docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:test .
 # Laufzeit-Abhängigkeiten (Streamen vom Handy: yt-cast-receiver) genau nach package-lock.json, ohne Paket-Skripte
@@ -17,7 +17,7 @@ RUN apt-get update -q \
       pipewire pipewire-audio pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-modules libpipewire-0.3-modules \
       dbus dbus-user-session \
       mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri intel-media-va-driver-non-free vainfo \
-      curl ca-certificates unzip qrencode tzdata procps \
+      curl ca-certificates unzip qrencode poppler-utils tzdata procps \
       fonts-noto-core fonts-noto-color-emoji \
       libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libxtst6 libatk-bridge2.0-0t64 libcups2t64 \
       libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libcairo2 libsecret-1-0 \
@@ -50,6 +50,7 @@ RUN set -eu; cd /opt/couchdeck/app/deploy; \
     install -m 644 sway.conf /opt/couchdeck/sway.conf; \
     install -d -m 755 /opt/couchdeck/pipewire.conf.d; \
     install -m 755 truenas/set-seerr-key /opt/couchdeck/set-seerr-key; \
+    install -m 755 truenas/set-lidarr-key /opt/couchdeck/set-lidarr-key; \
     install -m 755 truenas/hoerprotokoll /opt/couchdeck/hoerprotokoll; \
     chown -R root:root /opt/couchdeck; \
     groupadd -g 568 apps; useradd -u 568 -g 568 -d /data -M -s /bin/bash -c "Couchdeck (TrueNAS apps)" apps

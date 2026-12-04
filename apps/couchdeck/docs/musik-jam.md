@@ -144,6 +144,9 @@ Musikbibliothek noch leer, die Lieder kommen mit dem NAS-Umzug.
   Tonausgabe (`--ao=null`), mehrere Gäste gleichzeitig per Browser-Automatik:
   `scripts/testvm/couchdeck-jam-fixture.mjs setup|cleanup <ordner>` und
   `scripts/testvm/couchdeck-jam-check.cjs` (15 Schritte inkl. TV-Ansicht mit `dev/mock.js`).
+  Ohne StackPilot (test-ubuntu): `scripts/testvm/couchdeck-fixture-standalone.mjs` mit eigenem
+  Test-Jellyfin, ganze Containerrunde über `scripts/testvm/couchdeck-check-test-ubuntu.sh`
+  (siehe `deploy/truenas/README.md`).
 - J2: `scripts/testvm/couchdeck-jam-loop-check.sh` (Startschleife mit Attrappen für Bildschirm,
   cage und Couchdeck; 20 Fälle) und `scripts/testvm/couchdeck-jam-headless-check.cjs` (echtes
   Electron ohne Bild, echtes Jellyfin, mpv ohne Ton: Start über den Merker, Sichern beim Beenden,

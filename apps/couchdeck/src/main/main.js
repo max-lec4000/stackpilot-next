@@ -17,7 +17,15 @@ const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
 const { Remote } = require('./remote');
-const { JamHost } = require('./jam-host');
+const { JamHost, qrDataUri } = require('./jam-host');
+const { WebServer, OPEN_MODES } = require('./web-server');
+const { Devices } = require('./web-devices');
+const { WebHost } = require('./web-host');
+const { Inbox } = require('./web-inbox');
+const { Browse } = require('./web-browse');
+const { Watchlist } = require('./watchlist');
+const { Lidarr } = require('./lidarr');
+const webPdf = require('./web-pdf');
 const { JellyfinMusic } = require('./music-source');
 const { MusicMixes } = require('./music-mixes');
 const { Playback } = require('./playback');
@@ -29,12 +37,19 @@ const rueckblick = require('./rueckblick');
 const { lrclib } = require('./lyrics');
 
 // Navidrome-Cover in der Oberfläche: cdcover://nd/<Cover-ID>?s=300 (Zugangsdaten bleiben im Hauptprozess)
-require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'cdcover', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+// Geschicktes (Weboberfläche): cdsent://f/<id> Bild, cdsent://t/<id> Vorschau, cdsent://p/<id>/<seite>?w=<breite> PDF-Seite
+require('electron').protocol.registerSchemesAsPrivileged([
+  { scheme: 'cdcover', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: 'cdsent', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 
 const windowed = process.argv.includes('--windowed');
 // Ohne Bild (Fernseher aus): nur Musik-Jam, Fernsteuerung und Jellyfin – kein Fenster, kein Controller.
 // Startet die Startschleife (bash_profile) über /opt/couchdeck/couchdeck-headless.
 const headless = process.argv.includes('--headless-jam');
+// Weboberfläche (iPad/Handy/Laptop): wird weiter unten angelegt; send() meldet ihr Änderungen
+let webHost = null;
+const WEB_CHANNELS = new Set(['player-state', 'player-queue', 'volume', 'refresh']);
 // Wayland-Backend wird im Startskript per --ozone-platform=wayland gesetzt
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -56,6 +71,9 @@ const playback = new Playback({ video: player, music: musicPlayer, jf, settings:
 const bothPlayers = [player, musicPlayer];
 const pads = new Gamepads();
 const seerr = new Seerr(jf);
+const lidarr = new Lidarr({ log: (...a) => log(...a) });
+// Merkliste „Später am TV“ (Filme/Serien; YouTube hat „Später ansehen“ in youtube.js)
+const watchlist = new Watchlist({ file: path.join(config.DIR, 'merkliste.json'), onChange: () => send('later', null) });
 let win = null;
 // Musik über Navidrome: „Wer hört?“ – je Profil ein Navidrome-Nutzer (Herzen, Zähler, Mixe gehören ihm).
 // Ohne Navidrome-Profil läuft Musik wie bisher über Jellyfin.
@@ -132,6 +150,7 @@ let ytBlocked = null;
 
 function log(...a) { console.log('[couchdeck]', ...a); }
 function send(channel, payload) {
+  if (webHost && WEB_CHANNELS.has(channel)) webHost.touch(channel, payload);
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 function toast(text, kind = 'info') { send('toast', { text, kind }); }
@@ -465,7 +484,7 @@ jam.on('changed', () => {
   send('jam', jam.status());
   remote.poke();
   // Ohne Bild gibt es nur den Jam: ist er vorbei, beendet sich Couchdeck (die Startschleife wartet)
-  if (headless && !jam.active && !jam.frozen) { clearTimeout(headlessQuit); headlessQuit = setTimeout(() => { if (!jam.active) { log('Jam vorbei – Couchdeck ohne Bild beendet sich'); app.quit(); } }, 1500); }
+  if (headless && !jam.active && !jam.frozen && !webKeepsAlive()) { clearTimeout(headlessQuit); headlessQuit = setTimeout(() => { if (!jam.active) { log('Jam vorbei – Couchdeck ohne Bild beendet sich'); app.quit(); } }, 1500); }
 });
 let headlessQuit = null;
 jam.on('volume', (v) => publishVolume(v));
@@ -921,7 +940,165 @@ const handlers = {
     if (playback.active) await Promise.race([playback.stopAll(), new Promise((r) => setTimeout(r, 3000))]);
     setTimeout(() => app.quit(), 200);
   },
+  // Weboberfläche: Ein/Aus, Koppeln, Geräteliste (nur am Fernseher), Textfeld-Meldung des Renderers
+  'web:status': () => webStatus(),
+  'web:enable': async (on) => { config.update({ web: { enabled: on === true } }); await applyWeb(); return webStatus(); },
+  'web:pair-start': async () => {
+    if (!webServer.running) throw new Error('Die Weboberfläche ist aus.');
+    const p = devices.startPairing();
+    const urls = webServer.urls(p.token);
+    const link = urls.lan || urls.tailnet;
+    return { ...webStatus(), code: p.code, expires: p.expires, link, tailnetLink: urls.tailnet, qr: link ? await qrDataUri(link) : null };
+  },
+  'web:pair-cancel': () => { devices.cancelPairing(); return webStatus(); },
+  'web:open': (mode) => {
+    if (!Object.hasOwn(OPEN_MODES, mode)) throw new Error('Unbekannte Einstellung.');
+    config.update({ web: { open: mode } });
+    webServer.refreshRights();
+    log(`Weboberfläche: ohne Koppeln → ${mode}`);
+    return webStatus();
+  },
+  'web:qr': async () => { const u = webServer.urls(); const link = u?.lan || u?.tailnet; return link ? qrDataUri(link) : null; },
+  'web:remove': (id) => { if (typeof id !== 'string' || !devices.remove(id)) throw new Error('Gerät nicht gefunden.'); return webStatus(); },
+  'web:text-focus': (f) => { webHost.setTextFocus(f); },
+  'web:show-state': (s) => { webHost.setShow(s); },
+  // Geschickt: Liste, Löschen, Seite merken, QR-Code für Links/kurze Texte
+  'sent:list': () => inbox.list(),
+  'sent:remove': (id) => { if (!inbox.remove(id)) throw new Error('Nicht (mehr) vorhanden.'); return inbox.list(); },
+  'sent:page': ({ id, page } = {}) => inbox.setPage(id, page),
+  'sent:qr': async (id) => {
+    const it = inbox.get(id);
+    const text = it?.kind === 'link' ? it.url : it?.kind === 'text' && it.text.length <= 1000 ? it.text : null;
+    return text ? qrDataUri(text) : null;
+  },
+  // Merkliste „Später am TV“ (Zeile auf der Kino-Startseite, Knopf in den Details)
+  'later:list': () => browse.laterRaw(),
+  'later:has': (id) => watchlist.has(String(id)),
+  'later:toggle': ({ id, title } = {}) => watchlist.toggle({ id: String(id), title: String(title || ''), from: 'Fernseher' }),
+  // Auftrag vom iPad, während der Fernseher aus war („startet dann von selbst“)
+  'web:pending': () => browse.runPending(),
+  'seerr:imdb': async (imdbId) => {
+    if (!/^tt\d{5,10}$/.test(String(imdbId))) throw new Error('Ungültiger IMDb-Verweis.');
+    const r = await seerr.search('imdb:' + imdbId, 1);
+    return r.results.find((x) => x.mediaType === 'movie' || x.mediaType === 'tv') || null;
+  },
 };
+
+// ---------- Weboberfläche (docs/weboberflaeche.md) ----------
+
+const inbox = new Inbox({
+  dir: path.join(config.DIR, 'geschickt'),
+  pdf: { info: webPdf.pdfInfo, render: webPdf.renderPage },
+  thumb: (buf) => {
+    const img = require('electron').nativeImage.createFromBuffer(buf);
+    if (img.isEmpty()) return null;
+    const { width, height } = img.getSize();
+    return { data: img.resize({ width: Math.min(480, width), quality: 'good' }).toJPEG(80), width, height };
+  },
+  log: (...a) => log(...a),
+  onChange: (what, item) => { send('sent', { what, item: item || null }); webHost?.emit('state'); },
+});
+setInterval(() => { try { inbox.cleanup(); } catch (e) { log('Geschickt: ' + e.message); } }, 6 * 3600_000).unref();
+
+/** Geschicktes am Fernseher zeigen (nicht über einen laufenden Film; YouTube-Links spielen direkt). */
+function showSent(item, { explicit = false } = {}) {
+  if (headless || !win || win.isDestroyed()) return false;
+  const ytLink = item.kind === 'link' && item.link?.type === 'youtube';
+  if (player.active && !audioOnly() && !ytLink) return false;
+  send('sent-show', { item, explicit });
+  return true;
+}
+
+/** cdsent://… → Geschicktes für die Oberfläche (nur bekannte IDs, nur Bilder/PDF-Seiten). */
+async function sentResponse(url) {
+  const none = () => new Response(null, { status: 404 });
+  try {
+    const u = new URL(url);
+    const [id, page] = u.pathname.split('/').filter(Boolean);
+    const it = inbox.get(id);
+    if (!it) return none();
+    const typeOf = (f) => (f.endsWith('.png') ? 'image/png' : 'image/jpeg');
+    if (u.hostname === 't' && it.thumb) { const f = inbox.filePath(it, 'thumb'); return new Response(require('fs').readFileSync(f), { headers: { 'Content-Type': typeOf(f) } }); }
+    if (u.hostname === 'f' && it.kind === 'image') { const f = inbox.filePath(it); return new Response(require('fs').readFileSync(f), { headers: { 'Content-Type': typeOf(f) } }); }
+    if (u.hostname === 'p' && it.kind === 'pdf') {
+      const png = await inbox.pageImage(it.id, Number(page), Number(u.searchParams.get('w')));
+      if (png) return new Response(png, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=3600' } });
+    }
+  } catch (e) { log('Geschickt: ' + e.message); }
+  return none();
+}
+
+const devices = new Devices({
+  file: path.join(config.DIR, 'web-devices.json'),
+  onChange: (what, d) => {
+    if (what === 'paired') toast(`„${d.name}“ ist gekoppelt`);
+    if (what === 'removed') webServer?.kick(d.id);
+    send('web', webStatus());
+  },
+});
+webHost = new WebHost({
+  playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, headless,
+  jfItem: (id) => jf.item(id),
+  coverNd: (id, size) => (profiles.enabled ? ndMusic.cover(id, size) : null),
+  coverJf: (id, size) => music.cover(id, size),
+  input: (action) => { pads.emit('action', action); pads.emit('action-up', action); },
+  sendText: (t) => send('web-text', t),
+  notify: (text) => { toast(text); if (player.active && !audioOnly()) player.osd(text, 2500); },
+  inbox,
+  show: (item, opts) => showSent(item, opts),
+  watchlist, yt,
+  ytTitle: async (id) => {
+    // nur Titel/Kanal über die öffentliche oEmbed-Schnittstelle (kein yt-dlp, keine Anmeldung)
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return { title: String(d.title || '').slice(0, 200), channel: String(d.author_name || '').slice(0, 120) };
+  },
+});
+const browse = new Browse({
+  jf, yt, seerr, lidarr, watchlist, handlers,
+  music: () => (profiles.enabled ? { source: ndMusic, kind: 'nd' } : { source: music, kind: 'jf' }),
+  screen: () => !headless && !!win && !win.isDestroyed(),
+  openOnTv: (payload) => { send('web-open', payload); return null; },
+  pendingFile: path.join(config.DIR, 'web-auftrag.json'),
+  allow: (ref) => webHost.allow(ref),
+  notify: (text) => toast(text),
+});
+webHost.d.browse = browse;
+const webServer = new WebServer({ devices, host: webHost, log: (...a) => log(...a), openMode: () => config.get().web?.open || 'all' });
+
+function webStatus() {
+  const w = config.get().web || {};
+  return {
+    enabled: !!w.enabled, running: webServer.running, port: webServer.port || w.port || 8766, open: Object.hasOwn(OPEN_MODES, w.open) ? w.open : 'all',
+    urls: webServer.urls(), devices: devices.list(), pairing: devices.pairingOpen(),
+  };
+}
+
+/** Ohne Bild weiterlaufen, solange die Weboberfläche an ist (Merker für die Startschleife in bash_profile). */
+const WEB_ON_FLAG = path.join(config.DIR, 'web-on');
+function webKeepsAlive() { return !!config.get().web?.enabled; }
+
+/** Weboberfläche passend zur Einstellung starten oder beenden. */
+async function applyWeb() {
+  const w = config.get().web || {};
+  try {
+    if (w.enabled) require('fs').writeFileSync(WEB_ON_FLAG, new Date().toISOString() + '\n', { mode: 0o600 });
+    else require('fs').rmSync(WEB_ON_FLAG, { force: true });
+  } catch (e) { log('Weboberfläche: Merker: ' + e.message); }
+  if (w.enabled && !webServer.running) {
+    try { const port = await webServer.start(w.port || 8766); log(`Weboberfläche: bereit auf Port ${port}`); } catch (e) {
+      log('Weboberfläche: ' + e.message);
+      toast('Weboberfläche konnte nicht starten: ' + (e.code === 'EADDRINUSE' ? `Port ${w.port || 8766} ist belegt` : e.message), 'error');
+    }
+  } else if (!w.enabled && webServer.running) {
+    devices.cancelPairing();
+    await webServer.stop();
+    log('Weboberfläche: aus');
+    if (headless && !jam.active) { log('Weboberfläche aus – Couchdeck ohne Bild beendet sich'); setTimeout(() => app.quit(), 500); }
+  }
+  send('web', webStatus());
+}
 
 for (const [ch, fn] of Object.entries(handlers)) {
   ipcMain.handle(ch, async (_e, arg) => {
@@ -1233,6 +1410,7 @@ const remote = new Remote({
 
 app.whenReady().then(async () => {
   require('electron').protocol.handle('cdcover', (req) => coverResponse(req.url));
+  require('electron').protocol.handle('cdsent', (req) => sentResponse(req.url));
   if (!headless) createWindow();
   else log('Ohne Bild gestartet (nur Musik-Jam)');
   // StackPilot-Steuerordner vorhanden und beschreibbar? Dann Zustand melden und Befehle annehmen.
@@ -1240,6 +1418,7 @@ app.whenReady().then(async () => {
     try { require('fs').accessSync(config.CONTROL_DIR, require('fs').constants.W_OK); remote.start(); log('StackPilot-Fernsteuerung aktiv'); } catch { /* ohne StackPilot */ }
   }
   if (!headless) pads.start();
+  applyWeb().catch((e) => log('Weboberfläche: ' + e.message));
   if (jf.loggedIn) jf.connectSocket();
   // Streamen vom Handy (YouTube-App → „Couchdeck“), nur mit Bildschirm und nicht im Entwicklungsmodus
   if (!headless && !windowed) cast.start().catch((e) => log('Cast: ' + e.message));
@@ -1249,7 +1428,8 @@ app.whenReady().then(async () => {
     await jam.restore().catch((e) => log('Jam-Wiederherstellung: ' + e.message));
     if (takeJamStartFlag() && !jam.active) await jam.start().catch((e) => log('Jam-Start: ' + e.message));
   }
-  if (headless && !jam.active) { log('Kein Jam aktiv – Couchdeck ohne Bild beendet sich'); app.quit(); return; }
+  if (headless && !jam.active && !webKeepsAlive()) { log('Kein Jam aktiv – Couchdeck ohne Bild beendet sich'); app.quit(); return; }
+  if (headless && !jam.active) log('Ohne Bild für die Weboberfläche');
   // Im Fenster-/Entwicklungsmodus den Standard-Audioausgang des Rechners nicht anfassen
   if (!windowed) {
     // Läuft ein Jam weiter, bleibt seine Lautstärke (keine Startlautstärke)

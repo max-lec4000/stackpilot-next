@@ -39,6 +39,7 @@ services:
     environment:
       COUCHDECK_JELLYFIN_URL: http://127.0.0.1:<JELLYFIN_PORT>
       COUCHDECK_SEERR_URL: http://127.0.0.1:<SEERR_PORT>
+      COUCHDECK_LIDARR_URL: http://127.0.0.1:<LIDARR_PORT>
       COUCHDECK_MEDIA_DIRS: /media/Movies:/media/Shows:/media/Music
       # Musik über Navidrome (Profile „Wer hört?“, Mixe, Rückblick); ohne diese Zeile Musik über Jellyfin
       COUCHDECK_NAVIDROME_URL: http://127.0.0.1:<NAVIDROME_PORT>

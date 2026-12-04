@@ -1,7 +1,10 @@
 // Couchdeck als TrueNAS-App (Container) in der Test-VM prüfen – ohne StackPilot-Übergabe, ohne Ton.
 //   sudo docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:cdtest .
-//   node scripts/testvm/couchdeck-jam-fixture.mjs setup <lauf>        (Testmusik + config.json)
+//   node scripts/testvm/couchdeck-jam-fixture.mjs setup <lauf>        (sp-test: Testmusik + config.json)
+//   node scripts/testvm/couchdeck-fixture-standalone.mjs setup <lauf> (test-ubuntu: eigenes Test-Jellyfin)
 //   node scripts/testvm/couchdeck-container-check.cjs <lauf> [abbild] [--ohne-entdecken]
+// Ganze Runde auf test-ubuntu vom Laptop aus: scripts/testvm/couchdeck-check-test-ubuntu.sh
+// CD_JELLYFIN_CONTAINER: Jellyfin-Container, dessen Abbild das ffmpeg für die Navidrome-Testmusik liefert.
 // Prüft: Rechte (568, keine Capabilities), Oberfläche in cage auf der virtuellen GPU der VM,
 // Menü ohne Server-Ein/Aus und Bluetooth, Jam ohne Bild, Jam übersteht „App-Update“ (docker stop/start),
 // Start ohne Übergabeordner, Musik über Navidrome (eigenes Test-Navidrome mit 6 Titeln).
@@ -13,8 +16,9 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const http = require('node:http');
 
-assert.equal(os.hostname(), 'sp-test', 'Nur in der Test-VM');
+assert.ok(['sp-test', 'test-ubuntu'].includes(os.hostname()), 'Nur in einer Test-VM (sp-test, test-ubuntu)');
 const run = process.argv[2];
 const IMAGE = process.argv[3] || 'couchdeck:cdtest';
 const cfgFile = path.join(run || '', 'config.json');
@@ -28,6 +32,24 @@ const sudo = (...a) => execFileSync('sudo', a, { encoding: 'utf8', stdio: ['igno
 const docker = (...a) => sudo('docker', ...a);
 const dexec = (cmd) => docker('exec', '-u', '568', NAME, 'bash', '-c', cmd);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Kleine, gültige PDF mit n Seiten (für Poppler im Abbild). */
+function makePdf(n = 2) {
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>'];
+  objs.push(`<< /Type /Pages /Kids [${Array.from({ length: n }, (_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${n} >>`);
+  for (let i = 0; i < n; i++) {
+    const s = `BT /F1 64 Tf 72 700 Td (Seite ${i + 1}) Tj ET 0.4 0.3 0.9 rg 72 120 451 420 re f`;
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${4 + i * 2} 0 R /Resources << /Font << /F1 ${3 + n * 2} 0 R >> >> >>`);
+    objs.push(`<< /Length ${s.length} >>\nstream\n${s}\nendstream`);
+  }
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let out = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(Buffer.byteLength(out)); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
 async function until(fn, ms, what) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* weiter */ } await sleep(400); }
@@ -35,7 +57,10 @@ async function until(fn, ms, what) {
 }
 const results = [];
 async function step(name, fn) {
-  try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', e.message); }
+  try { await fn(); results.push(true); console.log('✓', name); } catch (e) {
+    results.push(false); console.log('✗', name, '–', e.message);
+    if (results.filter((x) => !x).length === 1) logTail(40, true); // beim ersten Fehler: was sagt Couchdeck?
+  }
 }
 // Test-Navidrome (nur 127.0.0.1, Testdaten, wird am Ende entfernt)
 const ND = 'cd-container-nd'; const ND_PORT = 14546; const ND_BASE = `http://127.0.0.1:${ND_PORT}`;
@@ -43,7 +68,7 @@ const ND_IMAGE = 'deluan/navidrome:0.65.0';
 const hasNdImage = (() => { try { docker('image', 'inspect', ND_IMAGE); return true; } catch { return false; } })();
 async function startNavidrome() {
   const dir = path.join(T, 'nd'); fs.mkdirSync(path.join(dir, 'music', 'Playlists'), { recursive: true }); fs.mkdirSync(path.join(dir, 'data'));
-  const ff = docker('inspect', '-f', '{{.Config.Image}}', 'stackpilot-jellyfin-1').trim();
+  const ff = docker('inspect', '-f', '{{.Config.Image}}', process.env.CD_JELLYFIN_CONTAINER || 'stackpilot-jellyfin-1').trim();
   const gen = 'for a in 1 2; do for t in 1 2 3; do d="/m/ND Band $a/ND Album $a"; mkdir -p "$d"; ' +
     '/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((300+a*50+t*20)):duration=40" ' +
     '-metadata title="ND Lied $a.$t" -metadata artist="ND Band $a" -metadata album="ND Album $a" -metadata genre=Rock ' +
@@ -64,6 +89,12 @@ async function startNavidrome() {
 const data = path.join(T, 'data'); const link = path.join(T, 'link'); const ctl = path.join(link, 'control');
 const rd = (p) => sudo('cat', p);
 const appLog = () => { try { return rd(path.join(data, 'session.log')); } catch { return ''; } };
+/** Bei Fehlern: Ende des Couchdeck-Protokolls (ohne Zeilen mit Schlüsseln/Tokens). */
+function logTail(n = 40, quiet = false) {
+  const noise = /mod\.rt|module-rt|jackdbus|libcamera|wp-device|dbus\/bus\.cc|rtkit/;
+  const lines = appLog().split('\n').filter((l) => !/token|api_key|password|passwort|cookie/i.test(l) && !(quiet && noise.test(l))).slice(-n);
+  console.log('---- session.log (Ende) ----\n' + lines.join('\n') + '\n----');
+}
 const status = () => JSON.parse(rd(path.join(ctl, 'status.json')));
 
 function start({ display, withLink, flags = '' }) {
@@ -74,8 +105,15 @@ function start({ display, withLink, flags = '' }) {
     '-v', `${data}:/data`, '-v', '/run/udev:/run/udev:ro', '-e', 'COUCHDECK_MEDIA_DIRS=/media/Music',
     '-v', `${T}:/media/Music:ro`];
   args.push('-v', '/dev/input:/dev/input', '--device-cgroup-rule', 'c 13:* rmw');
-  if (display) args.push('--device', '/dev/dri:/dev/dri');
-  else args.push('--tmpfs', '/sys/class/drm:ro');   // kein Bildschirm (Fernseher aus)
+  if (display) {
+    args.push('--device', '/dev/dri:/dev/dri');
+    // Test-VM ohne 3D-Treiber (nur simpledrm, kein renderD128): wlroots sonst „Software rendering detected“
+    // bzw. „Failed to commit output“ (simpledrm kann nur Dumb-Buffer) → Pixman-Renderer.
+    // Nur in dieser Prüfung, das Abbild selbst bleibt unverändert.
+    if (!fs.existsSync('/dev/dri/renderD128')) {
+      args.push('-e', 'WLR_RENDERER_ALLOW_SOFTWARE=1', '-e', 'WLR_RENDERER=pixman', '-e', 'WLR_DRM_NO_ATOMIC=0');
+    }
+  } else args.push('--tmpfs', '/sys/class/drm:ro');   // kein Bildschirm (Fernseher aus)
   if (withLink) args.push('-v', `${link}:/var/lib/couchdeck`);
   if (flags) args.push('-e', `COUCHDECK_ELECTRON_FLAGS=${flags}`);
   if (hasNdImage) args.push('-e', `COUCHDECK_NAVIDROME_URL=${ND_BASE}`);
@@ -333,7 +371,12 @@ async function screenshot(port, file) {
     await evaluate(9333, `(async () => { [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Liedtext/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(500)} return true; })()`);
     await evaluate(9333, `(async () => { S.stack.at(-1).onAction('north'); ${pause(800)} return true; })()`);
     await screenshot(9333, path.join(SHOTS, 'np-gross.png'));
-    await evaluate(9333, `(async () => { [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(800)} return true; })()`);
+    // Testtitel sind nur 8 s lang: erst auf einen frischen Titel warten, damit kein Titelwechsel das Fenster schließt
+    const mehr = await evaluate(9333, `(async () => {
+      for (let i = 0; i < 60 && !(S.player?.duration && S.player.pos < 2); i++) ${pause(150)}
+      [...document.querySelectorAll('.now-playing:not([hidden]) .np-tool')].find((b) => /Mehr/.test(b.textContent)).dispatchEvent(new CustomEvent('cdselect')); ${pause(800)}
+      return document.querySelectorAll('#overlay:not([hidden]) .np-more .setting').length; })()`, 20000);
+    assert.ok(mehr > 0, 'Mehr-Fenster offen');
     await screenshot(9333, path.join(SHOTS, 'np-mehr.png'));
     await evaluate(9333, `(async () => { closeOverlay(); S.stack.at(-1).onAction('north'); pop(); await cd.call('player:repeat', 'off'); await cd.call('player:control', 'stop'); return true; })()`);
   });
@@ -556,6 +599,307 @@ async function screenshot(port, file) {
     assert.doesNotMatch(appLog(), /geheim123/, 'Passwort nicht im Protokoll');
     assert.equal(sudo('stat', '-c', '%a', path.join(data, '.config', 'couchdeck', 'config.json')).trim(), '600', 'Konfiguration (mit Passwörtern) nur für den Besitzer');
   }
+  await step('Weboberfläche: einschalten, koppeln, Fernbedienung bewegt den Fokus, Text ins Suchfeld, Läuft gerade live, Gerät entfernen, aus', async () => {
+    const pause = (ms) => sleep(ms);
+    const st = await evaluate(9333, "cd.call('web:enable', true)");
+    assert.equal(st.running, true, 'Webdienst läuft');
+    const base = `http://127.0.0.1:${st.port}`;
+    const flag = path.join(data, '.config', 'couchdeck', 'web-on');
+    assert.equal(sudo('sh', '-c', `test -f ${flag} && echo ja || echo nein`).trim(), 'ja', 'Merker für „ohne Bild“');
+    const page = await fetch(base + '/');
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-security-policy') || '', /script-src 'self'/);
+    assert.match(await page.text(), /Mit Couchdeck koppeln/);
+    // Einstellung „ohne Koppeln“: Nur Schicken → Fernbedienung gesperrt; Standard „Alles“
+    await evaluate(9333, "cd.call('web:open', 'send').then(() => true)");
+    assert.equal((await fetch(base + '/api/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"up"}' })).status, 403, 'ohne Koppeln keine Fernbedienung');
+    await evaluate(9333, "cd.call('web:open', 'all').then(() => true)");
+    assert.deepEqual((await (await fetch(base + '/api/me')).json()).rights, ['remote', 'player', 'send', 'manage', 'status', 'browse', 'music']);
+
+    // TV-Dialog: Koppeln zeigt QR-Code und Code
+    const dlg = await evaluate(9333, `(async () => {
+      openWebDialog(); await new Promise((r) => setTimeout(r, 800));
+      const pairBtn = [...document.querySelectorAll('#overlay .focusable')].find((n) => n.dataset.key === 'pair');
+      pairBtn.dispatchEvent(new CustomEvent('cdselect')); await new Promise((r) => setTimeout(r, 1200));
+      const o = document.querySelector('#overlay');
+      return { text: o.innerText, qr: !!o.querySelector('img.jam-code')?.src?.startsWith('data:image/png'), code: o.querySelector('.web-code')?.textContent || '' };
+    })()`);
+    assert.match(dlg.text, /Weboberfläche/);
+    assert.equal(dlg.qr, true, 'QR-Code am TV');
+    const code = dlg.code.replace(/\s/g, '');
+    assert.match(code, /^\d{6}$/);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'web-koppeln-tv.png'));
+
+    const post = async (p, body, cookie) => {
+      const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+      return { status: r.status, body: await r.json().catch(() => null), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+    };
+    assert.equal((await post('/api/pair', { code: code === '000000' ? '000001' : '000000', name: 'falsch' })).status, 403);
+    const paired = await post('/api/pair', { code, name: 'Test-iPad' });
+    assert.equal(paired.status, 200, JSON.stringify(paired.body));
+    const cookie = paired.cookie;
+    const get = async (p) => { const r = await fetch(base + p, { headers: { Cookie: cookie } }); return { status: r.status, body: await r.json().catch(() => null) }; };
+    assert.equal((await get('/api/me')).body.name, 'Test-iPad');
+    const after = await evaluate(9333, `(async () => { await new Promise((r) => setTimeout(r, 600)); return { overlay: document.querySelector('#overlay').innerText, devices: (await cd.call('web:status')).devices.map((d) => d.name) }; })()`);
+    assert.deepEqual(after.devices, ['Test-iPad']);
+    assert.match(after.overlay, /Test-iPad/, 'Dialog zeigt das neue Gerät');
+    await evaluate(9333, 'closeOverlay(), true');
+
+    // Fernbedienung: Fokus bewegt sich auf der Startseite (vorher alles stoppen – ein gehaltenes Video
+    // bekäme die Tasten wie beim Controller über seine Bedienleiste)
+    await evaluate(9333, `(async () => { for (const target of ['video', 'music']) await cd.call('player:control', { cmd: 'stop', target }).catch(() => {}); return true; })()`);
+    await until(() => evaluate(9333, '!S.player?.active && "ok"'), 8000, 'nichts läuft');
+    // Ruhige Seite (Einstellungen) statt Startseite: die lädt nach dem Stoppen neu und setzt den Fokus zurück.
+    // Bildschirmschoner beenden – er würde die erste Taste schlucken (wie beim Controller).
+    await evaluate(9333, `(() => { window.__webInputs = []; if (!window.__webSpy) { window.__webSpy = true; cd.on('input', (a) => window.__webInputs.push(a)); }
+      noteActivity(); closeOverlay(); replaceRoot(homeScreen()); push(settingsScreen()); return true; })()`);
+    await pause(1500);
+    const where = () => evaluate(9333, '(() => { const r = focused?.getBoundingClientRect(); return r ? Math.round(r.left) + ":" + Math.round(r.top) + " " + (focused.textContent || "").slice(0, 30) : null; })()');
+    const f0 = await where();
+    assert.equal((await post('/api/input', { action: 'down' }, cookie)).status, 200);
+    await pause(600);
+    const f1 = await where();
+    const seen = await evaluate(9333, 'JSON.stringify(window.__webInputs)');
+    assert.notEqual(f1, f0, `Fokus bewegt (${f0} → ${f1}; am TV angekommen: ${seen})`);
+    await evaluate(9333, 'pop(), true');
+    assert.equal((await post('/api/input', { action: 'sys:power' }, cookie)).status, 400, 'nur Controller-Tasten');
+
+    // Tippen statt Bildschirmtastatur: Suche öffnen, Text vom „iPad“
+    await evaluate(9333, 'push(searchScreen()), true');
+    await until(async () => (await get('/api/state')).body.state.text.open, 5000, 'Textfeld gemeldet');
+    assert.equal((await post('/api/text', { value: 'Ton', submit: false }, cookie)).status, 200);
+    const typed = await until(() => evaluate(9333, "activeKeyboard()?.cdKeyboard.value() === 'Ton' && 'ok'"), 4000, 'Text am TV');
+    assert.equal(typed, 'ok');
+    await post('/api/input', { action: 'back' }, cookie);
+    await until(async () => !(await get('/api/state')).body.state.text.open, 5000, 'Textfeld zu');
+    assert.equal((await post('/api/text', { value: 'x' }, cookie)).status, 409, 'ohne Textfeld kein Text');
+
+    // Läuft gerade: Musik starten, Zustand über die Live-Verbindung, Cover und Warteschlange
+    await evaluate(9333, `(async () => { const a = await cd.call('jf:items', { recursive: true, includeItemTypes: 'MusicAlbum', limit: 1 }); await cd.call('music:play', { albumId: a.Items[0].Id }); return true; })()`);
+    const now = await until(async () => { const s = (await get('/api/state')).body.state; return s.now?.music && s.now.duration > 0 && s.now; }, 20000, 'Musik im Zustand');
+    assert.ok(now.title);
+    if (now.cover) assert.equal((await fetch(`${base}/cover?ref=${encodeURIComponent(now.cover)}&s=200`, { headers: { Cookie: cookie } })).status, 200, 'Cover über Couchdeck');
+    const q = await post('/api/cmd', { name: 'queue' }, cookie);
+    assert.equal(q.status, 200);
+    assert.ok(q.body.data.items.length >= 2, 'Warteschlange');
+    assert.doesNotMatch(JSON.stringify(q.body), /api_key|Token=|password|ImageTags/i, 'keine Zugangsdaten/Rohdaten');
+    const ev = await fetch(base + '/api/events', { headers: { Cookie: cookie } });
+    const reader = ev.body.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.match(first, /event: state/);
+    reader.cancel().catch(() => {});
+    assert.equal((await post('/api/cmd', { name: 'control', arg: { cmd: 'toggle' } }, cookie)).status, 200);
+    await until(async () => (await get('/api/state')).body.state.now?.paused, 5000, 'Pause übers iPad');
+    assert.equal((await post('/api/cmd', { name: 'volume', arg: 30 }, cookie)).status, 200);
+    assert.equal((await post('/api/cmd', { name: 'sys:power', arg: 'reboot' }, cookie)).status, 400, 'nur freigegebene Befehle');
+    const stat = await post('/api/cmd', { name: 'status' }, cookie);
+    assert.equal(stat.status, 200);
+    assert.ok(Array.isArray(stat.body.data.services));
+    await post('/api/cmd', { name: 'control', arg: { cmd: 'stop' } }, cookie);
+
+    // Gerät am TV entfernen → Zugriff weg; Weboberfläche aus → Merker weg
+    const id = (await evaluate(9333, "cd.call('web:status')")).devices[0].id;
+    await evaluate(9333, `cd.call('web:remove', '${id}').then(() => true)`);
+    assert.equal((await get('/api/me')).body.paired, false, 'Cookie gilt nicht mehr');
+    const off = await evaluate(9333, "cd.call('web:enable', false)");
+    assert.equal(off.running, false);
+    assert.equal(sudo('sh', '-c', `test -f ${flag} && echo ja || echo nein`).trim(), 'nein');
+    await assert.rejects(fetch(base + '/'), 'Port zu');
+    assert.doesNotMatch(appLog(), new RegExp(cookie.split('=')[1]), 'Geräteschlüssel nicht im Protokoll');
+    assert.equal(sudo('stat', '-c', '%a', path.join(data, '.config', 'couchdeck', 'web-devices.json')).trim(), '600');
+  });
+  await evaluate(9333, "cd.call('web:open', 'all').then(() => cd.call('web:enable', false)).then(() => true)").catch(() => {}); // auch nach einem Fehler: aus
+  await step('Schicken und Zeigen: PDF blättern/zoomen, Foto mit Vorschau, Link mit QR, Liste „Geschickt“, Rechte-Stufen, Dateirechte', async () => {
+    const st = await evaluate(9333, "cd.call('web:enable', true)");
+    assert.equal(st.open, 'all', 'Standard: ohne Koppeln alles');
+    const base = `http://127.0.0.1:${st.port}`;
+    await evaluate(9333, `(async () => { for (const target of ['video', 'music']) await cd.call('player:control', { cmd: 'stop', target }).catch(() => {});
+      noteActivity(); closeOverlay(); replaceRoot(homeScreen()); return true; })()`);
+    await until(() => evaluate(9333, '!S.player?.active && "ok"'), 8000, 'nichts läuft');
+    const UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const send = async (buf, type, name, show = true) => {
+      const r = await fetch(base + '/api/send', { method: 'POST', headers: { 'Content-Type': type, 'X-Name': encodeURIComponent(name), 'X-Show': show ? '1' : '0', 'User-Agent': UA }, body: buf });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    const post = async (p, body) => (await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(body) })).status;
+    const state = async () => (await (await fetch(base + '/api/state')).json()).state;
+    const me = await (await fetch(base + '/api/me')).json();
+    assert.deepEqual([me.paired, me.rights], [false, ['remote', 'player', 'send', 'manage', 'status', 'browse', 'music']]);
+
+    // PDF: gleich am TV, Seite als Bild aus Couchdeck (Poppler), blättern, zoomen, Seite gemerkt
+    const pdf = await send(makePdf(3), 'application/pdf', 'Brief.pdf');
+    assert.equal(pdf.status, 200, JSON.stringify(pdf.body));
+    assert.deepEqual([pdf.body.shown, pdf.body.item.kind, pdf.body.item.pages, pdf.body.item.thumb], [true, 'pdf', 3, true]);
+    await until(async () => { const s = (await state()).show; return s.open && s.kind === 'pdf' && s.page === 1 && 'ok'; }, 8000, 'PDF am TV');
+    await until(() => evaluate(9333, "(() => { const i = document.querySelector('.show-img'); return i && i.complete && i.naturalWidth > 300 && i.dataset.src.includes('/1?w=') && 'ok'; })()"), 20000, 'Seite 1 gerendert');
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w3-pdf-tv.png'));
+    assert.equal(await post('/api/input', { action: 'rb' }), 200);
+    await until(async () => (await state()).show.page === 2 && 'ok', 5000, 'Seite 2');
+    await until(() => evaluate(9333, "(() => { const i = document.querySelector('.show-img'); return i.complete && i.dataset.src.includes('/2?w=') && i.naturalWidth > 300 && 'ok'; })()"), 20000, 'Seite 2 gerendert');
+    assert.equal(await post('/api/input', { action: 'rt' }), 200);
+    await until(async () => (await state()).show.zoom > 1 && 'ok', 5000, 'Zoom');
+    assert.equal(await post('/api/input', { action: 'back' }), 200);
+    await until(async () => !(await state()).show.open && 'ok', 5000, 'Zeigen zu');
+    await until(async () => (await (await fetch(base + '/api/sent')).json()).items[0].page === 2 && 'ok', 5000, 'Seite gemerkt');
+    assert.equal((await fetch(`${base}/sent/${pdf.body.item.id}/thumb`)).headers.get('content-type'), 'image/png', 'PDF-Vorschau');
+
+    // Foto (JPEG aus dem Renderer): Größe erkannt, Vorschau, am TV
+    const b64 = await evaluate(9333, `(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 1000; const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 1600, 1000); gr.addColorStop(0, '#3b2f8f'); gr.addColorStop(1, '#e8a25a'); g.fillStyle = gr; g.fillRect(0, 0, 1600, 1000);
+      g.fillStyle = '#fff'; g.font = 'bold 120px sans-serif'; g.fillText('Testfoto', 520, 540); return c.toDataURL('image/jpeg', 0.85).split(',')[1]; })()`);
+    const foto = await send(Buffer.from(b64, 'base64'), 'image/jpeg', 'Urlaub.jpg');
+    assert.equal(foto.status, 200, JSON.stringify(foto.body));
+    assert.deepEqual([foto.body.item.kind, foto.body.item.width, foto.body.item.height, foto.body.shown], ['image', 1600, 1000, true]);
+    await until(() => evaluate(9333, "document.querySelector('.show-img')?.naturalWidth === 1600 && 'ok'"), 8000, 'Foto am TV');
+    const th = await fetch(`${base}/sent/${foto.body.item.id}/thumb`);
+    assert.deepEqual([th.status, th.headers.get('content-type')], [200, 'image/jpeg']);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w3-foto-tv.png'));
+
+    // Link: groß mit QR-Code; HEIC abgelehnt
+    const link = await send(Buffer.from('https://example.org/rezept'), 'text/plain;charset=utf-8', '');
+    assert.equal(link.body.item.kind, 'link');
+    await until(() => evaluate(9333, "document.querySelector('.show-link .show-qr')?.src?.startsWith('data:image/png') && 'ok'"), 8000, 'QR am TV');
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w3-link-tv.png'));
+    const heic = await send(Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic'), Buffer.alloc(64)]), 'image/heic', 'IMG.HEIC');
+    assert.deepEqual([heic.status, heic.body.code], [415, 'heic']);
+
+    // Liste „Geschickt“ am TV, Löschen vom iPad aktualisiert sie
+    assert.equal(await post('/api/input', { action: 'back' }), 200);
+    await until(async () => !(await state()).show.open && 'ok', 5000, 'Link zu');
+    const titles = await evaluate(9333, `(async () => { push(sentScreen()); await new Promise((r) => setTimeout(r, 1200)); return [...document.querySelectorAll('.sent-card .title')].map((n) => n.textContent); })()`);
+    assert.deepEqual(titles, ['example.org', 'Urlaub.jpg', 'Brief.pdf']);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w3-geschickt-tv.png'));
+    assert.equal(await post('/api/cmd', { name: 'sent-remove', arg: link.body.item.id }), 200);
+    await until(() => evaluate(9333, "document.querySelectorAll('.sent-card').length === 2 && 'ok'"), 5000, 'Liste aktualisiert');
+
+    // Dateien: Ordner 700, Dateien 600, zufällige Namen
+    const dir = path.join(data, '.config', 'couchdeck', 'geschickt');
+    assert.equal(sudo('stat', '-c', '%a', dir).trim(), '700');
+    const files = sudo('sh', '-c', `cd ${dir} && stat -c '%a %n' *`).trim().split('\n');
+    assert.ok(files.length >= 5 && files.every((l) => /^600 ([0-9a-f]{16}(\.t)?\.(pdf|jpg|png)|index\.json)$/.test(l)), files.join(' | '));
+
+    // Stufe „Nur Schicken“: Fernbedienung und Steuerung gesperrt, Schicken geht
+    await evaluate(9333, "cd.call('web:open', 'send').then(() => true)");
+    assert.equal(await post('/api/input', { action: 'down' }), 403);
+    assert.equal(await post('/api/cmd', { name: 'control', arg: { cmd: 'toggle' } }), 403);
+    assert.equal((await send(Buffer.from('Nur Schicken geht'), 'text/plain;charset=utf-8', '', false)).status, 200);
+    await evaluate(9333, "cd.call('web:open', 'all').then(() => true)");
+    await evaluate(9333, 'pop(), true');
+    assert.equal((await evaluate(9333, "cd.call('web:enable', false)")).running, false);
+  });
+  await evaluate(9333, "cd.call('web:open', 'all').then(() => cd.call('web:enable', false)).then(() => true)").catch(() => {});
+  await step('Stöbern: Suche (Mediathek, Musik), Details, Merkliste am TV, Am TV öffnen, Musik spielen, Album wünschen (Lidarr), Merken per Kurzbefehl, Rechte', async () => {
+    // Nachgebautes Lidarr (nur 127.0.0.1, nur in dieser Prüfung): Suche, Anlegen, Stand
+    const MB = '9e1b2b7c-1111-4222-8333-444455556666';
+    const lid = { calls: [], added: false };
+    const lalbum = { foreignAlbumId: MB, title: 'Testalbum', releaseDate: '2020-01-01T00:00:00Z', albumType: 'Album', images: [], artist: { foreignArtistId: '1a2b3c4d-1111-4222-8333-444455556666', artistName: 'Testkünstler' } };
+    const srv = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => { b += c; });
+      req.on('end', () => {
+        const u = new URL(req.url, 'http://x');
+        const j = (d, s = 200) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+        lid.calls.push({ m: req.method, p: u.pathname, key: req.headers['x-api-key'], body: b ? JSON.parse(b) : null });
+        if (req.headers['x-api-key'] !== 'test-schluessel') return j({ message: 'nein' }, 401);
+        const p = u.pathname.replace('/api/v1', '');
+        if (p === '/album/lookup') return j([lalbum]);
+        if (p === '/album' && req.method === 'GET') return j(lid.added ? [{ ...lalbum, id: 7, monitored: true, statistics: { totalTrackCount: 10, trackFileCount: 0 } }] : []);
+        if (p === '/album' && req.method === 'POST') { lid.added = true; return j({ ...lalbum, id: 7 }, 201); }
+        if (p === '/artist') return j([]);
+        if (p === '/qualityprofile') return j([{ id: 1, name: 'Lossless' }]);
+        if (p === '/metadataprofile') return j([{ id: 1, name: 'None' }, { id: 2, name: 'Standard' }]);
+        if (p === '/rootfolder') return j([{ id: 1, path: '/music' }]);
+        if (p === '/queue') return j({ records: [] });
+        return j({ message: 'unbekannt' }, 404);
+      });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const cfgDir = path.join(data, '.config', 'couchdeck');
+    const lidFile = path.join(cfgDir, 'lidarr.json');
+    fs.writeFileSync(path.join(T, 'lidarr.json'), JSON.stringify({ url: `http://127.0.0.1:${srv.address().port}`, apiKey: 'test-schluessel' }));
+    sudo('install', '-o', '568', '-g', '568', '-m', '600', path.join(T, 'lidarr.json'), lidFile);
+    try {
+      const st = await evaluate(9333, "cd.call('web:enable', true)");
+      const base = `http://127.0.0.1:${st.port}`;
+      await evaluate(9333, `(async () => { for (const target of ['video', 'music']) await cd.call('player:control', { cmd: 'stop', target }).catch(() => {});
+        noteActivity(); closeOverlay(); if (S.section !== 'kino') switchSection('kino'); replaceRoot(homeScreen()); return true; })()`);
+      await until(() => evaluate(9333, '!S.player?.active && "ok"'), 8000, 'nichts läuft');
+      const UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+      const call = async (name, arg) => {
+        const r = await fetch(base + '/api/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(arg === undefined ? { name } : { name, arg }) });
+        const j = await r.json();
+        return { status: r.status, ok: j.ok, data: j.data, error: j.error };
+      };
+      const cmd = async (name, arg) => { const r = await call(name, arg); assert.ok(r.ok, `${name}: ${r.error}`); return r.data; };
+      const state = async () => (await (await fetch(base + '/api/state')).json()).state;
+      const me = await (await fetch(base + '/api/me')).json();
+      assert.ok(me.rights.includes('browse') && me.rights.includes('music'), me.rights.join());
+
+      const home = await cmd('browse-home');
+      assert.deepEqual([home.lidarr, home.seerr], [true, false], 'Lidarr verbunden, Seerr nicht');
+      const s = await cmd('browse-search', { q: 'Couchdeck Testfilm', scope: 'all' });
+      const film = (s.video || []).find((x) => x.kind === 'movie');
+      assert.ok(film, 'Testfilm gefunden: ' + JSON.stringify(s).slice(0, 300));
+      if (film.image) assert.match((await fetch(`${base}/cover?ref=${encodeURIComponent(film.image)}&s=300`)).headers.get('content-type') || '', /^image\//);
+      // Musik läuft hier über Jellyfin (das Navidrome-Profil entfernt sein Schritt wieder)
+      const m = await cmd('browse-search', { q: 'Tiefer Bass', scope: 'music' });
+      assert.ok(m.music?.albums?.length, 'Musik gefunden: ' + JSON.stringify(m).slice(0, 300));
+      const d = await cmd('browse-detail', { type: 'jf', id: film.id, kind: 'movie' });
+      assert.equal(d.title, film.title);
+
+      // Merkliste: Zeile „Später ansehen“ am TV, Knopf „Gemerkt“ in den Details (Am TV öffnen)
+      assert.equal((await cmd('browse-act', { type: 'jf', id: film.id, kind: 'movie', action: 'later' })).later, true);
+      await until(() => evaluate(9333, "[...document.querySelectorAll('.row h2')].some((h) => h.textContent.includes('Später ansehen')) && 'ok'"), 8000, 'Zeile „Später ansehen“');
+      if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w2-merkliste-tv.png'));
+      assert.match((await cmd('browse-act', { type: 'jf', id: film.id, kind: 'movie', action: 'open' })).note, /geöffnet/);
+      await until(() => evaluate(9333, "document.querySelector('[data-key=later]')?.textContent.includes('Gemerkt') && 'ok'"), 8000, 'Details mit „Gemerkt“');
+      if (SHOTS) await screenshot(9333, path.join(SHOTS, 'w2-details-tv.png'));
+      assert.equal(sudo('stat', '-c', '%a', path.join(cfgDir, 'merkliste.json')).trim(), '600');
+      assert.equal((await cmd('browse-act', { type: 'jf', id: film.id, kind: 'movie', action: 'later' })).later, false);
+      await evaluate(9333, 'pop(), true');
+
+      // Musik vom iPad: Album spielt, dann aus
+      const alb = m.music.albums[0];
+      await cmd('browse-act', { type: 'music', kind: 'album', id: alb.id, action: 'play' });
+      await until(async () => (await state()).now?.music && 'ok', 15000, 'Album läuft');
+      await cmd('control', { cmd: 'stop', target: 'music' });
+
+      // Album wünschen: Suche über Lidarr, Anlegen mit Profil/Ordner, Stand unter „Meine Musikwünsche“
+      const l = await cmd('browse-search', { q: 'Testalbum', scope: 'lidarr' });
+      assert.deepEqual(l.lidarr.map((x) => [x.id, x.title, x.state]), [[MB, 'Testalbum', null]]);
+      const w = await cmd('browse-act', { type: 'lidarr', id: MB, action: 'want' });
+      assert.equal(w.state, 'searching');
+      const added = lid.calls.find((c) => c.m === 'POST' && c.p === '/api/v1/album');
+      assert.deepEqual([added.body.artist.qualityProfileId, added.body.artist.metadataProfileId, added.body.artist.rootFolderPath, added.body.addOptions.searchForNewAlbum], [1, 2, '/music', true]);
+      assert.ok(lid.calls.every((c) => c.key === 'test-schluessel'));
+      const home2 = await cmd('browse-home');
+      assert.deepEqual(home2.wishes.map((x) => [x.id, x.state]), [[MB, 'missing']]);
+
+      // Kurzbefehl „Später am TV“ mit einem Jellyfin-Link
+      const later = await fetch(base + '/api/send?merken=1', { method: 'POST', headers: { 'Content-Type': 'text/plain', 'User-Agent': 'Shortcuts' }, body: `http://127.0.0.1:8096/web/#/details?id=${film.id}` });
+      assert.equal(later.status, 200, await later.clone().text());
+      assert.deepEqual((await cmd('browse-home')).later.map((x) => x.id), [film.id]);
+      await cmd('browse-act', { type: 'jf', id: film.id, kind: 'movie', action: 'later' });
+
+      // TMDB-Link ohne Seerr-Verbindung: als Link mit QR-Code
+      const tm = await fetch(base + '/api/send', { method: 'POST', headers: { 'Content-Type': 'text/plain', 'User-Agent': UA }, body: 'https://www.themoviedb.org/movie/603-matrix' });
+      assert.equal((await tm.json()).item.link.type, 'tmdb');
+      await until(async () => (await state()).show.kind === 'link' && 'ok', 8000, 'TMDB-Link am TV');
+      await fetch(base + '/api/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'back' }) });
+
+      // Stufe „Musik + Schicken“: nur Musik suchen/spielen, Filme und Merken gesperrt
+      await evaluate(9333, "cd.call('web:open', 'music-send').then(() => true)");
+      assert.match((await call('browse-search', { q: 'Couchdeck Testfilm', scope: 'video' })).error, /Nur Musik/);
+      assert.ok((await cmd('browse-search', { q: 'Tiefer Bass', scope: 'all' })).music.albums.length);
+      assert.equal((await call('browse-act', { type: 'jf', id: film.id, kind: 'movie', action: 'later' })).status, 409);
+      await evaluate(9333, "cd.call('web:open', 'all').then(() => true)");
+      assert.equal((await evaluate(9333, "cd.call('web:enable', false)")).running, false);
+    } finally {
+      srv.close();
+      sudo('rm', '-f', lidFile);
+    }
+  });
+  await evaluate(9333, "cd.call('web:open', 'all').then(() => cd.call('web:enable', false)).then(() => true)").catch(() => {});
   await step('Kein Fehler im Protokoll (UI-Fehler, Unbehandelt, Sandbox)', async () => {
     const bad = appLog().split('\n').filter((l) => /Unbehandelt|UI-Fehler|TypeError|ReferenceError|FATAL|sandbox/i.test(l));
     assert.deepEqual(bad.slice(0, 5), []);
@@ -625,6 +969,7 @@ async function screenshot(port, file) {
     assert.equal(docker('inspect', '-f', '{{.State.Running}}', NAME).trim(), 'true');
   });
 
+  if (results.includes(false)) logTail();
   try { docker('rm', '-f', NAME); } catch { /* weg */ }
   try { docker('rm', '-f', ND); } catch { /* weg */ }
   sudo('rm', '-rf', T);
@@ -633,6 +978,7 @@ async function screenshot(port, file) {
   process.exit(ok === results.length ? 0 : 1);
 })().catch((e) => {
   console.error('Abbruch:', e.message);
+  logTail();
   try { docker('rm', '-f', NAME); } catch { /* weg */ }
   try { docker('rm', '-f', ND); } catch { /* weg */ }
   try { sudo('rm', '-rf', T); } catch { /* weg */ }

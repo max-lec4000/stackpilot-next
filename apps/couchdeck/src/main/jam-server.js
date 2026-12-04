@@ -437,4 +437,4 @@ function readJson(req) {
   });
 }
 
-module.exports = { JamServer, isAllowedAddress, guestAddresses, parseIp, inCidr, HOST };
+module.exports = { JamServer, isAllowedAddress, guestAddresses, parseIp, inCidr, readJson, HOST };

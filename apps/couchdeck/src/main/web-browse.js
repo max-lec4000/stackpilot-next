@@ -1,0 +1,326 @@
+'use strict';
+// Stöbern in der Weboberfläche (W2): Suche über Filme/Serien, Musik, YouTube, Seerr und Lidarr; Weiterschauen,
+// Merkliste „Später am TV“, Anfragen und Musikwünsche. Abgespielt wird immer in Couchdeck – dieselben Wege wie am
+// Fernseher (player:play, music:*, yt:play, seerr:request). Die Oberfläche bekommt nur gekürzte Angaben.
+const fs = require('fs');
+
+const JF_ID = /^[0-9a-f]{32}$/;
+const REF_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+const TICKS = 10_000_000;
+const PENDING_MS = 10 * 60_000;
+const VIDEO_TYPES = 'Movie,Series,Episode,BoxSet';
+const str = (v, n = 200) => String(v ?? '').slice(0, n);
+const httpsImg = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) && u.length < 600 ? u : null);
+
+/** Fehler, die an die Oberfläche dürfen (Text für Menschen). */
+class BrowseError extends Error {}
+
+class Browse {
+  /**
+   * @param deps { jf, music() → { source, kind: 'nd'|'jf' }, yt, seerr, lidarr, watchlist, handlers,
+   *               screen() → true, wenn der Fernseher an ist (Oberfläche läuft), openOnTv(payload),
+   *               pendingFile, allow(ref), notify(text), now }
+   */
+  constructor(deps) {
+    this.d = { now: () => Date.now(), ...deps };
+    this.ytCache = new Map(); // id → Eintrag (für Abspielen/Merken nach einer Suche)
+  }
+
+  // ---------- Umwandeln in Angaben für die Oberfläche ----------
+
+  cover(kind, id) {
+    if (!id || !REF_ID.test(String(id))) return null;
+    const ref = `${kind}:${id}`;
+    this.d.allow(ref);
+    return ref;
+  }
+
+  video(it) {
+    const type = { Movie: 'movie', Series: 'series', Episode: 'episode', BoxSet: 'boxset', Season: 'season' }[it?.Type];
+    if (!type || !JF_ID.test(it.Id || '')) return null;
+    const ud = it.UserData || {};
+    const ep = type === 'episode' && it.IndexNumber != null ? `S${it.ParentIndexNumber ?? '?'}E${it.IndexNumber}` : null;
+    return {
+      type: 'jf', kind: type, id: it.Id,
+      title: str(it.Name),
+      sub: type === 'episode' ? [it.SeriesName, ep].filter(Boolean).join(' · ') : [it.ProductionYear, { movie: 'Film', series: 'Serie', boxset: 'Sammlung', season: 'Staffel' }[type]].filter(Boolean).join(' · '),
+      image: this.cover('jf', it.ImageTags?.Primary ? it.Id : (it.SeriesId && JF_ID.test(it.SeriesId) ? it.SeriesId : null)),
+      progress: Number.isFinite(ud.PlayedPercentage) ? Math.round(ud.PlayedPercentage) / 100 : null,
+      played: !!ud.Played,
+      later: this.d.watchlist.has(it.Id),
+    };
+  }
+
+  musicItem(it, kind) {
+    if (!it?.id || !REF_ID.test(String(it.id)) || !['album', 'artist', 'track', 'playlist'].includes(it.kind)) return null;
+    return {
+      type: 'music', kind: it.kind, id: it.id, title: str(it.title),
+      sub: it.kind === 'artist' ? 'Künstler' : [it.artist, it.kind === 'album' ? it.year : it.album].filter(Boolean).join(' · '),
+      albumId: it.albumId && REF_ID.test(String(it.albumId)) ? it.albumId : null,
+      duration: Number.isFinite(it.duration) ? Math.round(it.duration) : null,
+      image: this.cover(kind, it.cover),
+    };
+  }
+
+  ytItem(e) {
+    if (e?.kind && e.kind !== 'video') return null;
+    if (!YT_ID.test(e?.id || '')) return null;
+    this.ytCache.set(e.id, { kind: 'video', id: e.id, url: `https://www.youtube.com/watch?v=${e.id}`, title: str(e.title), channel: str(e.channel, 120), channelId: e.channelId || null, channelUrl: e.channelUrl || null, duration: e.duration || null, thumb: httpsImg(e.thumb) || `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg` });
+    if (this.ytCache.size > 600) this.ytCache = new Map([...this.ytCache].slice(-300));
+    return {
+      type: 'yt', kind: 'video', id: e.id, title: str(e.title), sub: str(e.channel, 120),
+      duration: Number.isFinite(e.duration) ? e.duration : null, image: httpsImg(e.thumb) || `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`,
+      progress: Number.isFinite(e.progress) ? Math.round(e.progress * 100) / 100 : null, later: this.d.yt.isWatchLater(e.id),
+    };
+  }
+
+  seerrItem(r) {
+    if (!r || !['movie', 'tv'].includes(r.mediaType) || !Number.isInteger(r.id)) return null;
+    return {
+      type: 'seerr', kind: r.mediaType, id: r.id, title: str(r.title), sub: [r.year, r.mediaType === 'tv' ? 'Serie' : 'Film'].filter(Boolean).join(' · '),
+      image: httpsImg(r.poster), status: r.status || 1, jellyfinId: JF_ID.test(r.jellyfinId || '') ? r.jellyfinId : null,
+    };
+  }
+
+  // ---------- Startseite, Suche, Details ----------
+
+  /** Startseite „Stöbern“: Weiterschauen, Später am TV, eigene Anfragen und Musikwünsche. */
+  async home(rights) {
+    const out = { resume: [], later: [], ytLater: [], requests: null, wishes: null, seerr: this.d.seerr.configured, lidarr: this.d.lidarr.configured, youtube: !!this.d.yt.available };
+    if (!rights.has('browse')) return out;
+    const jf = this.d.jf;
+    const [resume, nextUp, later] = await Promise.all([
+      jf.resume(12).catch(() => ({ Items: [] })), jf.nextUp(12).catch(() => ({ Items: [] })), this.laterItems().catch(() => []),
+    ]);
+    const seen = new Set();
+    out.resume = [...(resume.Items || []), ...(nextUp.Items || [])].filter((it) => !seen.has(it.Id) && seen.add(it.Id)).map((it) => this.video(it)).filter(Boolean).slice(0, 16);
+    out.later = later;
+    out.ytLater = (this.d.yt.decorate(this.d.yt.settings.watchLater || []) || []).slice(0, 30).map((e) => this.ytItem(e)).filter(Boolean);
+    if (this.d.seerr.configured) out.requests = await this.d.seerr.myRequests().then((l) => l.slice(0, 12).map((r) => ({ ...this.seerrItem({ ...r, id: r.tmdbId }), requestStatus: r.requestStatus }))).catch(() => null);
+    if (this.d.lidarr.configured) out.wishes = await this.d.lidarr.wishes().then((l) => l.slice(0, 12).map((w) => this.lidarrItem(w))).catch(() => null);
+    return out;
+  }
+
+  lidarrItem(a) {
+    return { type: 'lidarr', kind: 'album', id: a.id, title: str(a.title), sub: [a.artist, a.year].filter(Boolean).join(' · '), image: httpsImg(a.cover), state: a.state || null, from: a.from || null };
+  }
+
+  /** Merkliste mit frischen Daten aus Jellyfin (Jellyfin-Einträge); Gesehenes (Filme, Folgen) fällt heraus. */
+  async laterRaw() {
+    const ids = this.d.watchlist.ids();
+    if (!ids.length) return [];
+    const r = await this.d.jf.items({ ids: ids.join(','), fields: 'PrimaryImageAspectRatio,UserData' });
+    const byId = new Map((r.Items || []).map((it) => [it.Id, it]));
+    const out = [];
+    for (const id of ids) {
+      const it = byId.get(id);
+      if (!it) continue;
+      if (it.UserData?.Played && it.Type !== 'Series') { this.d.watchlist.remove(id); continue; }
+      out.push(it);
+    }
+    return out;
+  }
+
+  async laterItems() { return (await this.laterRaw()).map((it) => this.video(it)).filter(Boolean); }
+
+  /** Suche je Bereich: all (Mediathek + Musik + Seerr), video, music, youtube, seerr, lidarr. */
+  async search({ q, scope = 'all' }, rights) {
+    const term = String(q || '').trim().slice(0, 100);
+    if (term.length < 2) return { q: term };
+    const browse = rights.has('browse');
+    if (!browse && scope !== 'music' && scope !== 'all') throw new BrowseError('Nur Musik ist ohne Koppeln freigegeben.');
+    const want = (s) => scope === s || (scope === 'all' && s !== 'youtube' && s !== 'lidarr');
+    const out = { q: term };
+    const jobs = [];
+    if (browse && want('video')) {
+      jobs.push(this.d.jf.items({ searchTerm: term, recursive: true, limit: 40, includeItemTypes: VIDEO_TYPES, fields: 'UserData' })
+        .then((r) => { out.video = (r.Items || []).map((it) => this.video(it)).filter(Boolean); }).catch((e) => { out.videoError = e.message; }));
+    }
+    if (want('music')) {
+      const { source, kind } = this.d.music();
+      jobs.push(source.search(term).then((r) => {
+        out.music = {
+          artists: (r.artists || []).slice(0, 8).map((x) => this.musicItem(x, kind)).filter(Boolean),
+          albums: (r.albums || []).slice(0, 16).map((x) => this.musicItem(x, kind)).filter(Boolean),
+          tracks: (r.tracks || []).slice(0, 20).map((x) => this.musicItem(x, kind)).filter(Boolean),
+        };
+      }).catch((e) => { out.musicError = e.message; }));
+    }
+    if (browse && want('seerr') && this.d.seerr.configured) {
+      jobs.push(this.d.seerr.search(term, 1).then((r) => { out.seerr = (r.results || []).map((x) => this.seerrItem(x)).filter((x) => x && x.status !== 5).slice(0, 20); })
+        .catch((e) => { out.seerrError = e.message; }));
+    }
+    if (browse && scope === 'youtube') {
+      if (!this.d.yt.available) out.youtubeError = 'YouTube ist an diesem Couchdeck nicht verfügbar.';
+      else jobs.push(this.d.yt.search(term, 'video').then((r) => { out.youtube = this.d.yt.decorate(r.entries || []).map((e) => this.ytItem(e)).filter(Boolean); })
+        .catch((e) => { out.youtubeError = 'YouTube: ' + e.message; }));
+    }
+    if (browse && scope === 'lidarr') {
+      if (!this.d.lidarr.configured) out.lidarrError = 'Lidarr ist noch nicht mit Couchdeck verbunden.';
+      else jobs.push(this.d.lidarr.lookup(term).then((l) => { out.lidarr = l.map((a) => this.lidarrItem(a)); }).catch((e) => { out.lidarrError = e.message; }));
+    }
+    await Promise.all(jobs);
+    return out;
+  }
+
+  /** Details für das Blatt am iPad. */
+  async detail({ type, id, kind }, rights) {
+    if (type === 'music') {
+      const { source, kind: ck } = this.d.music();
+      if (kind === 'album') {
+        const r = await source.album(id);
+        return { tracks: (r.tracks || []).slice(0, 200).map((t) => this.musicItem(t, ck)).filter(Boolean) };
+      }
+      if (kind === 'artist') {
+        const r = await source.artist(id);
+        return { albums: (r.albums || []).slice(0, 60).map((a) => this.musicItem(a, ck)).filter(Boolean), tracks: (r.tracks || []).slice(0, 20).map((t) => this.musicItem(t, ck)).filter(Boolean) };
+      }
+      return {};
+    }
+    if (!rights.has('browse')) throw new BrowseError('Nicht freigegeben.');
+    if (type === 'jf') {
+      const it = await this.d.jf.item(id);
+      const base = this.video(it);
+      if (!base) throw new BrowseError('Nicht gefunden.');
+      const ud = it.UserData || {};
+      const d = {
+        ...base,
+        overview: str(it.Overview, 2000) || null,
+        year: it.ProductionYear || null,
+        runtime: it.RunTimeTicks ? Math.round(it.RunTimeTicks / TICKS / 60) : null,
+        genres: (it.Genres || []).slice(0, 5).map((g) => str(g, 40)),
+        resume: ud.PlaybackPositionTicks > 0 ? Math.round(ud.PlaybackPositionTicks / TICKS) : 0,
+        rating: Number.isFinite(it.CommunityRating) ? Math.round(it.CommunityRating * 10) / 10 : null,
+      };
+      if (base.kind === 'series') {
+        const n = await this.d.jf.get('/Shows/NextUp', { userId: this.d.jf.userId, seriesId: id, limit: 1, enableResumable: true }).catch(() => null);
+        const ep = n?.Items?.[0];
+        d.next = ep ? this.video(ep) : null;
+      }
+      return d;
+    }
+    if (type === 'seerr') {
+      const r = await this.d.seerr.details(kind, id);
+      return {
+        ...this.seerrItem(r), overview: str(r.overview, 2000) || null,
+        seasons: (r.seasons || []).filter((s) => s.seasonNumber > 0).map((s) => ({ n: s.seasonNumber, status: s.status || 1 })),
+      };
+    }
+    if (type === 'yt') {
+      const e = this.ytCache.get(id);
+      return e ? { ...this.ytItem(e) } : { type: 'yt', id, title: 'YouTube-Video', later: this.d.yt.isWatchLater(id) };
+    }
+    return {};
+  }
+
+  // ---------- Aktionen ----------
+
+  /** Aktion vom iPad: play | resume | restart | open | next | queue | later | request | want. */
+  async act(a, who) {
+    const r = who.rights;
+    const music = a.type === 'music';
+    if (music ? !(r.has('music') || r.has('browse')) : !r.has('browse')) throw new BrowseError('Nicht freigegeben.');
+    const h = this.d.handlers;
+    if (music) {
+      const ids = await this.musicIds(a);
+      if (a.action === 'play') {
+        if (a.kind === 'album') await h['music:play']({ albumId: a.id });
+        else if (a.kind === 'track' && a.albumId) await h['music:play']({ albumId: a.albumId, trackId: a.id });
+        else await h['music:play-ids']({ ids, shuffle: a.kind === 'artist' });
+        return { note: 'Läuft' };
+      }
+      if (a.action === 'next' || a.action === 'queue') {
+        const res = await h['music:enqueue']({ ids, next: a.action === 'next' });
+        return { note: res?.started ? 'Läuft' : a.action === 'next' ? 'Kommt als Nächstes' : 'In der Warteschlange' };
+      }
+      throw new BrowseError('Unbekannte Aktion.');
+    }
+    if (a.type === 'jf') {
+      if (a.action === 'later') {
+        const it = await this.d.jf.item(a.id);
+        const on = this.d.watchlist.toggle({ id: a.id, title: it?.Name || '', from: who.name });
+        return { later: on, note: on ? 'Für später am TV gemerkt' : 'Von der Merkliste entfernt' };
+      }
+      return this.onTv({ type: 'jf', action: a.action, id: a.id }, who);
+    }
+    if (a.type === 'yt') {
+      const entry = this.ytCache.get(a.id) || { kind: 'video', id: a.id, url: `https://www.youtube.com/watch?v=${a.id}`, title: 'YouTube-Video', thumb: `https://i.ytimg.com/vi/${a.id}/hqdefault.jpg` };
+      if (a.action === 'later') {
+        const res = this.d.yt.toggleWatchLater(entry);
+        return { later: !!res?.watchLater, note: res?.watchLater ? 'Für später am TV gemerkt' : 'Von der Merkliste entfernt' };
+      }
+      return this.onTv({ type: 'yt', action: 'play', entry }, who);
+    }
+    if (a.type === 'seerr') {
+      if (a.action === 'request') {
+        if (!this.d.seerr.configured) throw new BrowseError('Seerr ist noch nicht mit Couchdeck verbunden.');
+        await this.d.seerr.createRequest({ mediaType: a.kind, mediaId: a.id, seasons: a.kind === 'tv' ? (a.seasons?.length ? a.seasons : null) : undefined });
+        this.d.notify?.(`${who.name}: angefragt`);
+        return { note: 'Angefragt' };
+      }
+      if (a.action === 'open') return this.onTv({ type: 'seerr', action: 'open', id: a.id, kind: a.kind }, who);
+      throw new BrowseError('Unbekannte Aktion.');
+    }
+    if (a.type === 'lidarr' && a.action === 'want') {
+      const res = await this.d.lidarr.want(a.id, { from: who.name });
+      if (res.state !== 'have') this.d.notify?.(`${who.name}: Album gewünscht`);
+      return { note: res.note, state: res.state };
+    }
+    throw new BrowseError('Unbekannte Aktion.');
+  }
+
+  async musicIds(a) {
+    const { source } = this.d.music();
+    if (a.kind === 'track') return [a.id];
+    if (a.kind === 'album') return (await source.album(a.id)).tracks.map((t) => t.id);
+    if (a.kind === 'artist') return (await source.artist(a.id)).tracks.map((t) => t.id);
+    throw new BrowseError('Unbekannte Aktion.');
+  }
+
+  /** Am Fernseher öffnen/abspielen; ist er aus, merken und beim Einschalten nachholen. */
+  async onTv(job, who) {
+    if (!this.d.screen()) {
+      this.savePending(job);
+      this.d.notify?.(`${who.name}: wartet auf den Fernseher`);
+      return { pending: true, note: 'Fernseher einschalten – es startet dann von selbst.' };
+    }
+    await this.run(job);
+    return { note: job.action === 'open' ? 'Am Fernseher geöffnet' : 'Läuft am Fernseher' };
+  }
+
+  async run(job) {
+    const h = this.d.handlers;
+    if (job.type === 'yt') return h['yt:play']({ entries: [job.entry], startIndex: 0 });
+    if (job.type === 'seerr') return this.d.openOnTv({ type: 'seerr', id: job.id, mediaType: job.kind });
+    if (job.type !== 'jf') throw new BrowseError('Unbekannte Aktion.');
+    if (job.action === 'open') return this.d.openOnTv({ type: 'jf', id: job.id });
+    let it = await this.d.jf.item(job.id);
+    if (it.Type === 'Series') {
+      const n = await this.d.jf.get('/Shows/NextUp', { userId: this.d.jf.userId, seriesId: it.Id, limit: 1, enableResumable: true }).catch(() => null);
+      if (!n?.Items?.[0]) return this.d.openOnTv({ type: 'jf', id: job.id });
+      it = n.Items[0];
+    }
+    if (!['Movie', 'Episode', 'Video', 'MusicVideo'].includes(it.Type)) return this.d.openOnTv({ type: 'jf', id: it.Id });
+    const pos = it.UserData?.PlaybackPositionTicks || 0;
+    return h['player:play']({ ids: [it.Id], startTicks: job.action === 'restart' ? 0 : pos });
+  }
+
+  savePending(job) {
+    const tmp = this.d.pendingFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ job, at: this.d.now() }), { mode: 0o600 });
+    fs.renameSync(tmp, this.d.pendingFile);
+  }
+
+  /** Vom Fernseher beim Start: wartenden Auftrag (höchstens 10 Minuten alt) ausführen. */
+  async runPending() {
+    let p = null;
+    try { p = JSON.parse(fs.readFileSync(this.d.pendingFile, 'utf8')); } catch { return null; }
+    fs.rmSync(this.d.pendingFile, { force: true });
+    if (!p?.job || !(this.d.now() - p.at < PENDING_MS)) return null;
+    await this.run(p.job);
+    return p.job.type;
+  }
+}
+
+module.exports = { Browse, BrowseError, JF_ID, YT_ID };

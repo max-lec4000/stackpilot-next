@@ -1,0 +1,28 @@
+#!/bin/bash
+# Lidarr mit der Couchdeck-App verbinden (Musikwünsche in der Weboberfläche): API-Schlüssel verdeckt abfragen,
+# prüfen und in /data/.config/couchdeck/lidarr.json speichern (nur für Couchdeck lesbar). Auf dem NAS:
+#   sudo docker exec -it -u 568 <couchdeck-container> /opt/couchdeck/set-lidarr-key
+# Adresse: COUCHDECK_LIDARR_URL der App (oder LIDARR_URL=… davor). An Lidarr wird hier nichts verändert;
+# Couchdeck legt später nur gewünschte Alben (und nötigenfalls deren Künstler, ohne Überwachung) an.
+set -euo pipefail
+URL="${LIDARR_URL:-${COUCHDECK_LIDARR_URL:-http://127.0.0.1:8686}}"
+URL="${URL%/}"
+[[ "$URL" =~ ^https?://[A-Za-z0-9.:_-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "Ungültige Lidarr-Adresse: $URL"; exit 1; }
+DEST="${HOME:-/data}/.config/couchdeck/lidarr.json"
+[ "$(id -u)" = "${COUCHDECK_UID:-568}" ] || { echo "Bitte mit -u ${COUCHDECK_UID:-568} ausführen."; exit 1; }
+
+read -r -s -p "Lidarr API-Schlüssel (Lidarr → Settings → General → Security; Eingabe unsichtbar): " KEY; echo
+KEY=$(printf '%s' "$KEY" | tr -d '[:space:]')
+[ -n "$KEY" ] || { echo "Kein Schlüssel eingegeben."; exit 1; }
+case "$KEY" in *[!A-Za-z0-9]*) echo "Der Schlüssel enthält unerwartete Zeichen."; exit 1 ;; esac
+
+HDR=$(mktemp); chmod 600 "$HDR"; trap 'rm -f "$HDR"' EXIT
+printf 'X-Api-Key: %s\n' "$KEY" > "$HDR"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -H @"$HDR" "$URL/api/v1/system/status" || true)
+[ "$CODE" = 200 ] || { echo "Lidarr unter $URL lehnt den Schlüssel ab (HTTP $CODE)."; exit 1; }
+
+mkdir -p "$(dirname "$DEST")"
+umask 077
+printf '{"url":"%s","apiKey":"%s"}\n' "$URL" "$KEY" > "$DEST.tmp"
+mv "$DEST.tmp" "$DEST"
+echo "Lidarr ist verbunden. In der Weboberfläche unter Stöbern → „Album wünschen“ verfügbar (kein Neustart nötig)."

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0b0d18">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Couchdeck">
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>Couchdeck</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">couch<span>deck</span></div>
+    <nav id="tabs" class="tabs" hidden>
+      <button class="tab" data-tab="remote" aria-current="page">Fernbedienung</button>
+      <button class="tab" data-tab="now">Läuft gerade</button>
+      <button class="tab" data-tab="browse">Stöbern</button>
+      <button class="tab" data-tab="send">Schicken</button>
+      <button class="tab" data-tab="status">Status</button>
+    </nav>
+    <div id="conn" class="conn" title="Verbindung"></div>
+  </header>
+
+  <main id="app">
+    <section id="screen-loading" class="screen center"><div class="spinner" aria-label="Lädt"></div></section>
+
+    <!-- Koppeln -->
+    <section id="screen-pair" class="screen center" hidden>
+      <div class="card pair">
+        <h1>Mit Couchdeck koppeln</h1>
+        <p id="pair-hint" class="muted">Am Fernseher: Menü → Weboberfläche → Gerät koppeln. Dann den Code hier eingeben.</p>
+        <form id="pair-form" autocomplete="off">
+          <label id="code-label" for="code-input">Code vom Fernseher</label>
+          <input id="code-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" enterkeyhint="next">
+          <label for="name-input">Name dieses Geräts</label>
+          <input id="name-input" maxlength="32" placeholder="z. B. iPad Wohnzimmer" enterkeyhint="go">
+          <button class="primary" type="submit">Koppeln</button>
+        </form>
+        <p id="pair-error" class="error" role="alert" hidden></p>
+        <button id="pair-skip" class="pill subtle" hidden>Ohne Koppeln weiter</button>
+      </div>
+    </section>
+
+    <!-- Fernbedienung -->
+    <section id="screen-remote" class="screen" hidden>
+      <div class="remote">
+        <div class="pad-wrap">
+          <div id="touchpad" class="touchpad" aria-label="Touchpad: wischen = Richtung, tippen = Auswählen">
+            <span class="pad-hint">wischen · tippen</span>
+          </div>
+          <div id="dpad" class="dpad" hidden>
+            <button data-key="up" class="d up" aria-label="Hoch">▲</button>
+            <button data-key="left" class="d left" aria-label="Links">◀</button>
+            <button data-key="select" class="d ok">OK</button>
+            <button data-key="right" class="d right" aria-label="Rechts">▶</button>
+            <button data-key="down" class="d down" aria-label="Runter">▼</button>
+          </div>
+        </div>
+        <div class="keys">
+          <button data-key="back" class="key">↩ Zurück</button>
+          <button data-key="home" class="key">⌂ Start</button>
+          <button data-key="menu" class="key">☰ Menü</button>
+          <button data-key="lb" class="key">◀ Bereich</button>
+          <button data-key="rb" class="key">Bereich ▶</button>
+          <button id="text-open" class="key">⌨ Tippen</button>
+          <button id="pad-toggle" class="key subtle">Steuerkreuz</button>
+        </div>
+      </div>
+      <div id="mini" class="mini" hidden>
+        <img id="mini-cover" class="mini-cover" alt="" hidden>
+        <div class="mini-text"><b id="mini-title"></b><span id="mini-sub" class="muted"></span></div>
+        <div class="mini-ctl">
+          <button data-ctl="prev" aria-label="Zurück">⏮</button>
+          <button data-ctl="toggle" class="play" aria-label="Wiedergabe/Pause">⏯</button>
+          <button data-ctl="next" aria-label="Weiter">⏭</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Läuft gerade -->
+    <section id="screen-now" class="screen" hidden>
+      <div id="now-empty" class="empty">Gerade läuft nichts.</div>
+      <div id="now" class="now" hidden>
+        <div class="now-player">
+          <img id="now-cover" class="now-cover" alt="" hidden>
+          <div id="now-cover-none" class="now-cover none">♪</div>
+          <div class="now-info">
+            <div id="now-source" class="muted small"></div>
+            <h2 id="now-title"></h2>
+            <div id="now-sub" class="muted"></div>
+            <div id="seek" class="seek" role="slider" aria-label="Position" tabindex="0"><div id="seek-fill" class="seek-fill"></div></div>
+            <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
+            <div class="ctl">
+              <button data-ctl="prev" aria-label="Zurück">⏮</button>
+              <button data-ctl="toggle" id="now-play" class="play" aria-label="Wiedergabe/Pause">⏯</button>
+              <button data-ctl="next" aria-label="Weiter">⏭</button>
+            </div>
+            <div class="vol"><span aria-hidden="true">🔈</span><input id="vol" type="range" min="0" max="100" step="1" aria-label="Lautstärke"><span id="vol-val" class="muted small"></span></div>
+            <div class="toggles" id="music-toggles">
+              <button id="shuffle" class="pill">⤮ Mischen</button>
+              <button id="repeat" class="pill">🔁 Wiederholen: aus</button>
+              <button id="stop" class="pill subtle">■ Beenden</button>
+            </div>
+          </div>
+        </div>
+        <div class="now-side">
+          <div class="side-tabs">
+            <button class="side-tab" data-side="queue" aria-current="true">Warteschlange</button>
+            <button class="side-tab" data-side="lyrics">Liedtext</button>
+          </div>
+          <ol id="queue" class="queue"></ol>
+          <div id="lyrics" class="lyrics" hidden></div>
+          <div id="info" class="info" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Schicken: Fotos, PDFs, Links, Text auf den Fernseher -->
+    <section id="screen-send" class="screen" hidden>
+      <div class="send-grid">
+        <div class="card send-box">
+          <h3>Auf den Fernseher schicken</h3>
+          <button id="send-pick" class="primary big">📎 Fotos oder PDF auswählen</button>
+          <input id="send-files" class="vh" type="file" multiple accept="application/pdf,image/jpeg,image/png" tabindex="-1" aria-hidden="true">
+          <form id="send-text-form" class="send-text" autocomplete="off">
+            <textarea id="send-text" rows="2" maxlength="4000" placeholder="Link oder kurzer Text"></textarea>
+            <button class="pill" type="submit">Schicken</button>
+          </form>
+          <label class="check"><input id="send-show" type="checkbox" checked> Gleich am Fernseher zeigen</label>
+          <ul id="send-progress" class="plain progress-list"></ul>
+          <p class="muted small">PDF, JPEG, PNG bis 50 MB. Alles ist nach 30 Tagen automatisch weg – Couchdeck ist keine Ablage.</p>
+        </div>
+        <div id="show-ctl" class="card show-ctl" hidden>
+          <h3>Am Fernseher</h3>
+          <p id="show-what" class="muted"></p>
+          <div class="ctl-row">
+            <button data-key="lb" class="key">◀</button>
+            <button data-key="lt" class="key">－</button>
+            <button id="show-select" data-key="select" class="key">Seitenbreite</button>
+            <button data-key="rt" class="key">＋</button>
+            <button data-key="rb" class="key">▶</button>
+          </div>
+          <button data-key="back" class="pill subtle">Schließen</button>
+        </div>
+        <div class="card sent-card">
+          <h3>Geschickt</h3>
+          <ul id="sent-list" class="sent-list"></ul>
+          <p id="sent-empty" class="muted small">Noch nichts geschickt.</p>
+        </div>
+        <div class="card">
+          <h3>Teilen-Menü: „Auf Couchdeck zeigen“</h3>
+          <p class="muted small">Mit einem Kurzbefehl schickst du Fotos, PDFs und Links direkt aus dem Teilen-Menü – einmal einrichten:</p>
+          <div class="sc-out">
+            <label>Adresse für den Kurzbefehl<input id="sc-url" class="copy" readonly></label>
+            <ol class="small">
+              <li>App <b>Kurzbefehle</b> → <b>＋</b> → Name „Auf Couchdeck zeigen“.</li>
+              <li>Unten <b>ⓘ</b> → <b>Im Share-Sheet anzeigen</b> einschalten.</li>
+              <li>Aktion <b>Inhalte von URL abrufen</b>: URL = Adresse oben, Methode <b>POST</b>.</li>
+              <li>Haupttext anfordern: <b>Datei</b> → <b>Kurzbefehleingabe</b>.</li>
+            </ol>
+            <p class="muted small">Zweiter Kurzbefehl <b>„Später am TV“</b> für YouTube- und Jellyfin-Links (Merkliste statt gleich zeigen): genauso, aber mit dieser Adresse:</p>
+            <label>Adresse „Später am TV“<input id="sc-url-later" class="copy" readonly></label>
+            <p class="muted small">Geht nur im Heimnetz bzw. Tailnet.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stöbern (W2) -->
+    <section id="screen-browse" class="screen" hidden>
+      <form id="br-form" class="br-search" autocomplete="off" role="search">
+        <input id="br-q" type="search" enterkeyhint="search" maxlength="100" placeholder="Filme, Serien, Musik …" aria-label="Suchen">
+        <button class="pill" type="submit">Suchen</button>
+      </form>
+      <div id="br-scopes" class="chips">
+        <button class="chip" data-scope="all" aria-pressed="true">Alles</button>
+        <button class="chip" data-scope="video">Filme &amp; Serien</button>
+        <button class="chip" data-scope="music">Musik</button>
+        <button class="chip" data-scope="youtube">YouTube</button>
+        <button class="chip" data-scope="lidarr">Album wünschen</button>
+      </div>
+      <div id="br-body"></div>
+    </section>
+
+    <!-- Status -->
+    <section id="screen-status" class="screen" hidden>
+      <div class="status-grid">
+        <div class="card"><h3>Speicher</h3><div id="st-storage" class="muted">…</div></div>
+        <div class="card"><h3>Dienste</h3><ul id="st-services" class="plain"></ul></div>
+        <div class="card"><h3>Dieses Gerät</h3><p id="st-device" class="muted"></p>
+          <button id="unpair" class="pill subtle">Entkoppeln</button>
+          <button id="pair-start" class="pill" hidden>Mit Couchdeck koppeln</button></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Texteingabe (wenn am Fernseher ein Textfeld offen ist oder per „Tippen“) -->
+  <div id="br-sheet" class="sheet br-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="br-title">
+    <div class="sheet-card br-card">
+      <div class="sheet-head"><button id="br-back" class="pill subtle" hidden>‹ Zurück</button><span></span><button id="br-close" class="pill subtle" aria-label="Schließen">✕</button></div>
+      <div id="br-detail"></div>
+    </div>
+  </div>
+  <div id="text-sheet" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><b id="text-label">Eingabe am Fernseher</b><button id="text-close" class="pill subtle">Fertig</button></div>
+      <input id="text-input" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="200">
+      <p id="text-note" class="muted small">Der Text erscheint direkt am Fernseher. ⏎ bestätigt.</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

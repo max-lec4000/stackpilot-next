@@ -123,6 +123,18 @@ Jam ohne Bild weiter (`couchdeck-headless`); beim Einschalten übernimmt wieder 
 Link, Gäste und Warteschlange bleiben. In StackPilot steuert die Kachel „Musik-Jam“ (Couchdeck-
 Seite) den Jam, auch bei ausgeschaltetem Fernseher. Details: `docs/musik-jam.md`.
 
+## Weboberfläche (iPad, Handy, Laptop)
+
+Couchdeck lässt sich auch im Browser bedienen: **Menü → 📲 Weboberfläche** einschalten und die angezeigte Adresse
+(oder den QR-Code) am iPad öffnen. Damit hast du Touchpad bzw. Steuerkreuz, kannst statt mit der Bildschirmtastatur
+direkt am iPad tippen, siehst „Läuft gerade“ mit Warteschlange, Liedtext und Lautstärke und kannst **Fotos, PDFs,
+Links und Text auf den Fernseher schicken** (auch per Kurzbefehl aus dem Teilen-Menü; nach 30 Tagen weg).
+Unter **Stöbern** suchst du Filme, Serien und Musik, setzt am Fernseher fort, merkst Filme „📌 Später am TV“ (Zeile
+auf der Kino-Startseite), stellst Musik als Nächstes oder in die Warteschlange, fragst Fehlendes über Seerr an und
+wünschst Alben über Lidarr.
+Was ohne Koppeln erlaubt ist, stellst du am TV ein (Standard: alles). Erreichbar ist das nur im Heimnetz und
+Tailnet (Port 8766). Abgespielt wird immer am Fernseher. Details: `docs/weboberflaeche.md`.
+
 ## Anfragen über Seerr
 
 Unter **＋ Anfragen** auf der Startseite: Trends, Suche und „Meine Anfragen“. Filme oder
@@ -182,6 +194,10 @@ src/main/gamepad.js   evdev-Leser für Gamepads/Fernbedienungen
 src/main/system.js    PipeWire-Ausgänge, Server-Status, Dienst-Pings, Ein/Aus
 src/main/jam*.js      Musik-Jam: Warteschlange, Gastserver, Anbindung an den Player
 src/jam/              Gastseite des Musik-Jams (Handy)
+src/main/web-*.js     Weboberfläche: Dienst, Koppeln, Verbindung zum Hauptprozess, „Geschickt“, PDF-Seiten, Stöbern
+src/main/watchlist.js Merkliste „Später am TV“ (Jellyfin-Einträge)
+src/main/lidarr.js    Musikwünsche über Lidarr
+src/web/              Weboberfläche (iPad, Handy, Laptop)
 src/renderer/         Oberfläche (HTML/CSS/JS, räumliche Navigation)
 deploy/               Installation auf dem Server
 ```

@@ -2,6 +2,22 @@
 
 ## 0.5.0 – November 2026
 
+### Weboberfläche: neues Design mit Kacheln und Farbwelten (Couchdeck 0.20.0)
+
+- Neue **Startseite** fürs iPad im Wohnzimmer: Uhr, große Kachel **Läuft gerade** (⏯, Lautstärke − / +),
+  **Weiterschauen** und Kacheln für Kino, Musik, YouTube, Geschickt, Merkliste und Status. Bereiche wechseln über die
+  Punkte unten oder durch Wischen; **Läuft gerade** ist ein eigener Bereich mit Kachel „Als Nächstes“.
+- **Farbwelten** mit Materialverzierung: **Holz** (Standard), Ziegel, Moos, Messing und Schlicht – auswählbar unter
+  Status, gilt für alle Geräte (`web.theme`). Wand abgedunkelt, Kacheln mit Schatten und Materialkante.
+- Fernbedienung startet mit dem Steuerkreuz, Touchpad auf Knopfdruck. Seitendateien mit gzip und ETag.
+- Behoben: Cover blieben leer, wenn die Seite sie vor dem Koppeln schon einmal laden wollte.
+
+### Couchdeck: einheitlich „Mobilgerät“ (Couchdeck 0.20.0)
+
+- Wo Couchdeck allgemein iPad, Handy oder Laptop meinte, steht jetzt überall **Mobilgerät** (Fernseher-Menü
+  „Mobilgeräte“, Geschickt, Streamen vom Mobilgerät, QR-Hinweise, Musik-Jam, Doku). Gerätenamen beim Koppeln und
+  der HEIC-Hinweis für iPhone/iPad bleiben gerätegenau.
+
 ### Weboberfläche: Stöbern, „Später am TV“, Musikwünsche (Couchdeck 0.19.0, Stufe W2a)
 
 - Neu in der Weboberfläche: **Stöbern** – eine Suche über Filme, Serien und Musik, dazu YouTube und „Album wünschen“

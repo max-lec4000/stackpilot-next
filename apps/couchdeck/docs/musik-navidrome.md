@@ -1,7 +1,7 @@
 # Musik über Navidrome (Couchdeck 0.14)
 
 Mit einer Navidrome-Adresse und mindestens einem **Musik-Profil** läuft die Musik in Couchdeck über Navidrome statt
-über Jellyfin. Herzen, Hörzahlen, Playlists und Mixe sind dann dieselben wie in der Navidrome-App am Handy. Jedes
+über Jellyfin. Herzen, Hörzahlen, Playlists und Mixe sind dann dieselben wie in der Navidrome-App am Mobilgerät. Jedes
 Profil gehört einer Person („Wer hört?“) und damit einem Navidrome-Konto. Ohne Profil bleibt alles wie bisher bei
 Jellyfin; Filme und Serien laufen immer über Jellyfin.
 

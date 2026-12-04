@@ -39,7 +39,8 @@ class WebHost extends EventEmitter {
    * @param deps { playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, jfItem,
    *               coverNd(id, size), coverJf(id, size), input(action), sendText({ value, submit }), notify(text), headless,
    *               inbox (web-inbox.js), show(item, { device }) → true, wenn am Fernseher gezeigt,
-   *               browse (web-browse.js), watchlist, yt, ytTitle(id) → Titel (für „Später am TV“ per Kurzbefehl) }
+   *               browse (web-browse.js), watchlist, yt, ytTitle(id) → Titel (für „Später am TV“ per Kurzbefehl),
+   *               theme() / setTheme(name) – Farbwelt der Oberfläche (web.theme) }
    */
   constructor(deps) {
     super();
@@ -111,6 +112,7 @@ class WebHost extends EventEmitter {
       text: this.textFocus,
       show: this.show,
       sent: this.sentBrief(),
+      theme: this.d.theme?.() || 'holz',
     };
   }
 
@@ -200,6 +202,7 @@ class WebHost extends EventEmitter {
       case 'volume': return h['sys:setVolume'](arg);
       case 'mute': { const v = await this.d.system.toggleMute(); this.touch('volume', v); return v; }
       case 'info': return this.info();
+      case 'theme': this.d.setTheme(arg); this.emit('state'); return null;
       case 'status': {
         const [storage, services] = await Promise.all([this.d.mediaStorage().catch(() => null), this.d.system.serviceStatus().catch(() => [])]);
         return { storage: storageBrief(storage), services: services.map((s) => ({ name: s.name, up: !!s.up, ms: s.ms ?? null, error: s.error || null })) };

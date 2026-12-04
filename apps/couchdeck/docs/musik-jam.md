@@ -46,7 +46,7 @@ src/main/jam.js          Zustand: Warteschlange, Gäste, Sperren, Verlauf, Grenz
 src/main/jam-server.js   HTTP-Dienst für Gäste: Seite, JSON-Aktionen, Live-Ereignisse (SSE), Cover
 src/main/music-source.js Schnittstelle Musikquelle: suchen, Album/Künstler öffnen, Titel abspielbar machen
   └─ Jellyfin (über jellyfin.js), später Navidrome (Subsonic-Schnittstelle)
-src/jam/                 Gastseite (HTML/CSS/JS, ohne fremde Dateien, fürs Handy gebaut)
+src/jam/                 Gastseite (HTML/CSS/JS, ohne fremde Dateien, für Mobilgeräte gebaut)
 src/renderer/            Jam-Ansicht am Fernseher im Musikbereich
 src/main/remote.js       neue Befehle für StackPilot: jam-start, jam-stop, jam-status, jam-block, jam-limit
 ```

@@ -9,7 +9,7 @@ Gesammelte Ideen für spätere Ausbaustufen von Couchdeck.
 - **Songtexte** – synchron mitlaufende Lyrics über das freie LRCLIB (lrclib.net),
   Zeile für Zeile hervorgehoben.
 - **Musik bei ausgeschaltetem Monitor** – Couchdeck bleibt aktiv, solange Musik läuft,
-  auch wenn der Bildschirm aus ist; Steuerung per Controller (und später Handy-Fernbedienung).
+  auch wenn der Bildschirm aus ist; Steuerung per Controller (und später Mobilgerät als Fernbedienung).
   Passt gut zum WiiM als Ausgang.
 
 ## Player

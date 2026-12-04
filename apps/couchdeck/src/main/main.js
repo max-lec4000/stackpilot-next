@@ -18,7 +18,7 @@ const { YouTubeLogin } = require('./youtube-login');
 const sound = require('./sound');
 const { Remote } = require('./remote');
 const { JamHost, qrDataUri } = require('./jam-host');
-const { WebServer, OPEN_MODES } = require('./web-server');
+const { WebServer, OPEN_MODES, THEMES } = require('./web-server');
 const { Devices } = require('./web-devices');
 const { WebHost } = require('./web-host');
 const { Inbox } = require('./web-inbox');
@@ -47,7 +47,7 @@ const windowed = process.argv.includes('--windowed');
 // Ohne Bild (Fernseher aus): nur Musik-Jam, Fernsteuerung und Jellyfin – kein Fenster, kein Controller.
 // Startet die Startschleife (bash_profile) über /opt/couchdeck/couchdeck-headless.
 const headless = process.argv.includes('--headless-jam');
-// Weboberfläche (iPad/Handy/Laptop): wird weiter unten angelegt; send() meldet ihr Änderungen
+// Weboberfläche (Mobilgeräte): wird weiter unten angelegt; send() meldet ihr Änderungen
 let webHost = null;
 const WEB_CHANNELS = new Set(['player-state', 'player-queue', 'volume', 'refresh']);
 // Wayland-Backend wird im Startskript per --ozone-platform=wayland gesetzt
@@ -116,7 +116,7 @@ async function togglePip(on = !pip.active) {
   publishPip();
   return pip.state();
 }
-// YouTube vom Handy streamen (wie an einen Smart-TV); Musik-Jam hat Vorrang
+// YouTube vom Mobilgerät streamen (wie an einen Smart-TV); Musik-Jam hat Vorrang
 const cast = new CastReceiver({
   player, system, settings: () => config.get().cast, dataFile: path.join(config.DIR, 'cast.json'),
   blocked: () => (jam.active ? 'Musik-Jam läuft – erst den Jam beenden, dann streamen' : null),
@@ -975,7 +975,7 @@ const handlers = {
   'later:list': () => browse.laterRaw(),
   'later:has': (id) => watchlist.has(String(id)),
   'later:toggle': ({ id, title } = {}) => watchlist.toggle({ id: String(id), title: String(title || ''), from: 'Fernseher' }),
-  // Auftrag vom iPad, während der Fernseher aus war („startet dann von selbst“)
+  // Auftrag vom Mobilgerät, während der Fernseher aus war („startet dann von selbst“)
   'web:pending': () => browse.runPending(),
   'seerr:imdb': async (imdbId) => {
     if (!/^tt\d{5,10}$/.test(String(imdbId))) throw new Error('Ungültiger IMDb-Verweis.');
@@ -1045,6 +1045,8 @@ webHost = new WebHost({
   sendText: (t) => send('web-text', t),
   notify: (text) => { toast(text); if (player.active && !audioOnly()) player.osd(text, 2500); },
   inbox,
+  theme: () => (THEMES.includes(config.get().web?.theme) ? config.get().web.theme : 'holz'),
+  setTheme: (t) => { config.update({ web: { theme: t } }); log(`Weboberfläche: Farbwelt → ${t}`); },
   show: (item, opts) => showSent(item, opts),
   watchlist, yt,
   ytTitle: async (id) => {
@@ -1420,7 +1422,7 @@ app.whenReady().then(async () => {
   if (!headless) pads.start();
   applyWeb().catch((e) => log('Weboberfläche: ' + e.message));
   if (jf.loggedIn) jf.connectSocket();
-  // Streamen vom Handy (YouTube-App → „Couchdeck“), nur mit Bildschirm und nicht im Entwicklungsmodus
+  // Streamen vom Mobilgerät (YouTube-App → „Couchdeck“), nur mit Bildschirm und nicht im Entwicklungsmodus
   if (!headless && !windowed) cast.start().catch((e) => log('Cast: ' + e.message));
   await player.ensureMpv().catch((e) => toast('mpv konnte nicht gestartet werden: ' + e.message, 'error'));
   // Laufender Jam von vorhin (Fernseher aus/an, Neustart) oder Startwunsch von StackPilot

@@ -133,6 +133,33 @@ test('Eingaben, Text und Befehle nur über die Freigabeliste', async () => {
   } finally { await server.stop(); }
 });
 
+test('Seitendateien: gzip, ETag/304, Verzierung je Farbwelt; Farbwelt als Befehl', async () => {
+  const { server, port, pair, host } = await setup('send');
+  try {
+    const plain = await request(port, 'GET', '/style.css');
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers['content-encoding'], undefined, 'ohne Accept-Encoding unkomprimiert');
+    const etag = plain.headers.etag;
+    assert.ok(etag, 'ETag gesetzt');
+    const gz = await request(port, 'GET', '/style.css', { headers: { 'Accept-Encoding': 'gzip, deflate' } });
+    assert.equal(gz.headers['content-encoding'], 'gzip');
+    assert.match(gz.headers.vary || '', /Accept-Encoding/);
+    assert.equal((await request(port, 'GET', '/style.css', { headers: { 'If-None-Match': etag } })).status, 304);
+    for (const t of ['holz', 'ziegel', 'moos', 'messing']) {
+      const r = await request(port, 'GET', `/deko-${t}.svg`);
+      assert.equal(r.status, 200, t);
+      assert.equal(r.headers['content-type'], 'image/svg+xml');
+      assert.ok(r.text.includes(`id="${t}-wall"`) && r.text.includes(`id="${t}-hero"`), `${t}: Wand und Hauptkachel`);
+      assert.ok(!r.text.includes('style='), `${t}: keine Inline-Styles (CSP)`);
+    }
+    assert.equal((await request(port, 'GET', '/deko-grau.svg')).status, 404, 'Schlicht hat keine Verzierung');
+    const cookie = await pair();
+    assert.equal((await request(port, 'POST', '/api/cmd', { body: { name: 'theme', arg: 'moos' }, cookie })).status, 200);
+    assert.equal((await request(port, 'POST', '/api/cmd', { body: { name: 'theme', arg: 'lila' }, cookie })).status, 400);
+    assert.deepEqual(host.calls.at(-1), ['cmd', 'theme', 'moos']);
+  } finally { await server.stop(); }
+});
+
 test('Freigabeliste prüft Argumente', () => {
   assert.equal(COMMANDS.seek({ to: 12 }), true);
   assert.equal(COMMANDS.seek({ by: -10, target: 'music' }), true);
@@ -141,6 +168,9 @@ test('Freigabeliste prüft Argumente', () => {
   assert.equal(COMMANDS.shuffle('ja'), false);
   assert.equal(COMMANDS.queue(undefined), true);
   assert.equal(COMMANDS.queue({}), false);
+  assert.equal(COMMANDS.theme('holz'), true);
+  assert.equal(COMMANDS.theme('grau'), true);
+  assert.equal(COMMANDS.theme('<script>'), false);
 });
 
 test('Cover nur für freigegebene Verweise; falsche Codes werden gebremst', async () => {

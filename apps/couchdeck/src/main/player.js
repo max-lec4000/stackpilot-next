@@ -486,7 +486,7 @@ class Player extends EventEmitter {
     this.setLoading(true, id && typeof id === 'object' ? id.title : '');
     if (this.mpvTainted) await this.restartMpv('vorige YouTube-Wiedergabe hing').catch(() => {});
     await this.ensureMpv();
-    // startAt: Startstelle (z. B. vom Handy übernommen, das gerade bei 3:20 war)
+    // startAt: Startstelle (z. B. vom Mobilgerät übernommen, das gerade bei 3:20 war)
     if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
     if (typeof id === 'string' && id.startsWith('nd-')) return this.playNdCurrent(id, opts, gen);
     const item = await this.jf.item(id);

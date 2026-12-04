@@ -189,7 +189,7 @@ async function screenshot(port, file) {
     const electron = dexec("pgrep -o -f '^/opt/couchdeck/electron/electron --ozone' >/dev/null && echo ok || echo nein");
     assert.match(electron, /ok/, 'Beenden-Muster passt auf den Electron-Hauptprozess');
   });
-  await step('Streamen vom Handy: Empfänger läuft (DIAL im Heimnetz), Menü zeigt ihn', async () => {
+  await step('Streamen vom Mobilgerät: Empfänger läuft (DIAL im Heimnetz), Menü zeigt ihn', async () => {
     const st = await until(() => evaluate(9333, "cd.call('cast:status').then((s) => s.running && s)"), 30000, 'Cast-Empfänger');
     assert.equal(st.name, 'Couchdeck');
     // DIAL-Port 8099 (hex 1FA3) lauscht (ohne ss im Abbild: direkt aus /proc)

@@ -94,6 +94,19 @@ test('Befehle gehen an die Couchdeck-Handler; Warteschlange und Status gekürzt'
   await assert.rejects(host.command('sys:power', 'reboot', dev));
 });
 
+test('Farbwelt: Standard Holz, Wahl wird gespeichert und an alle Geräte verteilt', async () => {
+  assert.equal(new WebHost(deps()).state().theme, 'holz', 'ohne Einstellung Holz');
+  let saved = 'holz';
+  const d = deps({ theme: () => saved, setTheme: (t) => { saved = t; } });
+  const host = new WebHost(d);
+  let changes = 0;
+  host.on('state', () => changes++);
+  await host.command('theme', 'ziegel', { id: 'd1', name: 'iPad' });
+  assert.equal(saved, 'ziegel');
+  assert.equal(host.state().theme, 'ziegel');
+  assert.ok(changes >= 1, 'Geräte bekommen den neuen Zustand');
+});
+
 test('Film-Infos und Hinweis am TV (gedrosselt)', async () => {
   const d = deps({ playback: { publicState: () => ({ active: true, audio: false, source: 'jellyfin', itemId: 'film1', title: 'Matrix' }) } });
   const host = new WebHost(d);

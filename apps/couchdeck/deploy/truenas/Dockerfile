@@ -2,7 +2,7 @@
 # Enthalten: Electron, cage (Wayland-Kiosk), mpv, PipeWire, yt-dlp, Poppler (PDF-Seiten für „Geschickt“), VA-API-Treiber für AMD und Intel.
 # Läuft im Host-Netz mit /dev/dri, /dev/input, /dev/snd und /run/udev (lesend); siehe couchdeck-app.yaml.
 # Bauen im Repo-Wurzelordner:  docker build -f apps/couchdeck/deploy/truenas/Dockerfile -t couchdeck:test .
-# Laufzeit-Abhängigkeiten (Streamen vom Handy: yt-cast-receiver) genau nach package-lock.json, ohne Paket-Skripte
+# Laufzeit-Abhängigkeiten (Streamen vom Mobilgerät: yt-cast-receiver) genau nach package-lock.json, ohne Paket-Skripte
 FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS deps
 WORKDIR /deps
 COPY apps/couchdeck/package.json apps/couchdeck/package-lock.json ./

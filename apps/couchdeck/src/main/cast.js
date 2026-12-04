@@ -1,14 +1,14 @@
 'use strict';
-// YouTube vom Handy an Couchdeck streamen („Cast“ in der YouTube-App, gleiches WLAN).
+// YouTube vom Mobilgerät an Couchdeck streamen („Cast“ in der YouTube-App, gleiches WLAN).
 // Grundlage: yt-cast-receiver (DIAL + YouTubes Lounge-Protokoll, wie bei Smart-TVs). Abgespielt
 // wird mit dem vorhandenen YouTube-Player (yt-dlp/mpv, SponsorBlock, Bot-Ausweg).
-// Keine YouTube-Empfehlungen: „Als Nächstes“ kommt nur aus der Warteschlange am Handy, Autoplay aus.
+// Keine YouTube-Empfehlungen: „Als Nächstes“ kommt nur aus der Warteschlange am Mobilgerät, Autoplay aus.
 const fs = require('fs');
 const http = require('http');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
-/** Warteschlange nur aus den vom Handy gewählten Videos (statt YouTubes „Als Nächstes“). */
+/** Warteschlange nur aus den vom Mobilgerät gewählten Videos (statt YouTubes „Als Nächstes“). */
 function queueNeighbours(target, videoIds) {
   const ids = Array.isArray(videoIds) ? videoIds : [];
   const i = ids.indexOf(target?.id);
@@ -22,7 +22,7 @@ class CastReceiver {
    * @param {object} o.player   Couchdeck-Player (playYouTube, setPause, seekAbsolute, stop, state, events)
    * @param {object} o.system   setVolume/getVolume
    * @param {() => object} o.settings  config.cast
-   * @param {string} o.dataFile  gemerkte Gerätekennung (damit das Handy Couchdeck wiedererkennt)
+   * @param {string} o.dataFile  gemerkte Gerätekennung (damit das Mobilgerät Couchdeck wiedererkennt)
    * @param {() => string|null} o.blocked  Grund, warum gerade nicht gecastet werden darf (z. B. Musik-Jam)
    * @param {(msg: string) => void} o.notify  kurzer Hinweis am TV
    * @param {() => string[]} o.lanAddresses  Adressen im Heimnetz (DIAL nur dort, nicht im Tailnet)
@@ -31,7 +31,7 @@ class CastReceiver {
     Object.assign(this, { player, system, settingsFn: settings, dataFile, blocked, notify, log, lanAddresses, fetch, load });
     this.receiver = null;
     this.castPlayer = null;
-    this.castVideoId = null; // gerade vom Handy gestartetes Video
+    this.castVideoId = null; // gerade vom Mobilgerät gestartetes Video
     this.pairing = null;
     this.lastError = null;
   }
@@ -55,7 +55,7 @@ class CastReceiver {
     let lib;
     try { lib = await this.load(); } catch (e) {
       this.lastError = 'nicht installiert';
-      this.log('Cast: yt-cast-receiver fehlt – Streamen vom Handy aus (' + e.message + ')');
+      this.log('Cast: yt-cast-receiver fehlt – Streamen vom Mobilgerät aus (' + e.message + ')');
       return this.status();
     }
     const Lib = lib.default ? lib : { default: lib };
@@ -115,8 +115,8 @@ class CastReceiver {
       logLevel: Constants?.LOG_LEVELS?.WARN ?? 'warn',
     };
     const receiver = new Lib.default(castPlayer, options);
-    receiver.on('senderConnect', (sender) => this.notify(`📱 ${sender?.name || 'Handy'} verbunden`));
-    receiver.on('senderDisconnect', (sender) => this.notify(`📱 ${sender?.name || 'Handy'} getrennt`));
+    receiver.on('senderConnect', (sender) => this.notify(`📱 ${sender?.name || 'Mobilgerät'} verbunden`));
+    receiver.on('senderDisconnect', (sender) => this.notify(`📱 ${sender?.name || 'Mobilgerät'} getrennt`));
     receiver.on('error', (e) => this.log('Cast: ' + (e?.message || e)));
     // Die Bibliothek bindet nur SSDP an die Heimnetz-Adresse; ihren DIAL-Webserver (express) startet sie
     // ohne Adresse – also auf allen Schnittstellen (auch Tailscale). Für diesen einen Start die Adresse
@@ -144,10 +144,10 @@ class CastReceiver {
     return this.status();
   }
 
-  /** Läuft gerade das vom Handy gestartete Video? */
+  /** Läuft gerade das vom Mobilgerät gestartete Video? */
   ours() { return !!this.castVideoId && this.player.current?.item?.Id === this.castVideoId; }
 
-  /** Zustandsänderungen am TV (Pause mit dem Controller, Ende, Stopp) ans Handy melden. */
+  /** Zustandsänderungen am TV (Pause mit dem Controller, Ende, Stopp) ans Mobilgerät melden. */
   onPlayerState(st) {
     if (!this.castPlayer || !this.ours()) return;
     const S = this.statuses;
@@ -158,7 +158,7 @@ class CastReceiver {
   async onPlayerEnded(ev) {
     if (!this.castPlayer || !this.castVideoId || ev?.item?.Id !== this.castVideoId) return;
     if (!ev.reason) {
-      // Video zu Ende: nächstes aus der Warteschlange am Handy (keine YouTube-Vorschläge)
+      // Video zu Ende: nächstes aus der Warteschlange am Mobilgerät (keine YouTube-Vorschläge)
       try { await this.castPlayer.pause(); await this.castPlayer.next(); } catch (e) { this.log('Cast: ' + e.message); }
     } else {
       this.castVideoId = null;
@@ -168,7 +168,7 @@ class CastReceiver {
 
   /** „Mit TV-Code verbinden“: Code anzeigen (wird alle 5 Minuten erneuert). */
   pairingCode(onCode) {
-    if (!this.receiver) throw new Error('Streamen vom Handy ist aus');
+    if (!this.receiver) throw new Error('Streamen vom Mobilgerät ist aus');
     this.stopPairing();
     const svc = this.receiver.getPairingCodeRequestService();
     svc.on('response', (code) => onCode(String(code).replace(/(\d{3})(?=\d)/g, '$1 ')));
@@ -189,7 +189,7 @@ class CastReceiver {
     const s = this.settings;
     return {
       enabled: !!s.enabled, running: !!this.receiver, name: s.name, error: this.lastError,
-      senders: this.receiver ? (this.receiver.getConnectedSenders?.() || []).map((x) => x.name || 'Handy') : [],
+      senders: this.receiver ? (this.receiver.getConnectedSenders?.() || []).map((x) => x.name || 'Mobilgerät') : [],
     };
   }
 }

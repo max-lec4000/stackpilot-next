@@ -924,7 +924,7 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 .web-dialog .muted { color: var(--muted); }
 .web-dialog .small { font-size: 0.95rem; }
 
-/* Geschickt (vom iPad/Handy) und Zeigen */
+/* Geschickt (vom Mobilgerät) und Zeigen */
 .sent-grid { grid-template-columns: repeat(auto-fill, 19rem); }
 .sent-card .img { background-size: cover; }
 .sent-card .fallback { flex-direction: column; gap: 0.5rem; }

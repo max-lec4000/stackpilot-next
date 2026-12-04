@@ -1,8 +1,13 @@
 'use strict';
-// Couchdeck-Weboberfläche (iPad, Handy, Laptop). Ohne fremde Bibliotheken; alle Texte nur als Text.
+// Couchdeck-Weboberfläche für Mobilgeräte (Entwurf B4: Kacheln, Farbwelten mit Materialverzierung).
+// Bereiche: Start, Läuft gerade, Stöbern, Schicken, Status, Fernbedienung – über Kacheln, Punkte unten oder Wischen.
+// Ohne fremde Bibliotheken; alle Texte nur als Text, keine Inline-Stile (CSP).
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { state: null, tab: localStorage.getItem('cdweb.tab') || 'remote', side: 'queue', queueRev: null, infoFor: null, es: null, device: null };
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const AREAS = ['home', 'now', 'browse', 'send', 'status', 'remote'];
+  const AREA_TITLE = { now: 'Läuft gerade', browse: 'Stöbern', send: 'Schicken', status: 'Status', remote: 'Fernbedienung' };
+  const S = { state: null, tab: localStorage.getItem('cdweb.tab') || 'home', side: 'queue', queueRev: null, infoFor: null, es: null, device: null, rights: new Set() };
 
   // ---------- Hilfen ----------
 
@@ -14,7 +19,8 @@
     if (!data.ok) throw new Error(data.error || 'Fehler');
     return data;
   }
-  const cmd = (name, arg) => api('cmd', arg === undefined ? { name } : { name, arg }).then((d) => d.data).catch((e) => { toast(e.message); throw e; });
+  const quiet = (name, arg) => api('cmd', arg === undefined ? { name } : { name, arg }).then((d) => d.data);
+  const cmd = (name, arg) => quiet(name, arg).catch((e) => { toast(e.message); throw e; });
   let toastTimer = null;
   function toast(text) {
     const t = $('toast'); t.textContent = text; t.hidden = false;
@@ -27,9 +33,96 @@
   };
   const coverUrl = (ref, s = 300) => `/cover?ref=${encodeURIComponent(ref)}&s=${s}`;
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-  function show(id) {
-    for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  function icon(d) {
+    const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'currentColor'); svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(SVGNS, 'path'); p.setAttribute('d', d); svg.append(p); return svg;
   }
+  const P_PLAY = 'M7 4v16l13-8z';
+  const P_PAUSE = 'M7 5h4v14H7zM13 5h4v14h-4z';
+  function setPlay(btn, paused) {
+    if (btn.dataset.p === String(paused)) return;
+    btn.dataset.p = String(paused);
+    btn.replaceChildren(icon(paused ? P_PLAY : P_PAUSE));
+    btn.setAttribute('aria-label', paused ? 'Abspielen' : 'Pause');
+  }
+  function show(id, dir = 0) {
+    for (const s of document.querySelectorAll('.screen')) {
+      const on = s.id === id;
+      const was = !s.hidden;
+      s.hidden = !on;
+      s.classList.remove('enter-next', 'enter-prev');
+      if (on && !was && dir) { void s.offsetWidth; s.classList.add(dir > 0 ? 'enter-next' : 'enter-prev'); }
+    }
+  }
+
+  // ---------- Farbwelt und Materialverzierung ----------
+
+  const THEMES = ['holz', 'ziegel', 'moos', 'messing', 'grau'];
+  const THEME_BG = { holz: '#1a130e', ziegel: '#1c1110', moos: '#15160f', messing: '#1d1915', grau: '#161513' };
+  const dekoCache = new Map();
+
+  /** Jede Fläche mit data-slot bekommt die passende Verzierung (Symbol <farbwelt>-<slot> aus deko-<farbwelt>.svg). */
+  function decorate(root = document) {
+    for (const host of root.querySelectorAll('[data-slot]:not(use)')) {
+      if (host.querySelector(':scope > svg.deco')) continue;
+      const svg = document.createElementNS(SVGNS, 'svg');
+      svg.setAttribute('class', 'deco'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+      const u = document.createElementNS(SVGNS, 'use');
+      u.setAttribute('data-slot', host.dataset.slot); u.setAttribute('width', '100%'); u.setAttribute('height', '100%');
+      svg.append(u); host.prepend(svg);
+    }
+    setSlots(S.dekoReady || null);
+  }
+  function setSlots(theme) {
+    for (const u of document.querySelectorAll('use[data-slot]')) {
+      if (theme) u.setAttribute('href', `#${theme}-${u.getAttribute('data-slot')}`); else u.removeAttribute('href');
+    }
+  }
+  function applyTheme(t) {
+    if (!THEMES.includes(t)) t = 'holz';
+    if (S.theme === t) return;
+    S.theme = t;
+    document.body.dataset.theme = t;
+    localStorage.setItem('cdweb.theme', t);
+    $('theme-color').setAttribute('content', THEME_BG[t]);
+    for (const b of document.querySelectorAll('.swatch')) b.setAttribute('aria-pressed', String(b.dataset.theme === t));
+    if (t === 'grau') { S.dekoReady = null; $('deko').textContent = ''; setSlots(null); return; }
+    let p = dekoCache.get(t);
+    if (!p) {
+      p = fetch(`/deko-${t}.svg`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+        .then((txt) => new DOMParser().parseFromString(txt, 'image/svg+xml').documentElement);
+      dekoCache.set(t, p);
+      p.catch(() => dekoCache.delete(t));
+    }
+    p.then((svg) => {
+      if (S.theme !== t) return;
+      $('deko').replaceChildren(document.importNode(svg, true));
+      S.dekoReady = t;
+      setSlots(t);
+    }).catch(() => { /* ohne Verzierung weiter */ });
+  }
+  decorate();
+  applyTheme(localStorage.getItem('cdweb.theme') || 'holz');
+
+  for (const b of document.querySelectorAll('.swatch')) {
+    b.addEventListener('click', () => {
+      const t = b.dataset.theme;
+      S.themeSetAt = Date.now();
+      applyTheme(t);
+      cmd('theme', t).catch(() => {});
+    });
+  }
+
+  // ---------- Uhr ----------
+
+  function tick() {
+    const d = new Date();
+    $('clock').textContent = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    const day = d.toLocaleDateString('de-DE', { weekday: 'long' });
+    $('clock-sub').textContent = [day, S.state ? (S.state.screen ? 'Fernseher an' : 'Fernseher aus') : null].filter(Boolean).join(' · ');
+  }
+  tick();
+  setInterval(tick, 10_000);
 
   // ---------- Koppeln ----------
 
@@ -39,6 +132,7 @@
     let me;
     try { me = await api('me' + (pairToken ? '?t=' + encodeURIComponent(pairToken) : '')); } catch (e) { show('screen-pair'); $('pair-error').textContent = e.message; $('pair-error').hidden = false; return; }
     S.paired = !!me.paired; S.rights = new Set(me.rights || []); S.device = me.name;
+    for (const img of document.querySelectorAll('img[data-failed]')) img.dataset.failAt = '0'; // neue Rechte → Cover gleich neu versuchen
     if (me.paired) { if (pairToken) history.replaceState(null, '', '/'); return startApp(); }
     if (pairToken || S.wantPair || !S.rights.size) { S.me = me; return showPair(me); }
     return startApp(); // ohne Koppeln erlaubt (Einstellung am Fernseher)
@@ -47,6 +141,8 @@
   function showPair(me = {}) {
     S.es?.close(); S.es = null;
     $('tabs').hidden = true;
+    $('top').dataset.mode = 'home';
+    $('go-search').hidden = true; $('go-remote').hidden = true;
     show('screen-pair');
     const viaLink = pairToken && me.linkValid;
     $('code-input').hidden = $('code-label').hidden = !!viaLink;
@@ -64,37 +160,84 @@
     $('pair-error').hidden = true;
     const viaLink = !$('code-input').hidden ? null : pairToken;
     try {
-      const r = await api('pair', viaLink ? { token: viaLink, name: $('name-input').value } : { code: $('code-input').value.trim(), name: $('name-input').value });
+      await api('pair', viaLink ? { token: viaLink, name: $('name-input').value } : { code: $('code-input').value.trim(), name: $('name-input').value });
       S.wantPair = false;
       history.replaceState(null, '', '/');
       boot();
     } catch (e) { $('pair-error').textContent = e.message; $('pair-error').hidden = false; }
   });
 
-  // ---------- App ----------
+  // ---------- Bereiche ----------
 
-  const TAB_RIGHT = { remote: 'remote', now: 'player', browse: ['browse', 'music'], send: 'send', status: 'status' };
-  const canTab = (t) => [].concat(TAB_RIGHT[t] || []).some((r) => S.rights?.has(r));
+  const TAB_RIGHT = { now: 'player', browse: ['browse', 'music'], send: 'send', status: 'status', remote: 'remote' };
+  const canTab = (t) => (t === 'home' ? S.rights?.size > 0 : [].concat(TAB_RIGHT[t] || []).some((r) => S.rights?.has(r)));
+  const areas = () => AREAS.filter(canTab);
+
   function startApp() {
-    $('tabs').hidden = false;
     for (const b of document.querySelectorAll('.tab')) b.hidden = !canTab(b.dataset.tab);
+    $('tabs').hidden = areas().length < 2;
+    $('go-search').hidden = !canTab('browse');
+    $('go-remote').hidden = !canTab('remote');
     $('show-ctl').dataset.allowed = S.rights.has('remote') ? '1' : '';
+    BR.home = null; S.homeAt = 0; S.statusAt = 0;
     setTab(S.tab);
     connect();
   }
 
-  function setTab(tab) {
-    const tabs = ['remote', 'now', 'browse', 'send', 'status'].filter(canTab);
-    S.tab = tabs.includes(tab) ? tab : tabs[0] || 'send';
+  function setTab(tab, dir = 0) {
+    const list = areas();
+    const next = list.includes(tab) ? tab : list[0] || 'send';
+    if (!dir && S.tab && next !== S.tab && list.includes(S.tab)) dir = Math.sign(list.indexOf(next) - list.indexOf(S.tab));
+    S.tab = next;
     localStorage.setItem('cdweb.tab', S.tab);
     for (const b of document.querySelectorAll('.tab')) b.toggleAttribute('aria-current', b.dataset.tab === S.tab);
-    show('screen-' + S.tab);
+    show('screen-' + S.tab, dir);
+    $('top').dataset.mode = S.tab === 'home' ? 'home' : 'area';
+    $('area-title').textContent = AREA_TITLE[S.tab] || '';
+    $('area-badge').hidden = true;
+    if (S.tab === 'home') loadHome();
     if (S.tab === 'now') { S.queueRev = null; render(); }
     if (S.tab === 'status') loadStatus();
     if (S.tab === 'send') loadSent();
     if (S.tab === 'browse') loadBrowse();
+    window.scrollTo(0, 0);
   }
   for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => setTab(b.dataset.tab));
+  $('go-home').addEventListener('click', () => setTab('home'));
+  $('go-remote').addEventListener('click', () => setTab('remote'));
+  $('go-search').addEventListener('click', () => { BR.focus = null; setTab('browse'); $('br-q').focus(); });
+
+  function go(where) {
+    const [area, sc] = where.split(':');
+    if (area === 'browse') {
+      BR.q = ''; $('br-q').value = '';
+      BR.focus = sc === 'later' ? 'later' : null;
+      BR.scope = !sc || sc === 'later' ? 'all' : sc;
+      if (!canBrowse()) BR.scope = 'music';
+    }
+    setTab(area);
+  }
+  for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => go(b.dataset.go));
+
+  // Wischen links/rechts wechselt den Bereich (nicht auf Reglern, Listen zum Seitwärtsblättern, Touchpad und in Blättern)
+  (() => {
+    let sw = null;
+    const SKIP = '.br-row, input, textarea, .touchpad, .dpad, .fader-box, .seek, .sheet';
+    document.addEventListener('touchstart', (e) => {
+      sw = null;
+      if (e.touches.length !== 1 || !S.es || e.target.closest?.(SKIP)) return;
+      sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      if (!sw) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sw.x; const dy = t.clientY - sw.y; const dt = Date.now() - sw.t;
+      sw = null;
+      if (Math.abs(dx) < 80 || Math.abs(dx) < 2 * Math.abs(dy) || dt > 800) return;
+      const list = areas(); const i = list.indexOf(S.tab); const n = list[i + (dx < 0 ? 1 : -1)];
+      if (n) setTab(n, dx < 0 ? 1 : -1);
+    }, { passive: true });
+  })();
 
   function connect() {
     S.es?.close();
@@ -108,7 +251,11 @@
       if (es.readyState === EventSource.CLOSED) setTimeout(() => { if (S.es === es) boot(); }, 1500);
     };
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.es && S.es.readyState === EventSource.CLOSED) connect(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (S.es && S.es.readyState === EventSource.CLOSED) connect();
+    if (S.tab === 'home') loadHome();
+  });
 
   // ---------- Fernbedienung ----------
 
@@ -116,13 +263,14 @@
   for (const b of document.querySelectorAll('[data-key]')) b.addEventListener('click', () => press(b.dataset.key));
   for (const b of document.querySelectorAll('[data-ctl]')) b.addEventListener('click', () => cmd('control', { cmd: b.dataset.ctl }).catch(() => {}));
 
-  $('pad-toggle').addEventListener('click', () => {
-    const dpad = $('dpad').hidden;
-    $('dpad').hidden = !dpad; $('touchpad').hidden = dpad;
-    $('pad-toggle').textContent = dpad ? 'Touchpad' : 'Steuerkreuz';
-    localStorage.setItem('cdweb.dpad', dpad ? '1' : '');
-  });
-  if (localStorage.getItem('cdweb.dpad')) { $('dpad').hidden = false; $('touchpad').hidden = true; $('pad-toggle').textContent = 'Touchpad'; }
+  // Steuerkreuz ist Standard; das Touchpad gibt es auf Wunsch
+  function setPad(touch) {
+    $('touchpad').hidden = !touch; $('dpad').hidden = touch;
+    $('pad-toggle').textContent = touch ? 'Steuerkreuz' : 'Touchpad';
+    localStorage.setItem('cdweb.pad', touch ? 'touch' : '');
+  }
+  $('pad-toggle').addEventListener('click', () => setPad($('touchpad').hidden));
+  setPad(localStorage.getItem('cdweb.pad') === 'touch');
 
   // Touchpad: wischen = Richtung (lange Wischer = mehrere Schritte), tippen = OK, zwei Finger tippen = Zurück
   (() => {
@@ -156,7 +304,7 @@
     pad.addEventListener('pointercancel', () => { start = null; fingers = 0; });
   })();
 
-  // Tastatur am Laptop: Pfeile, Enter, Esc/Backspace
+  // Tastatur (Laptop, Tablet mit Tastatur): Pfeile, Enter, Esc/Backspace
   document.addEventListener('keydown', (e) => {
     if (S.tab !== 'remote' || !$('text-sheet').hidden || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
     const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Escape: 'back', Backspace: 'back' };
@@ -193,12 +341,16 @@
 
   // ---------- Darstellung ----------
 
+  const SOURCE = (now) => ({ navidrome: 'Musik', jellyfin: now.music ? 'Musik' : 'Film / Serie', youtube: 'YouTube' }[now.source] || (now.music ? 'Musik' : 'Video'));
+
   function render() {
     const st = S.state;
     if (!st) return;
+    if (st.theme && Date.now() - (S.themeSetAt || 0) > 3000) applyTheme(st.theme);
+    tick();
     // Textfeld am TV geöffnet → Eingabe anbieten (einmal je Öffnen)
     const tOpen = !!st.text?.open;
-    if (tOpen && !S.textWasOpen && S.tab === 'remote') openSheet(false);
+    if (tOpen && !S.textWasOpen && canTab('remote')) openSheet(false);
     if (!tOpen && S.textWasOpen && !$('text-sheet').hidden && !sheetManual) closeSheet();
     else if (!$('text-sheet').hidden) { $('text-input').disabled = !tOpen; }
     S.textWasOpen = tOpen;
@@ -211,6 +363,8 @@
       $('mini-sub').textContent = [now.artist, now.paused ? 'pausiert' : null].filter(Boolean).join(' · ');
       setCover($('mini-cover'), now.cover, 120);
     }
+    renderVol(st);
+    if (S.tab === 'home') renderHome();
     if (S.tab === 'now') renderNow(st);
     renderShow(st);
     const sentKey = `${st.sent?.count}|${st.sent?.last}`;
@@ -218,52 +372,159 @@
     S.sentKey = sentKey;
   }
 
+  const COVER_RIGHTS = ['player', 'remote', 'browse', 'music']; // wie /cover im Webdienst
   function setCover(img, ref, size) {
-    if (!ref) { img.hidden = true; img.removeAttribute('src'); return false; }
-    const src = coverUrl(ref, size);
-    if (img.getAttribute('src') !== src) img.src = src;
+    if (!ref || !COVER_RIGHTS.some((r) => S.rights?.has(r))) { img.hidden = true; img.removeAttribute('src'); delete img.dataset.base; return false; }
+    const base = coverUrl(ref, size);
+    // neu laden, wenn sich das Cover ändert oder der letzte Versuch fehlschlug – höchstens alle 10 s und mit Zähler,
+    // weil WebKit eine Fehlantwort für dieselbe Adresse sonst wiederverwendet
+    const retry = img.dataset.failed === base && Date.now() - Number(img.dataset.failAt || 0) > 10000;
+    if (img.dataset.base !== base || retry) {
+      img.dataset.base = base; delete img.dataset.failed;
+      img.src = retry ? `${base}&r=${Date.now() % 1e6}` : base;
+    }
     img.hidden = false;
     return true;
   }
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.dataset.base) { img.dataset.failed = img.dataset.base; img.dataset.failAt = String(Date.now()); }
+  }, true);
+
+  // Lautstärke: alle Regler (Start und Läuft gerade) zeigen denselben Wert; beim Ziehen nicht vom Live-Zustand zurücksetzen
+  function setFader(box, val, mute) {
+    const inp = box.querySelector('.fader');
+    if (val != null && Number(inp.value) !== val) inp.value = val;
+    box.querySelector('.fader-fill').style.width = (val ?? 0) + '%';
+    box.classList.toggle('high', (val ?? 0) >= 42);
+    box.querySelector('.vol-num').textContent = mute ? 'stumm' : val != null ? val + ' %' : '–';
+  }
+  function renderVol(st) {
+    if (Date.now() - (S.volTouched || 0) < 1500) return;
+    const v = st.volume || {};
+    for (const box of document.querySelectorAll('.fader-box')) setFader(box, Number.isFinite(v.volume) ? v.volume : null, v.mute);
+  }
+  let volTimer = null;
+  function setVolume(value) {
+    value = Math.max(0, Math.min(100, Math.round(value)));
+    S.volTouched = Date.now(); S.volValue = value;
+    for (const box of document.querySelectorAll('.fader-box')) setFader(box, value, false);
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => { S.volTouched = Date.now(); cmd('volume', value).catch(() => {}); }, 120);
+  }
+  for (const inp of document.querySelectorAll('.fader')) inp.addEventListener('input', () => setVolume(Number(inp.value)));
+  for (const b of document.querySelectorAll('.vol-step')) {
+    b.addEventListener('click', () => {
+      const cur = Date.now() - (S.volTouched || 0) < 1500 && S.volValue != null ? S.volValue : S.state?.volume?.volume ?? 50;
+      setVolume(cur + Number(b.dataset.step));
+    });
+  }
+
+  // ---------- Start ----------
+
+  async function loadHome() {
+    renderHome();
+    const t = Date.now();
+    if (S.rights.has('browse') && t - (S.homeAt || 0) > 60_000) {
+      S.homeAt = t;
+      try { BR.home = await quiet('browse-home'); } catch { S.homeAt = 0; }
+      renderHome();
+    }
+    if (S.rights.has('status') && t - (S.statusAt || 0) > 120_000) {
+      S.statusAt = t;
+      try { S.statusBrief = await quiet('status'); } catch { S.statusAt = 0; }
+      renderHome();
+    }
+  }
+
+  function renderHome() {
+    const st = S.state; const h = BR.home;
+    for (const t of document.querySelectorAll('#screen-home [data-need]')) t.hidden = !t.dataset.need.split(' ').some((r) => S.rights?.has(r));
+    if (h && !h.youtube) $('t-youtube').hidden = true;
+    $('h-now').hidden = !canTab('now');
+    $('h-resume').hidden = !S.rights?.has('browse');
+    // Weiterschauen (sonst das Erste von der Merkliste)
+    const later = [...(h?.later || []), ...(h?.ytLater || [])];
+    const res = h?.resume?.[0] || null;
+    const it = res || later[0] || null;
+    S.homeItem = it;
+    $('h-resume-eyebrow').textContent = res || !it ? 'Weiterschauen' : 'Später am TV';
+    $('h-resume-title').textContent = it ? it.title || '–' : h ? 'Nichts angefangen' : '…';
+    $('h-resume-sub').textContent = it ? it.sub || '' : h ? 'Im Kino etwas aussuchen' : '';
+    const src = it ? imgSrc(it.image, 480) : null;
+    const im = $('h-resume-img');
+    if (src) { if (im.getAttribute('src') !== src) im.src = src; im.hidden = false; } else { im.hidden = true; im.removeAttribute('src'); }
+    $('h-resume-none').hidden = !!src;
+    $('h-resume-none').textContent = it?.type === 'yt' ? '▶' : '🎞';
+    $('h-resume-bar').hidden = !(it?.progress > 0);
+    $('h-resume-fill').style.width = Math.round((it?.progress || 0) * 100) + '%';
+    // Unterzeilen der Kacheln
+    $('t-later-sub').textContent = h ? (later.length ? `${later.length} für später` : 'Noch leer') : 'Später am TV';
+    $('t-youtube-sub').textContent = h?.ytLater?.length ? `${h.ytLater.length} für später` : 'Suchen und schauen';
+    const n = st?.sent?.count || 0;
+    $('t-sent-sub').textContent = n ? `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}` : 'Fotos, PDFs, Links';
+    const sv = S.statusBrief?.services;
+    const bad = sv ? sv.filter((x) => !x.up).length : 0;
+    $('t-status-sub').textContent = sv ? (bad ? `${bad} ${bad === 1 ? 'Dienst' : 'Dienste'} gestört` : 'Alles in Ordnung') : 'Speicher und Dienste';
+    if (st && canTab('now')) renderHomeNow(st);
+  }
+  $('h-resume').addEventListener('click', () => (S.homeItem ? openBrSheet(S.homeItem) : go('browse:video')));
+  $('h-now-open').addEventListener('click', () => setTab('now'));
+
+  function renderHomeNow(st) {
+    const now = st.now;
+    $('h-now-open').hidden = !now; $('h-transport').hidden = !now; $('h-idle').hidden = !!now;
+    if (!now) return;
+    const has = setCover($('h-cover'), now.cover, 300);
+    $('h-cover-none').hidden = has;
+    $('h-cover-none').textContent = now.music ? '♪' : '🎞';
+    $('h-eyebrow').textContent = now.paused ? 'Läuft gerade · Pause' : 'Läuft gerade';
+    $('h-title').textContent = now.title || '';
+    $('h-artist').textContent = now.artist || '';
+    $('h-meta').textContent = `${SOURCE(now)} · ${fmt(now.pos)}${now.duration ? ' von ' + fmt(now.duration) : ''}`;
+    setPlay($('h-play'), !!now.paused);
+  }
+
+  // ---------- Läuft gerade ----------
 
   function renderNow(st) {
     const now = st.now;
     $('now-empty').hidden = !!now; $('now').hidden = !now;
+    const badge = $('area-badge');
+    badge.hidden = !now;
     if (!now) return;
+    badge.textContent = `${now.music ? 'Musik' : now.source === 'youtube' ? 'YouTube' : 'Film'} am Fernseher${now.paused ? ' · Pause' : ''}`;
     const has = setCover($('now-cover'), now.cover, 600);
     $('now-cover-none').hidden = has;
-    $('now-cover-none').textContent = now.music ? '♪' : '🎞';
-    $('now-source').textContent = { navidrome: 'Musik', jellyfin: now.music ? 'Musik' : 'Film / Serie', youtube: 'YouTube' }[now.source] || '';
+    $('now-cover-none').textContent = now.music ? '♪' : now.source === 'youtube' ? '▶' : '🎞';
+    $('now-source').textContent = SOURCE(now);
     $('now-title').textContent = now.title || '';
     $('now-sub').textContent = [now.artist, now.album].filter(Boolean).join(' · ');
-    $('now-play').textContent = now.paused ? '▶' : '⏸';
+    setPlay($('now-play'), !!now.paused);
     const pct = now.duration ? Math.min(100, (now.pos / now.duration) * 100) : 0;
     $('seek-fill').style.width = pct + '%';
     $('t-pos').textContent = fmt(now.pos); $('t-dur').textContent = fmt(now.duration);
-    const v = st.volume || {};
-    // Beim Ziehen (iPad: Regler bekommt keinen Fokus) nicht vom Live-Zustand zurücksetzen lassen
-    const dragging = Date.now() - (S.volTouched || 0) < 1500;
-    if (!dragging && Number.isFinite(v.volume)) $('vol').value = v.volume;
-    if (!dragging) $('vol-val').textContent = v.mute ? 'stumm' : Number.isFinite(v.volume) ? v.volume + ' %' : '';
     const q = st.queue || {};
     $('music-toggles').hidden = !now.music;
+    $('video-toggles').hidden = now.music;
     $('shuffle').toggleAttribute('aria-pressed', !!q.shuffle);
     $('shuffle').classList.toggle('on', !!q.shuffle);
-    $('repeat').textContent = '🔁 Wiederholen: ' + ({ off: 'aus', one: 'Titel', all: 'alles', radio: 'offen gemischt' }[q.repeat] || 'aus');
-    $('repeat').classList.toggle('on', q.repeat && q.repeat !== 'off');
-    document.querySelector('.side-tabs').hidden = !now.music;
-    $('info').hidden = now.music;
+    $('repeat').textContent = { off: 'Wiederh. aus', one: 'Wiederh. Titel', all: 'Wiederh. alle', radio: 'Endlos-Mix' }[q.repeat] || 'Wiederh. aus';
+    $('repeat').classList.toggle('on', !!q.repeat && q.repeat !== 'off');
+    $('next-eyebrow').textContent = now.music ? 'Als Nächstes' : 'Infos';
+    $('next-list').hidden = !now.music; $('next-text').hidden = now.music;
+    $('next-tile').setAttribute('aria-label', now.music ? 'Warteschlange öffnen' : 'Infos öffnen');
     if (!now.music) {
-      $('queue').hidden = true; $('lyrics').hidden = true;
       if (S.infoFor !== now.itemId) loadVideoInfo(now.itemId);
     } else {
-      $('queue').hidden = S.side !== 'queue'; $('lyrics').hidden = S.side !== 'lyrics';
-    }
-    if (now.music) {
       const rev = `${q.index}|${q.count}|${q.queued}|${q.shuffle}|${q.repeat}|${now.itemId}`;
       if (rev !== S.queueRev) { S.queueRev = rev; loadQueue(); }
-      if (S.side === 'lyrics' && S.infoFor !== now.itemId) loadInfo(now.itemId);
+      if (!$('now-sheet').hidden && S.side === 'lyrics' && S.infoFor !== now.itemId) loadInfo(now.itemId);
       highlightLyric(now.pos);
+    }
+    if (!$('now-sheet').hidden) {
+      if (!now.music && S.side !== 'info') openNowSheet('info');
+      if (now.music && S.side === 'info') openNowSheet('queue');
     }
   }
 
@@ -274,29 +535,38 @@
     const to = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * now.duration;
     cmd('seek', { to: Math.round(to), target: now.front }).catch(() => {});
   });
+  for (const b of document.querySelectorAll('[data-seek]')) b.addEventListener('click', () => cmd('seek', { by: Number(b.dataset.seek), target: S.state?.now?.front }).catch(() => {}));
 
-  let volTimer = null;
-  $('vol').addEventListener('input', () => {
-    clearTimeout(volTimer);
-    S.volTouched = Date.now();
-    const value = Number($('vol').value);
-    $('vol-val').textContent = value + ' %';
-    volTimer = setTimeout(() => { S.volTouched = Date.now(); cmd('volume', value).catch(() => {}); }, 120);
-  });
   $('shuffle').addEventListener('click', () => cmd('shuffle', !S.state?.queue?.shuffle).catch(() => {}));
   const REPEAT_NEXT = { off: 'all', all: 'one', one: 'radio', radio: 'off' };
   $('repeat').addEventListener('click', () => cmd('repeat', REPEAT_NEXT[S.state?.queue?.repeat || 'off'] || 'off').catch(() => {}));
-  $('stop').addEventListener('click', () => cmd('control', { cmd: 'stop', target: S.state?.now?.front }).catch(() => {}));
+  const stop = () => cmd('control', { cmd: 'stop', target: S.state?.now?.front }).catch(() => {});
+  $('stop').addEventListener('click', stop);
+  $('stop-video').addEventListener('click', stop);
+  $('lyrics-open').addEventListener('click', () => openNowSheet('lyrics'));
+  $('info-open').addEventListener('click', () => openNowSheet('info'));
+  const openNext = () => openNowSheet(S.state?.now?.music === false ? 'info' : 'queue');
+  $('next-tile').addEventListener('click', openNext);
+  $('next-tile').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNext(); } });
 
-  for (const b of document.querySelectorAll('.side-tab')) {
-    b.addEventListener('click', () => {
-      S.side = b.dataset.side;
-      for (const x of document.querySelectorAll('.side-tab')) x.toggleAttribute('aria-current', x === b);
-      $('queue').hidden = S.side !== 'queue';
-      $('lyrics').hidden = S.side !== 'lyrics';
-      if (S.side === 'lyrics') { S.infoFor = null; render(); }
-    });
+  // Blatt: Warteschlange / Liedtext (Musik) bzw. Infos (Film)
+  function openNowSheet(side) {
+    S.side = side;
+    const info = side === 'info';
+    document.querySelector('.side-tabs').hidden = info;
+    $('info-head').hidden = !info;
+    for (const x of document.querySelectorAll('.side-tab')) x.toggleAttribute('aria-current', x.dataset.side === side);
+    $('queue').hidden = side !== 'queue';
+    $('lyrics').hidden = side !== 'lyrics';
+    $('info').hidden = !info;
+    $('now-sheet').hidden = false;
+    if (side === 'lyrics') { S.infoFor = null; render(); }
+    if (side === 'queue') { S.queueRev = null; render(); }
   }
+  function closeNowSheet() { $('now-sheet').hidden = true; S.side = 'queue'; }
+  $('now-sheet-close').addEventListener('click', closeNowSheet);
+  $('now-sheet').addEventListener('click', (ev) => { if (ev.target === $('now-sheet')) closeNowSheet(); });
+  for (const b of document.querySelectorAll('.side-tab')) b.addEventListener('click', () => openNowSheet(b.dataset.side));
 
   async function loadQueue() {
     let q;
@@ -321,6 +591,15 @@
       if (list.children.length >= 80) break;
     }
     if (!list.children.length) list.append(el('li', 'muted', 'Die Warteschlange ist leer.'));
+    // Vorschau in der Kachel „Als Nächstes“
+    const nl = $('next-list'); nl.textContent = '';
+    for (const it of q.items.filter((x) => x.i > q.index).slice(0, 2)) {
+      const li = el('li');
+      if (it.cover) { const im = el('img'); im.alt = ''; im.loading = 'lazy'; im.src = coverUrl(it.cover, 120); li.append(im); } else li.append(el('span', 'ncover'));
+      const t = el('div', 'ntext'); t.append(el('b', null, it.title || '…'), el('span', null, [it.artist, it.duration ? fmt(it.duration) : null].filter(Boolean).join(' · ')));
+      li.append(t); nl.append(li);
+    }
+    if (!nl.children.length) nl.append(el('li', 'muted', 'Danach ist Schluss.'));
   }
 
   let lyricLines = [];
@@ -347,10 +626,11 @@
   async function loadVideoInfo(itemId) {
     S.infoFor = itemId;
     const box = $('info'); box.textContent = '';
-    if (!itemId) return;
+    $('next-text').textContent = '';
+    if (!itemId) { $('next-text').textContent = 'Keine Infos.'; return; }
     let info;
     try { info = await cmd('info'); } catch { return; }
-    if (S.infoFor !== itemId || !info) return;
+    if (S.infoFor !== itemId || !info) { if (S.infoFor === itemId) $('next-text').textContent = 'Keine Infos.'; return; }
     if (info.series) box.append(el('div', 'muted small', info.series));
     if (info.year) box.append(el('div', 'muted small', String(info.year)));
     if (info.overview) box.append(el('p', 'overview', info.overview));
@@ -360,10 +640,11 @@
       for (const p of info.people) { const li = el('li'); li.append(el('b', null, p.name), el('span', 'muted', p.role ? ' – ' + p.role : '')); ul.append(li); }
       box.append(ul);
     }
+    $('next-text').textContent = info.overview || [info.series, info.year].filter(Boolean).join(' · ') || 'Keine Infos.';
   }
 
   function highlightLyric(pos) {
-    if (S.side !== 'lyrics' || !lyricLines.length || !lyricLines[0].dataset.at) return;
+    if (S.side !== 'lyrics' || $('now-sheet').hidden || !lyricLines.length || !lyricLines[0].dataset.at) return;
     let cur = null;
     for (const p of lyricLines) { if (Number(p.dataset.at) <= pos + 0.3) cur = p; else break; }
     for (const p of lyricLines) p.classList.toggle('on', p === cur);
@@ -377,6 +658,7 @@
     $('unpair').hidden = !S.paired; $('pair-start').hidden = S.paired;
     let st;
     try { st = await cmd('status'); } catch { return; }
+    S.statusBrief = st; S.statusAt = Date.now();
     const s = st.storage;
     $('st-storage').textContent = s?.free != null ? `${gb(s.free)} frei${s.total ? ' von ' + gb(s.total) : ''}` : 'unbekannt';
     const ul = $('st-services'); ul.textContent = '';
@@ -480,11 +762,12 @@
 
   // ---------- Stöbern (W2) ----------
 
-  const BR = { scope: 'all', q: '', seq: 0, home: null, stack: [] };
+  const BR = { scope: 'all', q: '', seq: 0, home: null, stack: [], focus: null };
   const imgSrc = (x, s = 300) => (!x ? null : /^https:\/\//.test(x) ? x : coverUrl(x, s));
   const SEERR_LABEL = { 2: 'Angefragt', 3: 'In Bearbeitung', 4: 'Teilweise da', 5: 'In der Mediathek' };
   const REQ_LABEL = { 1: 'wartet auf Freigabe', 2: 'freigegeben', 3: 'abgelehnt', 4: 'fehlgeschlagen', 5: 'erledigt' };
   const WISH_LABEL = { have: 'Schon da', partial: 'Teilweise da', 'partial-off': 'Teilweise da', missing: 'Wird gesucht', searching: 'Wird gesucht', off: 'In Lidarr, nicht gesucht', loading: 'Lädt herunter', gone: 'Nicht mehr in Lidarr' };
+  const PLACEHOLDER = { all: 'Filme, Serien, Musik …', video: 'Film oder Serie', music: 'Album, Künstler, Titel', youtube: 'Auf YouTube suchen', lidarr: 'Album oder Künstler (MusicBrainz)' };
   const canBrowse = () => S.rights?.has('browse');
 
   function img(src, cls, fallback) {
@@ -494,14 +777,14 @@
   const BR_ICON = { jf: '🎞', music: '♪', yt: '▶', seerr: '＋', lidarr: '💿' };
 
   function tile(it, { wide = false, push = false } = {}) {
-    const b = el('button', 'tile' + (wide || it.type === 'yt' || it.kind === 'episode' ? ' wide' : '') + (it.type === 'music' ? ' square' : ''));
+    const b = el('button', 'ptile' + (wide || it.type === 'yt' || it.kind === 'episode' ? ' wide' : '') + (it.type === 'music' ? ' square' : ''));
     const box = el('div', 'tile-img');
     box.append(img(imgSrc(it.image, wide ? 480 : 300), 'tile-pic', BR_ICON[it.type] || '•'));
     const badge = it.type === 'seerr' ? SEERR_LABEL[it.status] : it.type === 'lidarr' ? WISH_LABEL[it.state] : it.later ? '📌' : null;
     if (badge) box.append(el('span', 'tile-badge', badge));
     if (it.progress > 0 && it.progress < 1) { const p = el('div', 'tile-prog'); const f = el('div'); f.style.width = Math.round(it.progress * 100) + '%'; p.append(f); box.append(p); }
     if (it.duration && it.type === 'yt') box.append(el('span', 'tile-dur', fmt(it.duration)));
-    b.append(box, el('b', null, it.title || '–'), el('span', 'muted', it.sub || ''));
+    b.append(box, el('b', null, it.title || '–'), el('span', null, it.sub || ''));
     b.addEventListener('click', () => openBrSheet(it, { push }));
     return b;
   }
@@ -519,6 +802,7 @@
   function section(title, items, opts = {}) {
     if (!items?.length) return null;
     const s = el('section', 'br-sec');
+    if (opts.id) s.id = opts.id;
     s.append(el('h3', null, title));
     if (opts.tracks) { const ul = el('ul', 'queue br-tracks'); for (const t of items) ul.append(trackRow(t)); s.append(ul); return s; }
     const row = el('div', 'br-row' + (opts.grid ? ' grid' : ''));
@@ -530,13 +814,13 @@
   function hint(text) { return el('p', 'muted br-hint', text); }
 
   async function loadBrowse() {
+    if (!canBrowse() && BR.scope !== 'music') BR.scope = 'music';
     for (const c of document.querySelectorAll('#br-scopes .chip')) {
       const sc = c.dataset.scope;
       c.hidden = !canBrowse() && sc !== 'music';
       c.toggleAttribute('aria-pressed', sc === BR.scope);
     }
-    if (!canBrowse() && BR.scope !== 'music') BR.scope = 'music';
-    $('br-q').placeholder = { all: 'Filme, Serien, Musik …', video: 'Film oder Serie', music: 'Album, Künstler, Titel', youtube: 'Auf YouTube suchen', lidarr: 'Album oder Künstler (MusicBrainz)' }[BR.scope];
+    $('br-q').placeholder = PLACEHOLDER[BR.scope];
     if (BR.q) return runSearch();
     const body = $('br-body');
     const my = ++BR.seq;
@@ -544,7 +828,7 @@
     let h;
     try { h = await cmd('browse-home'); } catch { return; }
     if (my !== BR.seq) return;
-    BR.home = h;
+    if (canBrowse()) { BR.home = h; S.homeAt = Date.now(); }
     for (const c of document.querySelectorAll('#br-scopes .chip')) {
       if (c.dataset.scope === 'youtube' && !h.youtube) c.hidden = true;
       if (c.dataset.scope === 'lidarr' && !h.lidarr) c.hidden = true;
@@ -554,12 +838,17 @@
     const later = [...(h.later || []), ...(h.ytLater || [])];
     const parts = [
       section('Weiterschauen', h.resume, { wide: true }),
-      section('📌 Später am TV', later),
+      section('📌 Später am TV', later, { id: 'br-later' }),
       section('Meine Anfragen (Seerr)', (h.requests || []).map((r) => ({ ...r, sub: [r.sub, REQ_LABEL[r.requestStatus]].filter(Boolean).join(' · ') }))),
       section('Meine Musikwünsche', h.wishes),
     ].filter(Boolean);
     if (!parts.length) parts.push(hint('Suche oben nach Filmen, Serien oder Musik. Mit 📌 merkst du etwas für später am Fernseher.'));
     body.append(...parts);
+    if (BR.focus === 'later') {
+      BR.focus = null;
+      const sec = $('br-later');
+      if (sec) sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); else toast('Die Merkliste ist leer.');
+    }
   }
 
   async function runSearch() {
@@ -594,7 +883,7 @@
   function setScope(sc, search = false) {
     BR.scope = sc;
     for (const c of document.querySelectorAll('#br-scopes .chip')) c.toggleAttribute('aria-pressed', c.dataset.scope === sc);
-    $('br-q').placeholder = { all: 'Filme, Serien, Musik …', video: 'Film oder Serie', music: 'Album, Künstler, Titel', youtube: 'Auf YouTube suchen', lidarr: 'Album oder Künstler (MusicBrainz)' }[sc];
+    $('br-q').placeholder = PLACEHOLDER[sc];
     // YouTube und Lidarr nur auf ausdrücklichen Wunsch (Taste „Suchen“), die übrigen gleich
     if (BR.q && (search || !['youtube', 'lidarr'].includes(sc))) runSearch();
     else if (!BR.q) loadBrowse();
@@ -621,6 +910,7 @@
     try {
       const r = await cmd('browse-act', { type: it.type, id: it.id, kind: it.kind, ...(it.albumId ? { albumId: it.albumId } : {}), action, ...extra });
       if (r?.note) toast(r.note);
+      if (action === 'later') S.homeAt = 0; // Merkliste auf dem Start neu laden
       return r;
     } catch { return null; }
   }
@@ -632,11 +922,15 @@
     $('br-sheet').hidden = false;
     renderBrSheet(it);
   }
-  function closeBrSheet() { $('br-sheet').hidden = true; BR.stack = []; BR.current = null; }
+  function closeBrSheet() { $('br-sheet').hidden = true; BR.stack = []; BR.current = null; if (S.tab === 'home') loadHome(); }
   $('br-close').addEventListener('click', closeBrSheet);
   $('br-back').addEventListener('click', () => { const prev = BR.stack.pop(); if (prev) { BR.current = prev; $('br-back').hidden = !BR.stack.length; renderBrSheet(prev); } });
   $('br-sheet').addEventListener('click', (ev) => { if (ev.target === $('br-sheet')) closeBrSheet(); });
-  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('br-sheet').hidden) closeBrSheet(); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (!$('br-sheet').hidden) closeBrSheet();
+    else if (!$('now-sheet').hidden) closeNowSheet();
+  });
 
   function button(label, fn, cls = 'pill') { const b = el('button', cls, label); b.addEventListener('click', fn); return b; }
 

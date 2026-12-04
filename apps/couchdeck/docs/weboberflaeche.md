@@ -1,18 +1,18 @@
-# Weboberfläche (iPad, Handy, Laptop)
+# Weboberfläche für Mobilgeräte
 
 Stand: 04.12.2026, Stufen W1 „Fernbedienung“ (0.17.0), W3 „Schicken und Zeigen“ (0.18.0) und W2a „Stöbern“
 (Couchdeck 0.19.0). Plan und
 weitere Stufen: `stackpilot-wissen/plan-couchdeck-weboberflaeche-dokumente.md`.
 
-Couchdeck lässt sich vom iPad, Handy oder Laptop aus im Browser bedienen. Es gibt keine App zum
-Installieren. Abgespielt und gezeigt wird immer in Couchdeck (am Fernseher bzw. über den gewählten Audioausgang),
+Couchdeck lässt sich von jedem Mobilgerät aus im Browser bedienen („Mobilgerät“ steht in Couchdeck einheitlich für
+Tablet, Handy und Laptop). Es gibt keine App zum Installieren. Abgespielt und gezeigt wird immer in Couchdeck (am Fernseher bzw. über den gewählten Audioausgang),
 nie auf dem Gerät selbst.
 
 ## Einschalten und öffnen
 
-1. Am Fernseher: **Menü → Vom Handy und iPad → 📲 Weboberfläche → Weboberfläche: An**.
+1. Am Fernseher: **Menü → Mobilgeräte → 📲 Weboberfläche → Weboberfläche: An**.
    Ab Werk ist sie aus. Eingeschaltet läuft sie dauerhaft, auch wenn der Fernseher aus ist.
-2. Der Dialog zeigt die Adresse (z. B. `192.168.1.20:8766`) und einen QR-Code dafür. Am iPad mit der Kamera
+2. Der Dialog zeigt die Adresse (z. B. `192.168.1.20:8766`) und einen QR-Code dafür. Am Mobilgerät mit der Kamera
    scannen oder die Adresse im Browser öffnen – fertig.
 3. **Ohne Koppeln erlaubt** (im selben Dialog, Entscheidung Max): was Geräte im Heimnetz/Tailnet ohne Koppeln dürfen.
 
@@ -24,20 +24,36 @@ nie auf dem Gerät selbst.
 
    Eine Änderung gilt sofort, offene Seiten laden ihre Rechte neu.
 4. **Koppeln** (optional, für alle Rechte trotz strenger Einstellung): am TV **＋ Gerät koppeln** zeigt einen QR-Code
-   und einen 6-stelligen Code (5 Minuten, ein Gerät). Am iPad unter **Status → Mit Couchdeck koppeln** den Code
+   und einen 6-stelligen Code (5 Minuten, ein Gerät). Am Mobilgerät unter **Status → Mit Couchdeck koppeln** den Code
    eingeben oder den QR-Code scannen. Das Gerät bleibt gekoppelt (Cookie, ein Jahr). Entfernen: am Fernseher in der
    Geräteliste oder am Gerät unter **Status → Entkoppeln**.
 
+## Aufbau und Farbwelten
+
+Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus der Entfernung lesbar.
+
+- **Start:** Uhr und Tag, oben **Suchen** und **Fernbedienung**. Darunter die große Kachel **Läuft gerade** (Cover,
+  Titel, ⏮ ⏯ ⏭, Lautstärke mit − / + in 5er-Schritten) und **Weiterschauen** (letzter angefangener Film, sonst
+  der erste Eintrag der Merkliste). Kleine Kacheln führen in die Bereiche: **Kino**, **Musik**, **YouTube** (nur wenn
+  YouTube eingerichtet ist), **Geschickt**, **Merkliste**, **Status**. Kacheln ohne Recht fehlen.
+- **Bereiche:** Start, Läuft gerade, Stöbern, Schicken, Status, Fernbedienung. Wechseln über die Punkte unten oder
+  durch **Wischen nach links/rechts**. In einem Bereich führt oben **‹ Start** zurück.
+- **Farbwelten** (unter **Status → Farbwelt**): **Holz** (Standard, waagrechte Bretter mit Ästen), **Ziegel**,
+  **Moos**, **Messing** (Art-déco-Fächer) und **Schlicht** (ohne Verzierung, am sparsamsten). Die Wahl gilt für alle
+  Geräte und wird am Fernseher gespeichert (`web.theme` in `config.json`).
+
 ## Was geht
 
-- **Fernbedienung:** Touchpad (wischen = Richtung, tippen = OK, mit zwei Fingern tippen = Zurück) oder
-  Steuerkreuz; Zurück, Start, Menü, Bereich wechseln. Am Laptop gehen auch Pfeiltasten, Enter und Esc.
+- **Fernbedienung:** Steuerkreuz (Standard) oder Touchpad (Knopf **Touchpad** schaltet um, das Gerät merkt sich die
+  Wahl; wischen = Richtung, tippen = OK, mit zwei Fingern tippen = Zurück); Zurück, Start, Menü, Bereich wechseln.
+  Mit Tastatur gehen auch Pfeiltasten, Enter und Esc.
 - **Tippen statt Bildschirmtastatur:** Ist am Fernseher eine Suche oder ein Textfeld offen, öffnet sich am
-  iPad ein Eingabefeld. Der Text erscheint sofort am Fernseher, Diktieren über die iPad-Tastatur geht auch.
-  Passwortfelder zeigt das iPad verdeckt an, und der Wert geht an kein anderes Gerät.
+  Mobilgerät ein Eingabefeld. Der Text erscheint sofort am Fernseher, Diktieren über die Bildschirmtastatur geht auch.
+  Passwortfelder zeigt das Mobilgerät verdeckt an, und der Wert geht an kein anderes Gerät.
 - **Läuft gerade:** Cover, Titel, Zeitleiste (tippen = springen), ⏮ ⏯ ⏭, Lautstärke, Mischen, Wiederholen,
-  Beenden. Bei Musik gibt es die Warteschlange (antippen = springen, ✕ = entfernen) und den mitlaufenden
-  Liedtext, bei Filmen die Handlung und die Darsteller.
+  Beenden; bei Filmen −10 s / +30 s. Die Kachel **Als Nächstes** zeigt die nächsten zwei Titel (bei Filmen den
+  Anfang der Handlung); antippen öffnet das Blatt mit der ganzen Warteschlange (antippen = springen, ✕ = entfernen)
+  und dem mitlaufenden Liedtext, bei Filmen mit Handlung und Darstellern.
 - **Stöbern** (W2a): eine Suche über Filme, Serien und Musik (Bereiche: Alles, Filme & Serien, Musik, YouTube,
   Album wünschen). Die Startseite zeigt **Weiterschauen**, **📌 Später am TV**, **Meine Anfragen (Seerr)** und
   **Meine Musikwünsche**. Ein Eintrag öffnet ein Blatt mit Bild, Handlung und Knöpfen:
@@ -63,9 +79,9 @@ nie auf dem Gerät selbst.
   - HEIC-Fotos werden mit Hinweis abgelehnt (Safari wandelt beim Auswählen meist selbst in JPEG um).
 - **Zeigen am Fernseher:** PDF blättern mit ←/→ oder LB/RB (↓ am Seitenende = nächste Seite), zoomen mit LT/RT,
   **A** = Seitenbreite, **Y** = ganze Seite, Pfeile verschieben beim Zoomen. Fotos: ←/→ weiter, **A** = Diashow.
-  Die zuletzt gezeigte PDF-Seite wird gemerkt. Am iPad erscheinen dazu Knöpfe ◀ － Seitenbreite/Diashow ＋ ▶.
+  Die zuletzt gezeigte PDF-Seite wird gemerkt. Am Mobilgerät erscheinen dazu Knöpfe ◀ － Seitenbreite/Diashow ＋ ▶.
   Der Bildschirmschoner startet nicht, solange etwas gezeigt wird.
-- **„Geschickt“:** am TV unter **Menü → Vom Handy und iPad → 📥 Geschickt** (A = zeigen, X = löschen) und am iPad
+- **„Geschickt“:** am TV unter **Menü → Mobilgeräte → 📥 Geschickt** (A = zeigen, X = löschen) und am Mobilgerät
   unter „Schicken“ (Vorschau, von wem, wann, „noch x Tage“). **Keine Ablage:** alles ist nach 30 Tagen weg.
 - **Teilen-Menü (Kurzbefehl):** Unter „Schicken“ steht die Adresse und eine Anleitung für den Kurzbefehl
   „Auf Couchdeck zeigen“ (Inhalte von URL abrufen, POST, Haupttext = Datei → Kurzbefehleingabe). Ein Schlüssel ist
@@ -95,7 +111,17 @@ src/main/web-browse.js   Stöbern: Startseite, Suche, Details, Aktionen (Abspiel
 src/main/watchlist.js    Merkliste „Später am TV“ (merkliste.json, 600, nur Jellyfin-IDs, höchstens 200)
 src/main/lidarr.js       Lidarr: Suche, Wunsch (Album/Künstler anlegen bzw. überwachen + suchen), Wunschliste (600)
 src/web/                 Oberfläche (HTML/CSS/JS ohne fremde Bibliotheken)
+src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symbol>), erzeugt von tools/web-deko.py
 ```
+
+- **Verzierung:** `tools/web-deko.py` erzeugt je Farbwelt eine SVG-Datei (feste Zufallswerte, gleiche Ausgabe bei
+  jedem Lauf; Holz-Wand abgedunkelt mit 0,28, die anderen 0,3–0,4). Die Seite lädt nur die Datei der gewählten
+  Farbwelt (`fetch`, eingefügt als `<symbol>`; jede Kachel zeigt ihr Feld per `<use>`). Ohne Inline-Styles, die CSP
+  bleibt unverändert. Neu erzeugen: `python3 apps/couchdeck/tools/web-deko.py`.
+- Seitendateien gehen mit **gzip** (wenn der Browser es anbietet) und **ETag** (304 bei unverändertem Inhalt); die
+  Holz-Verzierung schrumpft so von etwa 380 auf unter 100 KB.
+- Befehl `theme` (Recht `status`, nur die fünf bekannten Namen) speichert `web.theme`; der Zustand trägt `theme`, so
+  wechseln offene Seiten mit.
 
 - Port **8766** (`web.port` in `config.json`), eigener Dienst neben der Jam-Gästeseite (8765).
   Im NAS-Container ist das Host-Netz, es ist keine Portfreigabe nötig.
@@ -133,7 +159,8 @@ src/web/                 Oberfläche (HTML/CSS/JS ohne fremde Bibliotheken)
 
 ## Prüfung
 
-- Unit-Tests: `web-devices.test.js`, `web-server.test.js` (inkl. Rechte-Stufen, Schicken, Stöbern), `web-host.test.js`,
+- Unit-Tests: `web-devices.test.js`, `web-server.test.js` (inkl. Rechte-Stufen, Schicken, Stöbern, gzip/ETag,
+  Verzierung, Farbwelt), `web-host.test.js`,
   `web-inbox.test.js` (Typen, Links, Grenzen, 30 Tage, Seitenbilder; mit Poppler auch eine echte PDF),
   `web-browse.test.js`, `watchlist.test.js`, `lidarr.test.js`.
 - Containerprüfung (`scripts/testvm/couchdeck-check-test-ubuntu.sh`):
@@ -166,7 +193,9 @@ src/web/                 Oberfläche (HTML/CSS/JS ohne fremde Bibliotheken)
   Geprüft werden:
   - Stufen ohne Koppeln;
   - Koppeln;
-  - Touchpad und Tasten;
+  - Start (Kacheln, Läuft gerade mit − / + und Pause, Weiterschauen, Kachel → Bereich, Wischen in Chromium);
+  - Farbwelten (Verzierung je Welt geladen, Schlicht ohne, Wahl als Befehl);
+  - Steuerkreuz, Touchpad und Tasten;
   - Texteingabe;
   - Läuft gerade;
   - Schicken (Dateiauswahl, Text, Liste, Zeigen-Knöpfe, Löschen, HEIC);

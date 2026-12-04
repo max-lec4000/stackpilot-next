@@ -1,5 +1,5 @@
 'use strict';
-// Mixe je Navidrome-Nutzer – erscheinen in der Navidrome-App am Handy und in Couchdeck am TV:
+// Mixe je Navidrome-Nutzer – erscheinen in der Navidrome-App am Mobilgerät und in Couchdeck am TV:
 //   • Smart-Playlists (Navidrome rechnet selbst nach): Lieblinge, Meistgehört, Lange nicht gehört,
 //     Noch nie gehört, Neu in der Bibliothek, Jahrzehnte, Top-Genres
 //   • Tagesmixe nach Stil (täglich neu): ~60 % Bekanntes, ~40 % selten/nie Gehörtes aus demselben Genre

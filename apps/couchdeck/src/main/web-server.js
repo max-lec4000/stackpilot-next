@@ -1,5 +1,5 @@
 'use strict';
-// Couchdeck-Weboberfläche für gekoppelte Geräte (iPad, Handy, Laptop) – siehe docs/weboberflaeche.md.
+// Couchdeck-Weboberfläche für Mobilgeräte – siehe docs/weboberflaeche.md.
 // Eigener Port (Standard 8766), nur Heimnetz und Tailnet (gleicher Netzfilter wie der Jam).
 //   /                  Oberfläche (Koppeln bzw. Fernbedienung)
 //   /k/<koppel-link>   Oberfläche mit Koppel-Link aus dem QR-Code am Fernseher
@@ -11,6 +11,8 @@
 // Die Oberfläche bekommt nie Zugangsdaten; Befehle gehen nur über die Freigabeliste COMMANDS.
 const http = require('http');
 const fs = require('fs');
+const zlib = require('zlib');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const { isAllowedAddress, guestAddresses, readJson } = require('./jam-server');
@@ -23,7 +25,14 @@ const STATIC = {
   'app.js': 'text/javascript; charset=utf-8',
   'style.css': 'text/css; charset=utf-8',
   'icon.svg': 'image/svg+xml',
+  // Materialverzierungen der Farbwelten (tools/web-deko.py)
+  'deko-holz.svg': 'image/svg+xml',
+  'deko-ziegel.svg': 'image/svg+xml',
+  'deko-moos.svg': 'image/svg+xml',
+  'deko-messing.svg': 'image/svg+xml',
 };
+/** Farbwelten der Oberfläche (Einstellung web.theme, gilt für alle Geräte). */
+const THEMES = ['holz', 'ziegel', 'moos', 'messing', 'grau'];
 const COOKIE = 'cdweb';
 const REF = /^(nd|jf):[A-Za-z0-9_-]{1,80}$/;
 
@@ -43,7 +52,7 @@ const OPEN_MODES = {
   send: ['send', 'status'],
 };
 // Recht je Befehl (Liste = eines davon genügt); sonst 'player'. Stöbern: „music“ darf nur Musik (prüft web-browse.js).
-const COMMAND_RIGHT = { status: 'status', 'sent-show': 'send', 'sent-remove': 'manage',
+const COMMAND_RIGHT = { status: 'status', theme: 'status', 'sent-show': 'send', 'sent-remove': 'manage',
   'browse-home': ['browse', 'music'], 'browse-search': ['browse', 'music'], 'browse-detail': ['browse', 'music'], 'browse-act': ['browse', 'music'] };
 const hasRight = (who, name) => [].concat(COMMAND_RIGHT[name] || 'player').some((r) => who.rights.has(r));
 
@@ -87,6 +96,7 @@ const COMMANDS = {
   mute: (a) => a == null,
   info: (a) => a == null,
   status: (a) => a == null,
+  theme: (a) => THEMES.includes(a),
   'sent-show': isId,
   'sent-remove': isId,
   'browse-home': (a) => a == null,
@@ -118,7 +128,8 @@ class WebServer {
   async start(port) {
     if (this.server) return this.port;
     for (const [file, type] of Object.entries(STATIC)) {
-      this.files.set(file, { type, data: fs.readFileSync(path.join(this.staticDir, file)) });
+      const data = fs.readFileSync(path.join(this.staticDir, file));
+      this.files.set(file, { type, data, gz: zlib.gzipSync(data, { level: 9 }), etag: '"' + crypto.createHash('sha256').update(data).digest('base64url').slice(0, 22) + '"' });
     }
     this.host.on('state', this.onState);
     const server = http.createServer((req, res) => {
@@ -199,8 +210,8 @@ class WebServer {
     const url = new URL(req.url, 'http://web.invalid');
     const p = url.pathname;
 
-    if (req.method === 'GET' && (p === '/' || /^\/k\/[A-Za-z0-9_-]{8,64}$/.test(p))) return this.serveStatic(res, 'index.html');
-    if (req.method === 'GET' && STATIC[p.slice(1)] && p !== '/index.html') return this.serveStatic(res, p.slice(1));
+    if (req.method === 'GET' && (p === '/' || /^\/k\/[A-Za-z0-9_-]{8,64}$/.test(p))) return this.serveStatic(req, res, 'index.html');
+    if (req.method === 'GET' && STATIC[p.slice(1)] && p !== '/index.html') return this.serveStatic(req, res, p.slice(1));
     if (p === '/favicon.ico') return this.plain(res, 404, '');
 
     const who = this.who(req);
@@ -335,10 +346,13 @@ class WebServer {
     return res.end(img.data);
   }
 
-  serveStatic(res, file) {
+  serveStatic(req, res, file) {
     const f = this.files.get(file);
-    res.writeHead(200, { ...this.headers(), 'Content-Type': f.type, 'Cache-Control': 'no-cache' });
-    res.end(f.data);
+    const head = { ...this.headers(), 'Content-Type': f.type, 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, head); return res.end(); }
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    res.writeHead(200, gz ? { ...head, 'Content-Encoding': 'gzip' } : head);
+    res.end(gz ? f.gz : f.data);
   }
 
   // ---------- Live-Ereignisse ----------
@@ -452,4 +466,4 @@ function readBody(req, limit) {
   });
 }
 
-module.exports = { WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, readBody, guessName };
+module.exports = { WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, THEMES, readBody, guessName };

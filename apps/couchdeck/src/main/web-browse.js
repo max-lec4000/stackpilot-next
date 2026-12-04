@@ -164,7 +164,7 @@ class Browse {
     return out;
   }
 
-  /** Details für das Blatt am iPad. */
+  /** Details für das Blatt am Mobilgerät. */
   async detail({ type, id, kind }, rights) {
     if (type === 'music') {
       const { source, kind: ck } = this.d.music();
@@ -216,7 +216,7 @@ class Browse {
 
   // ---------- Aktionen ----------
 
-  /** Aktion vom iPad: play | resume | restart | open | next | queue | later | request | want. */
+  /** Aktion vom Mobilgerät: play | resume | restart | open | next | queue | later | request | want. */
   async act(a, who) {
     const r = who.rights;
     const music = a.type === 'music';

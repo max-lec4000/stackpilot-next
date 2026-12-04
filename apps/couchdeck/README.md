@@ -51,7 +51,7 @@ Sind beide eigenen Adressen gesperrt, zeigt Couchdeck einen Dialog mit großem Q
   YouTube-Tunnel (wireproxy); sperrt YouTube dessen Adresse, schaltet Couchdeck zum
   nächsten Profil. Sonst geht es durch den Container `vpn-probe` im qBittorrent-Tunnel.
   Gluetun und qBittorrent bleiben dabei unverändert.
-- **QR-Code** – Video auf dem Handy ansehen.
+- **QR-Code** – Video auf einem Mobilgerät ansehen.
 - **Bei YouTube anmelden** – letzte Möglichkeit (siehe unten).
 
 Die Anmeldung: Die echte Google-Anmeldeseite erscheint oben auf dem Bildschirm, unten die
@@ -75,7 +75,7 @@ Verwalten unter **Einstellungen → YouTube → Google-Anmeldung** (an/abmelden)
 Hinweise: Am besten ein eigenes Google-Konto nur für Couchdeck verwenden – YouTube kann
 Konten, die mit Werkzeugen wie yt-dlp genutzt werden, einschränken. Die Anmeldeseite
 darf nur Google/YouTube-Adressen öffnen und hat keinen Zugriff auf Couchdeck. Der
-QR-Code zum Ansehen auf dem Handy bleibt als Ausweichweg.
+QR-Code zum Ansehen auf einem Mobilgerät bleibt als Ausweichweg.
 
 ## Alben abspielen
 
@@ -123,11 +123,13 @@ Jam ohne Bild weiter (`couchdeck-headless`); beim Einschalten übernimmt wieder 
 Link, Gäste und Warteschlange bleiben. In StackPilot steuert die Kachel „Musik-Jam“ (Couchdeck-
 Seite) den Jam, auch bei ausgeschaltetem Fernseher. Details: `docs/musik-jam.md`.
 
-## Weboberfläche (iPad, Handy, Laptop)
+## Weboberfläche für Mobilgeräte
 
 Couchdeck lässt sich auch im Browser bedienen: **Menü → 📲 Weboberfläche** einschalten und die angezeigte Adresse
-(oder den QR-Code) am iPad öffnen. Damit hast du Touchpad bzw. Steuerkreuz, kannst statt mit der Bildschirmtastatur
-direkt am iPad tippen, siehst „Läuft gerade“ mit Warteschlange, Liedtext und Lautstärke und kannst **Fotos, PDFs,
+(oder den QR-Code) am Mobilgerät öffnen. Die Startseite zeigt große Kacheln (Läuft gerade, Weiterschauen, Kino,
+Musik, Geschickt …); Bereiche wechselst du durch Wischen, die Farbwelt (Holz, Ziegel, Moos, Messing, Schlicht) unter
+Status. Damit hast du Steuerkreuz bzw. Touchpad, kannst statt mit der Bildschirmtastatur
+direkt am Mobilgerät tippen, siehst „Läuft gerade“ mit Warteschlange, Liedtext und Lautstärke und kannst **Fotos, PDFs,
 Links und Text auf den Fernseher schicken** (auch per Kurzbefehl aus dem Teilen-Menü; nach 30 Tagen weg).
 Unter **Stöbern** suchst du Filme, Serien und Musik, setzt am Fernseher fort, merkst Filme „📌 Später am TV“ (Zeile
 auf der Kino-Startseite), stellst Musik als Nächstes oder in die Warteschlange, fragst Fehlendes über Seerr an und
@@ -193,11 +195,11 @@ src/main/player.js    mpv über JSON-IPC, Warteschlange, Fortschrittsmeldungen, 
 src/main/gamepad.js   evdev-Leser für Gamepads/Fernbedienungen
 src/main/system.js    PipeWire-Ausgänge, Server-Status, Dienst-Pings, Ein/Aus
 src/main/jam*.js      Musik-Jam: Warteschlange, Gastserver, Anbindung an den Player
-src/jam/              Gastseite des Musik-Jams (Handy)
+src/jam/              Gastseite des Musik-Jams (Mobilgerät)
 src/main/web-*.js     Weboberfläche: Dienst, Koppeln, Verbindung zum Hauptprozess, „Geschickt“, PDF-Seiten, Stöbern
 src/main/watchlist.js Merkliste „Später am TV“ (Jellyfin-Einträge)
 src/main/lidarr.js    Musikwünsche über Lidarr
-src/web/              Weboberfläche (iPad, Handy, Laptop)
+src/web/              Weboberfläche für Mobilgeräte
 src/renderer/         Oberfläche (HTML/CSS/JS, räumliche Navigation)
 deploy/               Installation auf dem Server
 ```

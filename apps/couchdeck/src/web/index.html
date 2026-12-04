@@ -5,33 +5,58 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="color-scheme" content="dark">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#0b0d18">
+  <meta id="theme-color" name="theme-color" content="#1a130e">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Couchdeck">
   <link rel="icon" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
   <title>Couchdeck</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-  <header class="top">
-    <div class="brand">couch<span>deck</span></div>
-    <nav id="tabs" class="tabs" hidden>
-      <button class="tab" data-tab="remote" aria-current="page">Fernbedienung</button>
-      <button class="tab" data-tab="now">Läuft gerade</button>
-      <button class="tab" data-tab="browse">Stöbern</button>
-      <button class="tab" data-tab="send">Schicken</button>
-      <button class="tab" data-tab="status">Status</button>
-    </nav>
+<body data-theme="holz">
+  <!-- Materialverzierung der Farbwelt (deko-<farbwelt>.svg wird hier eingesetzt) und die Wand dahinter -->
+  <div id="deko" class="deko-holder" aria-hidden="true"></div>
+  <svg id="wall" class="wall" aria-hidden="true" focusable="false"><use data-slot="wall" width="100%" height="100%"></use></svg>
+
+  <header id="top" class="top" data-mode="home">
+    <div class="top-home">
+      <div class="clock"><div id="clock" class="clock-time">–:–</div><div id="clock-sub" class="clock-sub"></div></div>
+      <button id="go-search" class="hbtn" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+        <span>Suchen</span>
+      </button>
+      <button id="go-remote" class="hbtn" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="3"></rect><circle cx="12" cy="9" r="2.5"></circle><path d="M10 15h4M10 18h4"></path></svg>
+        <span>Fernbedienung</span>
+      </button>
+    </div>
+    <div class="top-area">
+      <button id="go-home" class="hbtn back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+        <span>Start</span>
+      </button>
+      <h1 id="area-title" class="area-title"></h1>
+      <span id="area-badge" class="badge" hidden></span>
+    </div>
     <div id="conn" class="conn" title="Verbindung"></div>
   </header>
+
+  <nav id="tabs" class="dots" aria-label="Bereiche" hidden>
+    <button class="tab" data-tab="home" aria-label="Start" title="Start"></button>
+    <button class="tab" data-tab="now" aria-label="Läuft gerade" title="Läuft gerade"></button>
+    <button class="tab" data-tab="browse" aria-label="Stöbern" title="Stöbern"></button>
+    <button class="tab" data-tab="send" aria-label="Schicken" title="Schicken"></button>
+    <button class="tab" data-tab="status" aria-label="Status" title="Status"></button>
+    <button class="tab" data-tab="remote" aria-label="Fernbedienung" title="Fernbedienung"></button>
+  </nav>
 
   <main id="app">
     <section id="screen-loading" class="screen center"><div class="spinner" aria-label="Lädt"></div></section>
 
     <!-- Koppeln -->
     <section id="screen-pair" class="screen center" hidden>
-      <div class="card pair">
+      <div class="tile card pair" data-slot="hero">
         <h1>Mit Couchdeck koppeln</h1>
         <p id="pair-hint" class="muted">Am Fernseher: Menü → Weboberfläche → Gerät koppeln. Dann den Code hier eingeben.</p>
         <form id="pair-form" autocomplete="off">
@@ -46,84 +71,136 @@
       </div>
     </section>
 
-    <!-- Fernbedienung -->
-    <section id="screen-remote" class="screen" hidden>
-      <div class="remote">
-        <div class="pad-wrap">
-          <div id="touchpad" class="touchpad" aria-label="Touchpad: wischen = Richtung, tippen = Auswählen">
-            <span class="pad-hint">wischen · tippen</span>
+    <!-- Start: Kacheln -->
+    <section id="screen-home" class="screen" hidden>
+      <div class="home-grid">
+        <section id="h-now" class="tile hero h-now" data-slot="hero" hidden>
+          <button id="h-now-open" class="h-head" aria-label="Läuft gerade öffnen">
+            <span class="cover-box"><img id="h-cover" alt="" hidden><span id="h-cover-none" class="cover-none">♪</span></span>
+            <span class="h-text">
+              <span id="h-eyebrow" class="eyebrow">Läuft gerade</span>
+              <span id="h-title" class="h-title"></span>
+              <span id="h-artist" class="h-artist"></span>
+              <span id="h-meta" class="h-meta"></span>
+            </span>
+          </button>
+          <div id="h-idle" class="h-idle" hidden>
+            <span class="eyebrow">Läuft gerade</span>
+            <span class="h-title">Gerade läuft nichts</span>
+            <span class="h-meta">Such dir etwas aus – es läuft dann am Fernseher.</span>
           </div>
-          <div id="dpad" class="dpad" hidden>
-            <button data-key="up" class="d up" aria-label="Hoch">▲</button>
-            <button data-key="left" class="d left" aria-label="Links">◀</button>
-            <button data-key="select" class="d ok">OK</button>
-            <button data-key="right" class="d right" aria-label="Rechts">▶</button>
-            <button data-key="down" class="d down" aria-label="Runter">▼</button>
+          <div id="h-transport" class="transport">
+            <button data-ctl="prev" class="round" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"></path></svg></button>
+            <button data-ctl="toggle" id="h-play" class="round play" aria-label="Wiedergabe/Pause"></button>
+            <button data-ctl="next" class="round" aria-label="Weiter"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"></path></svg></button>
           </div>
-        </div>
-        <div class="keys">
-          <button data-key="back" class="key">↩ Zurück</button>
-          <button data-key="home" class="key">⌂ Start</button>
-          <button data-key="menu" class="key">☰ Menü</button>
-          <button data-key="lb" class="key">◀ Bereich</button>
-          <button data-key="rb" class="key">Bereich ▶</button>
-          <button id="text-open" class="key">⌨ Tippen</button>
-          <button id="pad-toggle" class="key subtle">Steuerkreuz</button>
-        </div>
-      </div>
-      <div id="mini" class="mini" hidden>
-        <img id="mini-cover" class="mini-cover" alt="" hidden>
-        <div class="mini-text"><b id="mini-title"></b><span id="mini-sub" class="muted"></span></div>
-        <div class="mini-ctl">
-          <button data-ctl="prev" aria-label="Zurück">⏮</button>
-          <button data-ctl="toggle" class="play" aria-label="Wiedergabe/Pause">⏯</button>
-          <button data-ctl="next" aria-label="Weiter">⏭</button>
-        </div>
+          <div class="volrow">
+            <button class="vol-step" data-step="-5" aria-label="Leiser">−</button>
+            <div class="fader-box">
+              <div class="fader-fill"></div>
+              <div class="fader-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"></path></svg><span class="vol-num"></span></div>
+              <input class="fader" type="range" min="0" max="100" step="1" aria-label="Lautstärke">
+            </div>
+            <button class="vol-step" data-step="5" aria-label="Lauter">+</button>
+          </div>
+        </section>
+        <button id="h-resume" class="tile wide h-resume" data-slot="w1" hidden>
+          <span class="resume-pic"><img id="h-resume-img" alt="" hidden><span id="h-resume-none" class="cover-none">🎞</span></span>
+          <span class="resume-text">
+            <span id="h-resume-eyebrow" class="eyebrow">Weiterschauen</span>
+            <span id="h-resume-title" class="resume-title"></span>
+            <span id="h-resume-sub" class="tile-sub"></span>
+            <span class="grow"></span>
+            <span id="h-resume-bar" class="bar"><span id="h-resume-fill"></span></span>
+          </span>
+        </button>
+        <button class="tile small" data-go="browse:video" data-need="browse" data-slot="s1">
+          <span class="ticon" data-tone="accent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM7 6v12M17 6v12M3 10h4M17 10h4M3 14h4M17 14h4"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">Kino</span><span class="tile-sub">Filme &amp; Serien</span>
+        </button>
+        <button class="tile small" data-go="browse:music" data-need="browse music" data-slot="s2">
+          <span class="ticon" data-tone="orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">Musik</span><span class="tile-sub">Alben, Künstler, Titel</span>
+        </button>
+        <button id="t-youtube" class="tile small" data-go="browse:youtube" data-need="browse" data-slot="s3">
+          <span class="ticon" data-tone="red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM10 9v6l5-3z"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">YouTube</span><span id="t-youtube-sub" class="tile-sub">Suchen und schauen</span>
+        </button>
+        <button class="tile small" data-go="send" data-need="send" data-slot="s4">
+          <span class="ticon" data-tone="blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v6h16v-6M12 3v12M7 10l5 5 5-5"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">Geschickt</span><span id="t-sent-sub" class="tile-sub">Fotos, PDFs, Links</span>
+        </button>
+        <button class="tile small" data-go="browse:later" data-need="browse" data-slot="s5">
+          <span class="ticon" data-tone="green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">Merkliste</span><span id="t-later-sub" class="tile-sub">Später am TV</span>
+        </button>
+        <button class="tile small" data-go="status" data-need="status" data-slot="s6">
+          <span class="ticon" data-tone="grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"></path></svg></span>
+          <span class="grow"></span><span class="tlabel">Status</span><span id="t-status-sub" class="tile-sub">Speicher und Dienste</span>
+        </button>
       </div>
     </section>
 
     <!-- Läuft gerade -->
     <section id="screen-now" class="screen" hidden>
-      <div id="now-empty" class="empty">Gerade läuft nichts.</div>
-      <div id="now" class="now" hidden>
-        <div class="now-player">
-          <img id="now-cover" class="now-cover" alt="" hidden>
-          <div id="now-cover-none" class="now-cover none">♪</div>
-          <div class="now-info">
-            <div id="now-source" class="muted small"></div>
-            <h2 id="now-title"></h2>
-            <div id="now-sub" class="muted"></div>
-            <div id="seek" class="seek" role="slider" aria-label="Position" tabindex="0"><div id="seek-fill" class="seek-fill"></div></div>
-            <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
-            <div class="ctl">
-              <button data-ctl="prev" aria-label="Zurück">⏮</button>
-              <button data-ctl="toggle" id="now-play" class="play" aria-label="Wiedergabe/Pause">⏯</button>
-              <button data-ctl="next" aria-label="Weiter">⏭</button>
+      <div id="now-empty" class="tile hero empty-tile" data-slot="hero">
+        <span class="h-title">Gerade läuft nichts</span>
+        <span class="h-meta">Im Kino, bei der Musik oder auf YouTube etwas aussuchen – es läuft dann am Fernseher.</span>
+      </div>
+      <div id="now" class="now-grid" hidden>
+        <section class="tile hero now-hero" data-slot="hero">
+          <span class="now-cover-box"><img id="now-cover" class="now-cover" alt="" hidden><span id="now-cover-none" class="cover-none">♪</span></span>
+          <div id="now-source" class="eyebrow now-source"></div>
+          <h2 id="now-title" class="now-title"></h2>
+          <div id="now-sub" class="now-sub"></div>
+          <span class="grow"></span>
+          <div id="seek" class="seek" role="slider" aria-label="Position" tabindex="0"><div id="seek-fill" class="seek-fill"></div></div>
+          <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
+        </section>
+        <section class="tile now-ctl" data-slot="w1">
+          <button data-ctl="prev" class="round big" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"></path></svg></button>
+          <button data-ctl="toggle" id="now-play" class="round play huge" aria-label="Wiedergabe/Pause"></button>
+          <button data-ctl="next" class="round big" aria-label="Weiter"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"></path></svg></button>
+        </section>
+        <section class="tile now-vol" data-slot="w2">
+          <div class="eyebrow muted-eyebrow">Lautstärke</div>
+          <div class="volrow">
+            <button class="vol-step" data-step="-5" aria-label="Leiser">−</button>
+            <div class="fader-box">
+              <div class="fader-fill"></div>
+              <div class="fader-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"></path></svg><span id="vol-val" class="vol-num"></span></div>
+              <input id="vol" class="fader" type="range" min="0" max="100" step="1" aria-label="Lautstärke">
             </div>
-            <div class="vol"><span aria-hidden="true">🔈</span><input id="vol" type="range" min="0" max="100" step="1" aria-label="Lautstärke"><span id="vol-val" class="muted small"></span></div>
-            <div class="toggles" id="music-toggles">
-              <button id="shuffle" class="pill">⤮ Mischen</button>
-              <button id="repeat" class="pill">🔁 Wiederholen: aus</button>
-              <button id="stop" class="pill subtle">■ Beenden</button>
-            </div>
+            <button class="vol-step" data-step="5" aria-label="Lauter">+</button>
           </div>
-        </div>
-        <div class="now-side">
-          <div class="side-tabs">
-            <button class="side-tab" data-side="queue" aria-current="true">Warteschlange</button>
-            <button class="side-tab" data-side="lyrics">Liedtext</button>
+        </section>
+        <section class="tile now-play-opts" data-slot="s2">
+          <div class="eyebrow muted-eyebrow">Wiedergabe</div>
+          <div id="music-toggles" class="opt-grid">
+            <button id="shuffle" class="opt">Mischen</button>
+            <button id="repeat" class="opt">Wiederholen</button>
+            <button id="lyrics-open" class="opt">Liedtext</button>
+            <button id="stop" class="opt subtle">Beenden</button>
           </div>
-          <ol id="queue" class="queue"></ol>
-          <div id="lyrics" class="lyrics" hidden></div>
-          <div id="info" class="info" hidden></div>
-        </div>
+          <div id="video-toggles" class="opt-grid" hidden>
+            <button class="opt" data-seek="-10">⟲ 10 s</button>
+            <button class="opt" data-seek="30">30 s ⟳</button>
+            <button id="info-open" class="opt">Infos</button>
+            <button id="stop-video" class="opt subtle">Beenden</button>
+          </div>
+        </section>
+        <section id="next-tile" class="tile now-next" data-slot="s5" role="button" tabindex="0" aria-label="Warteschlange öffnen">
+          <div id="next-eyebrow" class="eyebrow muted-eyebrow">Als Nächstes</div>
+          <ul id="next-list" class="next-list"></ul>
+          <p id="next-text" class="next-text" hidden></p>
+        </section>
       </div>
     </section>
 
     <!-- Schicken: Fotos, PDFs, Links, Text auf den Fernseher -->
     <section id="screen-send" class="screen" hidden>
       <div class="send-grid">
-        <div class="card send-box">
+        <div class="tile card send-box" data-slot="hero">
           <h3>Auf den Fernseher schicken</h3>
           <button id="send-pick" class="primary big">📎 Fotos oder PDF auswählen</button>
           <input id="send-files" class="vh" type="file" multiple accept="application/pdf,image/jpeg,image/png" tabindex="-1" aria-hidden="true">
@@ -135,7 +212,7 @@
           <ul id="send-progress" class="plain progress-list"></ul>
           <p class="muted small">PDF, JPEG, PNG bis 50 MB. Alles ist nach 30 Tagen automatisch weg – Couchdeck ist keine Ablage.</p>
         </div>
-        <div id="show-ctl" class="card show-ctl" hidden>
+        <div id="show-ctl" class="tile card show-ctl" data-slot="w1" hidden>
           <h3>Am Fernseher</h3>
           <p id="show-what" class="muted"></p>
           <div class="ctl-row">
@@ -147,12 +224,12 @@
           </div>
           <button data-key="back" class="pill subtle">Schließen</button>
         </div>
-        <div class="card sent-card">
+        <div class="tile card sent-card" data-slot="w2">
           <h3>Geschickt</h3>
           <ul id="sent-list" class="sent-list"></ul>
           <p id="sent-empty" class="muted small">Noch nichts geschickt.</p>
         </div>
-        <div class="card">
+        <div class="tile card" data-slot="s3">
           <h3>Teilen-Menü: „Auf Couchdeck zeigen“</h3>
           <p class="muted small">Mit einem Kurzbefehl schickst du Fotos, PDFs und Links direkt aus dem Teilen-Menü – einmal einrichten:</p>
           <div class="sc-out">
@@ -190,22 +267,85 @@
     <!-- Status -->
     <section id="screen-status" class="screen" hidden>
       <div class="status-grid">
-        <div class="card"><h3>Speicher</h3><div id="st-storage" class="muted">…</div></div>
-        <div class="card"><h3>Dienste</h3><ul id="st-services" class="plain"></ul></div>
-        <div class="card"><h3>Dieses Gerät</h3><p id="st-device" class="muted"></p>
+        <div class="tile card" data-slot="s1"><h3>Speicher</h3><div id="st-storage" class="st-big">…</div></div>
+        <div class="tile card" data-slot="s2"><h3>Dienste</h3><ul id="st-services" class="plain"></ul></div>
+        <div class="tile card" data-slot="s6"><h3>Dieses Gerät</h3><p id="st-device" class="muted"></p>
           <button id="unpair" class="pill subtle">Entkoppeln</button>
           <button id="pair-start" class="pill" hidden>Mit Couchdeck koppeln</button></div>
+        <div class="tile card theme-card" data-slot="w1"><h3>Farbwelt</h3>
+          <p class="muted small">Gilt für alle Mobilgeräte, die Couchdeck steuern.</p>
+          <div id="theme-pick" class="theme-pick">
+            <button class="swatch" data-theme="holz"><span class="sw sw-holz"></span>Holz</button>
+            <button class="swatch" data-theme="ziegel"><span class="sw sw-ziegel"></span>Ziegel</button>
+            <button class="swatch" data-theme="moos"><span class="sw sw-moos"></span>Moos</button>
+            <button class="swatch" data-theme="messing"><span class="sw sw-messing"></span>Messing</button>
+            <button class="swatch" data-theme="grau"><span class="sw sw-grau"></span>Schlicht</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fernbedienung -->
+    <section id="screen-remote" class="screen" hidden>
+      <div class="remote">
+        <div class="pad-wrap tile" data-slot="hero">
+          <div id="touchpad" class="touchpad" aria-label="Touchpad: wischen = Richtung, tippen = Auswählen" hidden>
+            <span class="pad-hint">wischen · tippen</span>
+          </div>
+          <div id="dpad" class="dpad">
+            <button data-key="up" class="d up" aria-label="Hoch">▲</button>
+            <button data-key="left" class="d left" aria-label="Links">◀</button>
+            <button data-key="select" class="d ok">OK</button>
+            <button data-key="right" class="d right" aria-label="Rechts">▶</button>
+            <button data-key="down" class="d down" aria-label="Runter">▼</button>
+          </div>
+        </div>
+        <div class="keys">
+          <button data-key="back" class="key">↩ Zurück</button>
+          <button data-key="home" class="key">⌂ Start</button>
+          <button data-key="menu" class="key">☰ Menü</button>
+          <button data-key="lb" class="key">◀ Bereich</button>
+          <button data-key="rb" class="key">Bereich ▶</button>
+          <button id="text-open" class="key">⌨ Tippen</button>
+          <button id="pad-toggle" class="key subtle">Touchpad</button>
+        </div>
+      </div>
+      <div id="mini" class="mini tile" data-slot="w1" hidden>
+        <img id="mini-cover" class="mini-cover" alt="" hidden>
+        <div class="mini-text"><b id="mini-title"></b><span id="mini-sub" class="muted"></span></div>
+        <div class="mini-ctl">
+          <button data-ctl="prev" aria-label="Zurück">⏮</button>
+          <button data-ctl="toggle" class="play" aria-label="Wiedergabe/Pause">⏯</button>
+          <button data-ctl="next" aria-label="Weiter">⏭</button>
+        </div>
       </div>
     </section>
   </main>
 
-  <!-- Texteingabe (wenn am Fernseher ein Textfeld offen ist oder per „Tippen“) -->
+  <!-- Warteschlange, Liedtext, Film-Infos -->
+  <div id="now-sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="Warteschlange und Liedtext">
+    <div class="sheet-card now-sheet-card">
+      <div class="sheet-head">
+        <div class="side-tabs">
+          <button class="side-tab" data-side="queue" aria-current="true">Warteschlange</button>
+          <button class="side-tab" data-side="lyrics">Liedtext</button>
+        </div>
+        <b id="info-head" hidden>Infos</b>
+        <button id="now-sheet-close" class="pill subtle" aria-label="Schließen">✕</button>
+      </div>
+      <ol id="queue" class="queue"></ol>
+      <div id="lyrics" class="lyrics" hidden></div>
+      <div id="info" class="info" hidden></div>
+    </div>
+  </div>
+  <!-- Details beim Stöbern -->
   <div id="br-sheet" class="sheet br-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="br-title">
     <div class="sheet-card br-card">
       <div class="sheet-head"><button id="br-back" class="pill subtle" hidden>‹ Zurück</button><span></span><button id="br-close" class="pill subtle" aria-label="Schließen">✕</button></div>
       <div id="br-detail"></div>
     </div>
   </div>
+  <!-- Texteingabe (wenn am Fernseher ein Textfeld offen ist oder per „Tippen“) -->
   <div id="text-sheet" class="sheet" hidden>
     <div class="sheet-card">
       <div class="sheet-head"><b id="text-label">Eingabe am Fernseher</b><button id="text-close" class="pill subtle">Fertig</button></div>

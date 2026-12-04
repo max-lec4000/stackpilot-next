@@ -117,19 +117,19 @@ rm -rf "$PREFIX/app.new" "$PREFIX/electron.new"
 mkdir -p "$PREFIX/app.new"
 cp -a "$SRC/package.json" "$SRC/src" "$SRC/deploy" "$PREFIX/app.new/"
 cp "$SRC/package-lock.json" "$PREFIX/app.new/"
-# Laufzeit-Abhängigkeiten für „YouTube vom Handy streamen“ (npm). Fehlt Node.js oder scheitert der
-# Abruf, wird Couchdeck trotzdem installiert – nur ohne Streamen vom Handy (es bleibt dann aus).
+# Laufzeit-Abhängigkeiten für „YouTube vom Mobilgerät streamen“ (npm). Fehlt Node.js oder scheitert der
+# Abruf, wird Couchdeck trotzdem installiert – nur ohne Streamen vom Mobilgerät (es bleibt dann aus).
 NPM_DIR=""
 for d in /opt/stackpilot/node/bin /usr/local/bin /usr/bin; do
   if [ -x "$d/npm" ] && [ -x "$d/node" ]; then NPM_DIR="$d"; break; fi
 done
 if [ -z "$NPM_DIR" ]; then
-  echo "Hinweis: Node.js (npm) nicht gefunden – Couchdeck wird ohne „YouTube vom Handy streamen“ installiert."
+  echo "Hinweis: Node.js (npm) nicht gefunden – Couchdeck wird ohne „YouTube vom Mobilgerät streamen“ installiert."
 elif ( cd "$PREFIX/app.new" && PATH="$NPM_DIR:$PATH" npm ci --omit=dev --ignore-scripts --no-audit --no-fund ); then
-  echo "Streamen vom Handy: eingerichtet."
+  echo "Streamen vom Mobilgerät: eingerichtet."
 else
   rm -rf "$PREFIX/app.new/node_modules"
-  echo "Hinweis: Abhängigkeiten ließen sich nicht laden – Couchdeck wird ohne „YouTube vom Handy streamen“ installiert."
+  echo "Hinweis: Abhängigkeiten ließen sich nicht laden – Couchdeck wird ohne „YouTube vom Mobilgerät streamen“ installiert."
 fi
 install -m 644 "$SRC/deploy/sway.conf" "$PREFIX/sway.conf"
 cp -a "$ELECTRON_DIR" "$PREFIX/electron.new"

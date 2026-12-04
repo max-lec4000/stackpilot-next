@@ -1,5 +1,5 @@
 'use strict';
-// Gekoppelte Geräte der Weboberfläche (iPad, Handy, Laptop).
+// Gekoppelte Mobilgeräte der Weboberfläche.
 // Koppeln nur, solange am Fernseher „Gerät koppeln“ offen ist: QR-Code (Koppel-Link) oder 6-stelliger Code.
 // Gespeichert wird je Gerät nur der SHA-256-Hash seines Schlüssels (Datei mit Rechten 600).
 const crypto = require('crypto');

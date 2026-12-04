@@ -2,8 +2,8 @@
 'use strict';
 // Weboberfläche im Browser prüfen (WebKit = Safari-Technik, und Chromium) – nur in der Test-VM.
 // Startet den echten Webdienst (web-server.js, web-devices.js) mit einem Schein-Couchdeck (Zustand, Befehle)
-// und bedient die Seite wie ein iPad: Stufen ohne Koppeln, koppeln, Touchpad/Tasten, Texteingabe, „Läuft gerade“,
-// Schicken (Dateien, Text, Liste „Geschickt“, Zeigen am TV), Status.
+// und bedient die Seite wie ein iPad: Stufen ohne Koppeln, koppeln, Start-Kacheln, Farbwelten, Wischen, Steuerkreuz/Touchpad,
+// Texteingabe, „Läuft gerade“, Schicken (Dateien, Text, Liste „Geschickt“, Zeigen am TV), Stöbern, Status.
 //   node scripts/testvm/couchdeck-web-ui-check.cjs <playwright-ordner> [bilder-ordner]
 // Playwright liegt außerhalb des Repos (z. B. ~/cd-web-pw, `npm i playwright` + `npx playwright install --with-deps webkit chromium`).
 const assert = require('node:assert/strict');
@@ -30,6 +30,7 @@ const QUEUE = ['Erster Ton', 'Zweiter Ton', 'Dritter Ton', 'Vierter Ton', 'Fünf
 let index = 1;
 let openMode = 'send'; // Einstellung „ohne Koppeln“
 let showState = { open: false };
+let theme = 'holz'; // Farbwelt (web.theme)
 const inbox = new Inbox({
   dir: fs.mkdtempSync(path.join(os.tmpdir(), 'cd-web-ui-')) + '/geschickt',
   thumb: (buf) => ({ data: buf, width: 640, height: 480 }), // Vorschau = Foto selbst (ohne Electron)
@@ -38,6 +39,7 @@ const inbox = new Inbox({
 const svgCover = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#c96"/><circle cx="5" cy="5" r="3" fill="#335"/></svg>');
 host.state = () => ({
   screen: true,
+  theme,
   now: { front: 'music', music: true, title: QUEUE[index], artist: 'Testband', paused, pos, duration: 200, source: 'navidrome', itemId: 'nd-x' + index, cover: 'nd:al-1' },
   queue: { active: true, index, queued: 1, count: QUEUE.length, shuffle: false, repeat: 'all' },
   volume: { volume: vol, mute: false },
@@ -68,6 +70,7 @@ host.command = async (name, arg, who) => {
   if (name === 'queue-jump') { index = arg; host.emit('state'); }
   if (name === 'queue') return { index, queued: 1, shuffle: false, repeat: 'all', items: QUEUE.map((t, i) => ({ i, title: t, artist: 'Testband', duration: 180 + i, cover: 'nd:al-1', queued: i === index + 1 })) };
   if (name === 'info') return { lyrics: { synced: true, source: 'Test', lines: [{ at: 0, text: 'Erste Zeile' }, { at: 40, text: 'Jetzt läuft diese Zeile' }, { at: 60, text: 'Danach diese' }] } };
+  if (name === 'theme') { theme = arg; host.emit('state'); return null; }
   if (name === 'sent-remove') { inbox.remove(arg); host.emit('state'); return null; }
   if (name === 'sent-show') { const it = inbox.get(arg); showState = { open: true, id: it.id, kind: it.kind, name: it.name, page: 1, pages: it.pages, zoom: 1, slideshow: false }; host.emit('state'); return null; }
   if (name === 'status') return { storage: { free: 7.09e12, total: 7.8e12, state: 'ok' }, services: [{ name: 'Jellyfin', up: true, ms: 8, error: null }, { name: 'Seerr', up: false, ms: null, error: 'nicht erreichbar' }] };
@@ -112,7 +115,7 @@ async function until(fn, ms, what) {
 }
 const results = [];
 async function step(name, fn) {
-  try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', e.message.split('\n')[0]); }
+  try { await fn(); results.push(true); console.log('✓', name); } catch (e) { results.push(false); console.log('✗', name, '–', process.env.CD_DEBUG ? e.message.split('\n').slice(0, 14).join('\n    ') : e.message.split('\n')[0]); }
 }
 
 (async () => {
@@ -132,7 +135,7 @@ async function step(name, fn) {
   };
 
   for (const [engine, browserType] of [['webkit', webkit], ['chromium', chromium]]) {
-    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; // gleicher Ausgangszustand je Browser
+    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; theme = 'holz'; // gleicher Ausgangszustand je Browser
     for (const it of inbox.list()) inbox.remove(it.id);
     const browser = await browserType.launch();
     const errors = [];
@@ -148,7 +151,7 @@ async function step(name, fn) {
       await page.goto(base + '/');
       await page.waitForSelector('#tabs:not([hidden])');
       const visible = await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab));
-      assert.deepEqual(visible, ['send', 'status'], 'Stufe „Nur Schicken“');
+      assert.deepEqual(visible, ['home', 'send', 'status'], 'Stufe „Nur Schicken“');
       await page.click('.tab[data-tab=status]');
       await page.click('#pair-start');
       await page.waitForSelector('#screen-pair:not([hidden])');
@@ -164,27 +167,101 @@ async function step(name, fn) {
       await page.click('#pair-form button[type=submit]');
       await page.waitForSelector('#tabs:not([hidden])');
       assert.equal(devices.list().at(-1).name, 'iPad ' + engine);
-      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 5, 3000, 'alle Tabs nach dem Koppeln');
+      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 6, 3000, 'alle Bereiche nach dem Koppeln');
     });
 
-    await step(tag('Fernbedienung: Touchpad wischen/tippen, Tasten, Mini-Leiste'), async () => {
+    await step(tag('Start: Kacheln, Läuft gerade mit Lautstärke −/+, Weiterschauen, Materialverzierung, Kachel → Bereich, Wischen'), async () => {
+      await page.click('.tab[data-tab=home]');
+      await page.waitForSelector('#screen-home:not([hidden])');
+      await until(async () => (await page.textContent('#h-title')) === QUEUE[index], 3000, 'Titel in der Kachel');
+      await until(() => page.evaluate(() => document.getElementById('h-cover').naturalWidth > 0), 3000, 'Cover in der Kachel');
+      await until(async () => (await page.textContent('#h-resume-title')) === 'Testfilm', 3000, 'Weiterschauen');
+      const tiles = await page.$$eval('#screen-home .tile.small', (b) => b.filter((x) => !x.hidden).map((x) => x.querySelector('.tlabel').textContent).join());
+      assert.equal(tiles, 'Kino,Musik,Geschickt,Merkliste,Status', 'Kacheln (YouTube aus)');
+      assert.equal(await page.textContent('#t-later-sub'), '1 für später');
+      await until(() => page.evaluate(() => !!document.querySelector('#deko symbol#holz-hero') && !!document.querySelector('#h-now use[href="#holz-hero"]') && !!document.querySelector('#wall use[href="#holz-wall"]')), 4000, 'Holz-Verzierung geladen');
+      log.length = 0;
+      await page.click('#h-now .vol-step[data-step="5"]');
+      await until(() => log.includes('cmd:volume:40'), 3000, 'Lauter in 5er-Schritten');
+      assert.equal(await page.textContent('#h-now .vol-num'), '40 %');
+      await page.click('#h-play');
+      await until(() => log.includes('cmd:control:{"cmd":"toggle"}'), 3000, 'Pause von der Startseite');
+      await until(async () => (await page.getAttribute('#h-play', 'aria-label')) === 'Abspielen', 3000, 'Pause angezeigt');
+      await page.click('#h-play');
+      await until(async () => (await page.getAttribute('#h-play', 'aria-label')) === 'Pause', 3000, 'läuft wieder');
+      await shot(page, `web-start-${engine}`);
+      await page.click('#screen-home [data-go="browse:video"]');
+      await page.waitForSelector('#screen-browse:not([hidden])');
+      assert.equal(await page.getAttribute('#br-scopes [data-scope=video]', 'aria-pressed'), '', 'Kino → Filme & Serien');
+      assert.equal(await page.textContent('#area-title'), 'Stöbern');
+      await page.click('#go-home');
+      await page.waitForSelector('#screen-home:not([hidden])');
+      // Wischen nach links = nächster Bereich (Läuft gerade), nach rechts zurück
+      const swipe = (dx) => page.evaluate((d) => {
+        const mk = (x) => [new Touch({ identifier: 1, target: document.body, clientX: x, clientY: 400 })];
+        document.body.dispatchEvent(new TouchEvent('touchstart', { touches: mk(600), changedTouches: mk(600), bubbles: true }));
+        document.body.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: mk(600 + d), bubbles: true }));
+        return true;
+      }, dx).catch(() => false);
+      if (await swipe(-200)) {
+        await page.waitForSelector('#screen-now:not([hidden])');
+        await swipe(200);
+        await page.waitForSelector('#screen-home:not([hidden])');
+      } else console.log('  (Wischen: TouchEvent hier nicht nachstellbar – übersprungen)');
+    });
+
+    await step(tag('Farbwelt wählen (Status): Ziegel lädt seine Verzierung, Schlicht ohne, zurück zu Holz'), async () => {
+      await page.click('.tab[data-tab=status]');
+      log.length = 0;
+      await page.click('.swatch[data-theme=ziegel]');
+      await until(() => log.includes('cmd:theme:"ziegel"'), 3000, 'Befehl theme');
+      assert.equal(await page.getAttribute('body', 'data-theme'), 'ziegel');
+      await until(() => page.evaluate(() => !!document.querySelector('#deko symbol#ziegel-s1') && !!document.querySelector('use[href="#ziegel-wall"]')), 4000, 'Ziegel-Verzierung');
+      if (engine === 'webkit') await shot(page, 'web-status-ziegel-ipad');
+      await page.click('.swatch[data-theme=moos]');
+      await until(() => page.evaluate(() => !!document.querySelector('use[href="#moos-wall"]')), 4000, 'Moos-Verzierung');
+      await page.click('.tab[data-tab=home]');
+      if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-moos-ipad'); }
+      await page.click('.tab[data-tab=status]');
+      await page.click('.swatch[data-theme=messing]');
+      await until(() => page.evaluate(() => !!document.querySelector('use[href="#messing-wall"]')), 4000, 'Messing-Verzierung');
+      await page.click('.tab[data-tab=home]');
+      if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-messing-ipad'); }
+      await page.click('.tab[data-tab=status]');
+      await page.click('.swatch[data-theme=grau]');
+      await until(() => page.evaluate(() => !document.querySelector('use[href]') && !document.querySelector('#deko svg')), 3000, 'Schlicht ohne Verzierung');
+      await page.click('.tab[data-tab=home]');
+      if (engine === 'webkit') { await sleep(600); await shot(page, 'web-start-schlicht-ipad'); }
+      await page.click('.tab[data-tab=status]');
+      await page.click('.swatch[data-theme=holz]');
+      await until(() => page.evaluate(() => !!document.querySelector('use[href="#holz-wall"]')), 4000, 'wieder Holz');
+      assert.equal(await page.evaluate(() => localStorage.getItem('cdweb.theme')), 'holz');
+    });
+
+    await step(tag('Fernbedienung: Steuerkreuz (Standard), Touchpad wischen/tippen, Tasten, Mini-Leiste'), async () => {
       await page.click('.tab[data-tab=remote]');
       await page.waitForSelector('#mini:not([hidden])');
       assert.equal(await page.textContent('#mini-title'), QUEUE[index]);
+      await until(() => page.evaluate(() => document.getElementById('mini-cover').naturalWidth > 0), 3000, 'Cover in der Mini-Leiste')
+        .catch(async (e) => { if (process.env.CD_DEBUG) console.log('  mini-cover:', JSON.stringify(await page.evaluate(() => { const i = document.getElementById('mini-cover'); return { src: i.getAttribute('src'), ds: { ...i.dataset }, c: i.complete, w: i.naturalWidth }; }))); throw e; });
+      assert.equal(await page.isVisible('#dpad'), true, 'Steuerkreuz ist Standard');
+      log.length = 0;
+      await page.click('.dpad [data-key=up]');
+      await until(() => log.includes('input:up'), 3000, 'Steuerkreuz');
+      await shot(page, `web-fernbedienung-${engine}`);
+      await page.click('#pad-toggle');
+      await page.waitForSelector('#touchpad:not([hidden])');
       const box = await page.locator('#touchpad').boundingBox();
       const cx = box.x + box.width / 2; const cy = box.y + box.height / 2;
       log.length = 0;
       await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 120, cy, { steps: 8 }); await page.mouse.up();
       await page.mouse.click(cx, cy);
-      await page.click('[data-key=back]');
+      await page.click('.keys [data-key=back]');
       await until(() => log.includes('input:back'), 3000, 'Zurück');
       assert.ok(log.filter((x) => x === 'input:right').length >= 2, 'langer Wischer = mehrere Schritte: ' + log.join(','));
       assert.ok(log.includes('input:select'), 'Tippen = OK');
-      await shot(page, `web-fernbedienung-${engine}`);
       await page.click('#pad-toggle');
-      await page.click('.dpad [data-key=up]');
-      await until(() => log.includes('input:up'), 3000, 'Steuerkreuz');
-      await page.click('#pad-toggle');
+      await page.waitForSelector('#dpad:not([hidden])');
     });
 
     await step(tag('Texteingabe öffnet sich, wenn am TV ein Textfeld offen ist'), async () => {
@@ -204,25 +281,34 @@ async function step(name, fn) {
       await page.waitForSelector('#now:not([hidden])');
       assert.equal(await page.textContent('#now-title'), QUEUE[index]);
       await until(() => page.evaluate(() => document.getElementById('now-cover').naturalWidth > 0), 3000, 'Cover geladen');
-      await until(async () => (await page.locator('#queue .qrow').count()) >= 3, 3000, 'Warteschlange');
-      assert.match(await page.textContent('#queue .qrow.current'), new RegExp(QUEUE[index]));
+      assert.match(await page.textContent('#area-badge'), /Musik am Fernseher/);
+      await until(async () => (await page.locator('#next-list li').count()) === 2, 3000, 'Als Nächstes (Vorschau)');
+      assert.match(await page.textContent('#next-list'), new RegExp(QUEUE[index + 1]));
       log.length = 0;
       await page.click('#now-play');
       await until(() => log.includes('cmd:control:{"cmd":"toggle"}'), 3000, 'Pause');
-      await until(async () => (await page.textContent('#now-play')) === '▶', 3000, 'Pause angezeigt');
+      await until(async () => (await page.getAttribute('#now-play', 'aria-label')) === 'Abspielen', 3000, 'Pause angezeigt');
       const sb = await page.locator('#seek').boundingBox();
       await page.mouse.click(sb.x + sb.width * 0.5, sb.y + sb.height / 2);
       await until(() => log.some((x) => /^cmd:seek:\{"to":(99|100|101),"target":"music"\}$/.test(x)), 3000, 'Spulen auf die Mitte');
       await page.evaluate(() => { const v = document.getElementById('vol'); v.value = '60'; v.dispatchEvent(new Event('input', { bubbles: true })); });
       await until(() => log.includes('cmd:volume:60'), 3000, 'Lautstärke');
+      await until(async () => (await page.textContent('#h-now .vol-num')) === '60 %', 3000, 'gleicher Wert auf dem Start');
+      await shot(page, `web-laeuft-gerade-${engine}`);
+      await page.click('#next-tile');
+      await page.waitForSelector('#now-sheet:not([hidden])');
+      await until(async () => (await page.locator('#queue .qrow').count()) >= 3, 3000, 'Warteschlange');
+      assert.match(await page.textContent('#queue .qrow.current'), new RegExp(QUEUE[index]));
       await page.click('#queue .qrow:nth-child(3) .qtext');
       await until(() => log.some((x) => x.startsWith('cmd:queue-jump:')), 3000, 'Springen');
       await page.click('.side-tab[data-side=lyrics]');
       await until(async () => (await page.locator('#lyrics .lline').count()) === 3, 3000, 'Liedtext');
       pos = 45; host.emit('state');
       await until(async () => (await page.textContent('#lyrics .lline.on')) === 'Jetzt läuft diese Zeile', 6000, 'aktuelle Zeile');
-      await shot(page, `web-laeuft-gerade-${engine}`);
+      if (engine === 'webkit') await shot(page, 'web-liedtext-ipad');
       await page.click('.side-tab[data-side=queue]');
+      await page.click('#now-sheet-close');
+      await page.waitForSelector('#now-sheet', { state: 'hidden' });
     });
 
     await step(tag('Schicken: PDF + Foto auswählen, Text, Liste mit Vorschau, Zeigen-Steuerung, Löschen, HEIC abgelehnt'), async () => {
@@ -260,12 +346,12 @@ async function step(name, fn) {
       await page.click('.tab[data-tab=browse]');
       await until(async () => (await page.locator('#br-body .br-sec').count()) === 3, 3000, 'Startseite (Weiterschauen, Später, Anfragen)');
       await page.fill('#br-q', 'test');
-      await until(async () => (await page.locator('#br-body .tile').count()) === 4, 4000, 'Ergebnisse');
+      await until(async () => (await page.locator('#br-body .ptile').count()) === 4, 4000, 'Ergebnisse');
       assert.equal(await page.locator('#br-body .br-tracks .qrow').count(), 1, 'Titel als Liste');
       await until(() => page.evaluate(() => [...document.querySelectorAll('#br-body img.tile-pic')].every((i) => i.complete && i.naturalWidth > 0)), 3000, 'Cover geladen');
       await shot(page, `web-stoebern-${engine}`);
       log.length = 0;
-      await page.locator('#br-body .tile').first().click();
+      await page.locator('#br-body .ptile').first().click();
       await page.waitForSelector('#br-sheet:not([hidden])');
       await until(async () => /Fortsetzen \(5:00\)/.test(await page.textContent('#br-detail')), 3000, 'Fortsetzen');
       await page.locator('#br-detail button', { hasText: 'Fortsetzen' }).click();
@@ -275,14 +361,14 @@ async function step(name, fn) {
       await until(async () => /Gemerkt/.test(await page.textContent('#br-detail')), 3000, 'Gemerkt');
       if (engine === 'webkit') await shot(page, 'web-stoebern-blatt-ipad');
       await page.click('#br-close');
-      await page.locator('#br-body .tile.square').first().click();
+      await page.locator('#br-body .ptile.square').first().click();
       await until(async () => (await page.locator('#br-detail .br-tracks .qrow').count()) === 2, 3000, 'Titelliste im Album');
       await page.locator('#br-detail button', { hasText: 'Als Nächstes' }).click();
       await until(() => log.some((x) => x.includes('"action":"next"') && x.includes('nd-al1')), 3000, 'Als Nächstes');
       await page.click('#br-detail .br-tracks .qrow:nth-child(2) .qrm');
       await until(() => log.some((x) => x.includes('"action":"queue"') && x.includes('nd-t2')), 3000, 'Titel zur Warteschlange');
       await page.click('#br-close');
-      await page.locator('#br-body .br-sec', { hasText: 'Seerr' }).locator('.tile').first().click();
+      await page.locator('#br-body .br-sec', { hasText: 'Seerr' }).locator('.ptile').first().click();
       await page.locator('#br-detail button', { hasText: 'Anfragen' }).click();
       await until(() => log.some((x) => x.includes('"action":"request"') && x.includes('603')), 3000, 'Anfrage');
       await page.click('#br-close');
@@ -292,7 +378,7 @@ async function step(name, fn) {
       assert.ok(!log.some((x) => x.startsWith('cmd:browse-search')), 'Lidarr erst auf „Suchen“');
       await page.click('#br-form button[type=submit]');
       await until(async () => /Wunschalbum/.test(await page.textContent('#br-body')), 3000, 'Lidarr-Ergebnis');
-      await page.locator('#br-body .tile').first().click();
+      await page.locator('#br-body .ptile').first().click();
       await page.locator('#br-detail button', { hasText: 'Album wünschen' }).click();
       await until(() => log.some((x) => x.includes('"action":"want"')), 3000, 'Wunsch');
       await until(async () => /Wird gesucht/.test(await page.textContent('#br-detail')), 3000, 'Stand nach dem Wunsch');
@@ -304,6 +390,9 @@ async function step(name, fn) {
 
     await step(tag('Hochformat und Status'), async () => {
       await page.setViewportSize({ width: 810, height: 1080 });
+      await page.click('.tab[data-tab=home]');
+      await sleep(600);
+      if (engine === 'webkit') await shot(page, 'web-start-hoch-ipad');
       await page.click('.tab[data-tab=now]');
       await sleep(300);
       if (engine === 'webkit') await shot(page, 'web-laeuft-gerade-hoch-ipad');
@@ -319,7 +408,7 @@ async function step(name, fn) {
       if (engine === 'webkit') await shot(page, 'web-schicken-hoch-ipad');
       await page.click('.tab[data-tab=browse]');
       await page.fill('#br-q', 'test');
-      await until(async () => (await page.locator('#br-body .tile').count()) === 4, 4000, 'Ergebnisse hoch');
+      await until(async () => (await page.locator('#br-body .ptile').count()) === 4, 4000, 'Ergebnisse hoch');
       if (engine === 'webkit') await shot(page, 'web-stoebern-hoch-ipad');
       await page.fill('#br-q', '');
       await page.setViewportSize({ width: 1080, height: 810 });
@@ -329,21 +418,23 @@ async function step(name, fn) {
       openMode = 'all';
       const id = devices.list().at(-1).id;
       devices.remove(id); server.kick(id);
-      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 5, 5000, 'alle Tabs ohne Koppeln');
+      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).length)) === 6, 5000, 'alle Bereiche ohne Koppeln');
       await page.click('.tab[data-tab=remote]');
       log.length = 0;
-      await page.click('[data-key=home]');
+      await page.click('.keys [data-key=home]');
       await until(() => log.includes('input:home'), 3000, 'Fernbedienung ohne Koppeln');
       openMode = 'music-send'; server.refreshRights();
-      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab).join())) === 'now,browse,send,status', 5000, 'Musik + Schicken');
+      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab).join())) === 'home,now,browse,send,status', 5000, 'Musik + Schicken');
       await page.click('.tab[data-tab=browse]');
       await until(async () => (await page.$$eval('#br-scopes .chip', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.scope).join())) === 'music', 3000, 'nur Musik suchbar');
       await page.fill('#br-q', 'test');
-      await until(async () => (await page.locator('#br-body .tile').count()) === 1, 4000, 'nur Musik-Ergebnisse');
+      await until(async () => (await page.locator('#br-body .ptile').count()) === 1, 4000, 'nur Musik-Ergebnisse');
       await page.fill('#br-q', '');
       openMode = 'send'; server.refreshRights();
-      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab).join())) === 'send,status', 5000, 'nur noch Schicken/Status');
-      assert.equal(await page.isVisible('#screen-send'), true, 'auf „Schicken“ gewechselt');
+      await until(async () => (await page.$$eval('.tab', (b) => b.filter((x) => !x.hidden).map((x) => x.dataset.tab).join())) === 'home,send,status', 5000, 'nur noch Schicken/Status');
+      assert.equal(await page.isVisible('#screen-home'), true, 'auf den Start gewechselt');
+      const left = await page.$$eval('#screen-home .tile.small', (b) => b.filter((x) => !x.hidden).map((x) => x.querySelector('.tlabel').textContent).join());
+      assert.equal(left, 'Geschickt,Status', 'nur Schicken- und Status-Kachel');
     });
 
     await step(tag('Keine Skriptfehler, keine CSP-Verstöße'), async () => {

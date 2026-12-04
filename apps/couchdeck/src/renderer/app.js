@@ -389,7 +389,7 @@ function loginScreen() {
     body.textContent = '';
     body.append(h('div', {},
       h('h1', {}, 'Mit Jellyfin verbinden'),
-      h('p', {}, 'Öffne Jellyfin auf dem Handy oder im Browser und gib diesen Code ein:'),
+      h('p', {}, 'Öffne Jellyfin auf einem Mobilgerät oder im Browser und gib diesen Code ein:'),
       h('div', { class: 'code' }, qc.Code),
       h('ol', {},
         h('li', {}, 'Profilbild antippen → „Quick Connect“'),
@@ -461,7 +461,7 @@ function keyboard(onChange, getValue, { secretField = false, extraKeys = [], onS
   }
   function set(v) { value = v; redraw(); onChange(v); }
   const node = h('div', { class: 'osk' }, field, grid);
-  // Für die Weboberfläche (iPad tippt ins offene Feld): Wert setzen, Geheimfeld?, Bestätigen
+  // Für die Weboberfläche (Mobilgerät tippt ins offene Feld): Wert setzen, Geheimfeld?, Bestätigen
   node.cdKeyboard = {
     set: (v) => set(String(v)),
     value: () => value,
@@ -2112,8 +2112,8 @@ function showYouTubeLink(id, blocked = false, signedIn = false, vpn = null) {
     : vpn?.active ? 'YouTube sperrt gerade auch den VPN-Tunnel.'
     : 'YouTube sperrt gerade die Internetadressen dieses Servers (IPv4 und IPv6).';
   const options = !blocked ? null
-    : vpnOffer ? 'Du kannst es über den VPN-Tunnel versuchen, das Video auf dem Handy ansehen oder dich als letzte Möglichkeit bei YouTube anmelden.'
-    : 'Sieh das Video auf dem Handy an oder melde dich als letzte Möglichkeit bei YouTube an. Couchdeck versucht es später von selbst wieder.';
+    : vpnOffer ? 'Du kannst es über den VPN-Tunnel versuchen, das Video auf einem Mobilgerät ansehen oder dich als letzte Möglichkeit bei YouTube anmelden.'
+    : 'Sieh das Video auf einem Mobilgerät an oder melde dich als letzte Möglichkeit bei YouTube an. Couchdeck versucht es später von selbst wieder.';
   const panel = h('div', { class: 'dialog yt-share' + (blocked ? ' blocked' : '') },
     h('h2', {}, blocked ? 'YouTube möchte eine Bestätigung' : 'Auf YouTube ansehen'),
     h('div', { class: 'yt-share-body' },
@@ -2129,7 +2129,7 @@ function showYouTubeLink(id, blocked = false, signedIn = false, vpn = null) {
     if (!result.isConnected) return;
     result.textContent = '';
     if (image) result.append(h('img', { class: 'yt-share-code', src: image, alt: 'QR-Code zum YouTube-Video' }),
-      h('p', {}, 'Mit der Handykamera scannen'));
+      h('p', {}, 'Mit der Kamera eines Mobilgeräts scannen'));
     result.append(h('p', {}, h('code', {}, url)));
   }).catch(() => { result.textContent = 'Der YouTube-Link konnte nicht erstellt werden.'; });
 }
@@ -2452,7 +2452,7 @@ function showYtInfo(card) {
       h('div', { class: 'actions' },
         h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => { closeOverlay(); (card.infoCard || card).dispatchEvent(new CustomEvent('cdselect')); } },
           e.kind === 'video' ? '▶ Abspielen' : 'Öffnen'),
-        e.kind === 'video' ? h('button', { class: 'action focusable', oncdselect: () => showYouTubeLink(e.id) }, 'Auf Handy ansehen') : null,
+        e.kind === 'video' ? h('button', { class: 'action focusable', oncdselect: () => showYouTubeLink(e.id) }, 'Auf Mobilgerät ansehen') : null,
         e.kind === 'video' ? h('button', { class: 'action focusable wl-btn', oncdselect: async () => {
           const r = await call('yt:toggleWatchLater', e); closeOverlay();
           toast(r.watchLater ? `„${e.title}“ auf „Später ansehen“` : 'Von „Später ansehen“ entfernt');
@@ -3087,7 +3087,7 @@ const JAM_MODE = { playing: 'Läuft gerade', stopped: 'Angehalten', interrupted:
 function jamScreen() {
   const node = h('div', { class: 'screen jam-screen' });
   const body = h('div', { class: 'jam-body' }, h('div', { class: 'spinner' }));
-  node.append(h('div', { class: 'scroll' }, sectionHead('🎉', 'Musik-Jam', 'Gäste wählen per Handy die Musik – über den Wohnzimmer-Lautsprecher'), body));
+  node.append(h('div', { class: 'scroll' }, sectionHead('🎉', 'Musik-Jam', 'Gäste wählen am eigenen Mobilgerät die Musik – über den Wohnzimmer-Lautsprecher'), body));
   let lastKey = null;
   const hostAct = async (a, done) => {
     try { const st = await cd.call('jam:action', a); S.jam = st; draw(st); if (done) toast(done); }
@@ -3125,7 +3125,7 @@ function jamScreen() {
     const s = st.state; const c = s.current;
     const left = h('div', { class: 'jam-qr' },
       st.qr ? h('img', { class: 'jam-code', src: st.qr, alt: 'QR-Code zum Jam' }) : h('div', { class: 'jam-code none' }, 'QR-Code nicht verfügbar'),
-      h('div', { class: 'jam-scan' }, 'Mit der Handykamera scannen'),
+      h('div', { class: 'jam-scan' }, 'Mit der Kamera eines Mobilgeräts scannen'),
       st.qrUrl ? h('code', { class: 'jam-url' }, st.qrUrl.replace(/^http:\/\//, '')) : null,
       st.urls?.tailnet && st.urls.tailnet !== st.qrUrl ? h('div', { class: 'jam-alt' }, 'Tailnet: ', h('code', {}, st.urls.tailnet.replace(/^http:\/\//, ''))) : null,
       h('div', { class: 'jam-guests' }, s.guests === 1 ? '1 Gast dabei' : `${s.guests} Gäste dabei`));
@@ -3143,7 +3143,7 @@ function jamScreen() {
           h('button', { class: 'action focusable', data: { key: 'rotate' }, oncdselect: () => confirmDialog('Neuer Link?', 'Alle Gäste müssen den QR-Code neu scannen. Die Warteschlange bleibt.', 'Neuer Link', async () => { try { const r = await call('jam:rotate'); S.jam = r; draw(r); } catch { /* Meldung kam schon */ } }) }, '🔗 Neuer Link'),
           h('button', { class: 'action danger focusable', data: { key: 'stop' }, oncdselect: () => confirmDialog('Jam beenden?', 'Der Link wird ungültig und die Musik stoppt.', 'Beenden', async () => { try { const r = await call('jam:stop'); S.jam = r; draw(r); } catch { /* Meldung kam schon */ } }) }, '■ Jam beenden'))));
     const queue = h('div', { class: 'jam-queue' }, h('h3', {}, `Warteschlange (${s.queue.length})`),
-      s.queue.length ? s.queue.map(row) : h('p', { class: 'muted' }, 'Leer – Gäste hängen über ihr Handy Songs an.'));
+      s.queue.length ? s.queue.map(row) : h('p', { class: 'muted' }, 'Leer – Gäste hängen über ihr Mobilgerät Songs an.'));
     const blocked = (s.guestList || []).filter((g) => g.blocked);
     const extra = blocked.length ? h('div', { class: 'jam-blocked' }, h('h3', {}, 'Gesperrt'),
       blocked.map((g) => h('button', { class: 'chip focusable', data: { key: 'g:' + g.id }, oncdselect: () => hostAct({ type: 'unblock', guestId: g.id }, `${g.name} darf wieder mitmachen`) }, `${g.name} · Sperre aufheben`))) : null;
@@ -3501,13 +3501,13 @@ async function openMenu() {
     toggle('Nächste Folge automatisch', 'player', 'autoplayNext'),
     toggle('Intro automatisch überspringen', 'player', 'autoSkipIntro'),
     h('h3', {}, 'Server'), statBox, svcBox,
-    h('h3', {}, 'Vom Handy und iPad'),
+    h('h3', {}, 'Mobilgeräte'),
     h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); openWebDialog(); } },
-      h('span', {}, '📲 Weboberfläche'), h('span', { class: `val${S.web?.running ? ' on' : ''}` }, S.web?.running ? `An · ${S.web.devices.length} ${S.web.devices.length === 1 ? 'Gerät' : 'Geräte'}` : 'iPad, Handy, Laptop')),
+      h('span', {}, '📲 Weboberfläche'), h('span', { class: `val${S.web?.running ? ' on' : ''}` }, S.web?.running ? `An · ${S.web.devices.length} ${S.web.devices.length === 1 ? 'Gerät' : 'Geräte'}` : 'Aus')),
     h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); push(sentScreen()); } },
-      h('span', {}, '📥 Geschickt'), h('span', { class: 'val' }, 'Fotos, PDFs, Links vom iPad')),
+      h('span', {}, '📥 Geschickt'), h('span', { class: 'val' }, 'Fotos, PDFs, Links vom Mobilgerät')),
     h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); openCastDialog(); } },
-      h('span', {}, '📱 YouTube vom Handy streamen'), h('span', { class: 'val' }, 'Einrichten, TV-Code')),
+      h('span', {}, '📱 YouTube vom Mobilgerät streamen'), h('span', { class: 'val' }, 'Einrichten, TV-Code')),
     h('h3', {}, 'Konto & System'),
     h('button', { class: 'setting focusable', oncdselect: () => { closeOverlay(); push(settingsScreen()); } },
       h('span', {}, '⚙ Einstellungen'), h('span', { class: 'val' }, 'Ton, Wiedergabe, Aussehen')),
@@ -3542,7 +3542,7 @@ async function openMenu() {
   timer = setInterval(loadStatus, 5000);
 }
 
-// ---------- Weboberfläche (iPad, Handy, Laptop) ----------
+// ---------- Weboberfläche (Mobilgeräte) ----------
 
 let webDialogRefresh = null;
 cd.on('web', (st) => { S.web = st; webDialogRefresh?.(st); });
@@ -3574,7 +3574,7 @@ async function openWebDialog() {
       box.append(h('div', { class: 'web-pair' },
         pairing.qr ? h('img', { class: 'jam-code', src: pairing.qr, alt: 'QR-Code zum Koppeln' }) : h('div', { class: 'jam-code none' }, 'QR-Code nicht verfügbar'),
         h('div', { class: 'web-pair-text' },
-          h('p', {}, 'Mit der Kamera des iPads oder Handys scannen.'),
+          h('p', {}, 'Mit der Kamera des Mobilgeräts scannen.'),
           h('p', { class: 'muted' }, 'Oder im Browser öffnen und diesen Code eingeben:'),
           h('div', { class: 'web-code' }, pairing.code.replace(/(\d{3})(\d{3})/, '$1 $2')),
           h('code', { class: 'jam-url' }, shortUrl(st.urls?.lan || st.urls?.tailnet)),
@@ -3585,7 +3585,7 @@ async function openWebDialog() {
         } }, 'Abbrechen')));
     } else {
       pairing = null;
-      box.append(h('p', {}, 'iPad, Handy oder Laptop als Fernbedienung, „Läuft gerade“ und zum Schicken von Fotos, PDFs und Links. Nur im Heimnetz und Tailnet erreichbar.'),
+      box.append(h('p', {}, 'Ein Mobilgerät als Fernbedienung, „Läuft gerade“ und zum Schicken von Fotos, PDFs und Links. Nur im Heimnetz und Tailnet erreichbar.'),
         h('button', { class: 'setting focusable', data: { key: 'toggle' }, oncdselect: async () => {
           st = await call('web:enable', !st.enabled).catch(() => st);
           addrQr = st.running ? await cd.call('web:qr').catch(() => null) : null;
@@ -3653,7 +3653,7 @@ cd.on('web-text', ({ value, submit } = {}) => {
   resetIdle();
 });
 
-// ---------- Geschickt und Zeigen (vom iPad, Handy, Kurzbefehl) ----------
+// ---------- Geschickt und Zeigen (vom Mobilgerät, Kurzbefehl) ----------
 
 const daysLeft = (it) => Math.max(0, Math.ceil((it.expires - Date.now()) / 86_400_000));
 const SENT_ICON = { pdf: '📄', image: '🖼', link: '🔗', text: '📝' };
@@ -3680,7 +3680,7 @@ async function openSent(it, { list = null } = {}) {
 
 cd.on('sent-show', ({ item } = {}) => { if (item) { noteActivity(); openSent(item); } });
 
-// Stöbern am iPad (W2): „Am TV öffnen“ bzw. Seerr-Seite
+// Stöbern am Mobilgerät (W2): „Am TV öffnen“ bzw. Seerr-Seite
 cd.on('web-open', async (p = {}) => {
   noteActivity(); stopSaver();
   if (!S.auth.loggedIn) return;
@@ -3699,7 +3699,7 @@ cd.on('sent', () => { const top = S.stack.at(-1); if (top?.sentList) top.refresh
 function sentScreen() {
   const node = h('div', { class: 'screen' });
   const content = h('div', {}, h('div', { class: 'spinner' }));
-  node.append(h('div', { class: 'scroll' }, sectionHead('📥', 'Geschickt', 'Vom iPad, Handy oder Laptop · nach 30 Tagen automatisch weg'), content));
+  node.append(h('div', { class: 'scroll' }, sectionHead('📥', 'Geschickt', 'Vom Mobilgerät · nach 30 Tagen automatisch weg'), content));
   let items = [];
   async function load({ keepFocus = false } = {}) {
     const keepId = keepFocus ? focused?.sentItem?.id : null;
@@ -3707,7 +3707,7 @@ function sentScreen() {
     content.textContent = '';
     if (!items.length) {
       content.append(h('div', { class: 'empty' }, h('h2', {}, 'Noch nichts geschickt'),
-        h('p', {}, 'In der Weboberfläche am iPad unter „Schicken“ Fotos, PDFs, Links oder Text auswählen – oder im Teilen-Menü „Auf Couchdeck zeigen“.')));
+        h('p', {}, 'In der Weboberfläche am Mobilgerät unter „Schicken“ Fotos, PDFs, Links oder Text auswählen – oder im Teilen-Menü „Auf Couchdeck zeigen“.')));
       return;
     }
     const cards = items.map((it) => {
@@ -3821,7 +3821,7 @@ function showScreen(item, list = null) {
     } else {
       const qr = h('img', { class: 'show-qr big', alt: '' });
       stage.append(h('div', { class: 'show-link' }, h('div', { class: 'sh-title' }, it.name), h('div', { class: 'show-url' }, it.url),
-        qr, h('p', { class: 'muted' }, 'Mit dem Handy scannen, um den Link zu öffnen.')));
+        qr, h('p', { class: 'muted' }, 'Mit einem Mobilgerät scannen, um den Link zu öffnen.')));
       cd.call('sent:qr', it.id).then((src) => { if (src) qr.src = src; }).catch(() => {});
     }
     showBar(); report();
@@ -3907,7 +3907,7 @@ function showScreen(item, list = null) {
   return screen;
 }
 
-// ---------- YouTube vom Handy streamen ----------
+// ---------- YouTube vom Mobilgerät streamen ----------
 
 let castCodeTarget = null;
 cd.on('cast-code', (code) => { if (castCodeTarget) castCodeTarget.textContent = code || 'Kein Code – später nochmal'; });
@@ -3918,8 +3918,8 @@ async function openCastDialog() {
   const state = st.running ? `Bereit als „${st.name}“${st.senders?.length ? ' · verbunden: ' + st.senders.join(', ') : ''}`
     : st.enabled ? `Nicht bereit${st.error ? ' (' + st.error + ')' : ''}` : 'Ausgeschaltet';
   const box = h('div', { class: 'dialog' },
-    h('h2', {}, '📱 YouTube vom Handy streamen'),
-    h('p', {}, `Im selben WLAN in der YouTube-App auf „Streamen“ tippen und „${st.name || 'Couchdeck'}“ wählen. Das Handy bleibt Fernbedienung; abgespielt wird nur, was du dort auswählst – keine YouTube-Vorschläge.`),
+    h('h2', {}, '📱 YouTube vom Mobilgerät streamen'),
+    h('p', {}, `Im selben WLAN in der YouTube-App auf „Streamen“ tippen und „${st.name || 'Couchdeck'}“ wählen. Das Mobilgerät bleibt Fernbedienung; abgespielt wird nur, was du dort auswählst – keine YouTube-Vorschläge.`),
     h('p', { class: 'muted' }, state),
     code,
     h('div', { class: 'actions' },
@@ -3929,7 +3929,7 @@ async function openCastDialog() {
       } }, 'Mit TV-Code verbinden') : null,
       h('button', { class: 'action focusable', oncdselect: async () => {
         const r = await cd.call('cast:set', !st.enabled).catch((e) => ({ error: e.message }));
-        closeOverlay(); toast(r.running ? 'Streamen vom Handy ist an' : r.error && st.enabled === false ? 'Streamen: ' + r.error : 'Streamen vom Handy ist aus');
+        closeOverlay(); toast(r.running ? 'Streamen vom Mobilgerät ist an' : r.error && st.enabled === false ? 'Streamen: ' + r.error : 'Streamen vom Mobilgerät ist aus');
       } }, st.enabled ? 'Ausschalten' : 'Einschalten'),
       h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen')));
   showOverlay(box, { centered: true, destroy: () => { castCodeTarget = null; cd.call('cast:pair-stop').catch(() => {}); } });

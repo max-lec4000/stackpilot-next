@@ -94,7 +94,7 @@ test('DIAL-Webserver lauscht nur an der Heimnetz-Adresse (nicht auf allen Schnit
   await cast.stop();
 });
 
-test('Abspielen vom Handy: Titel über oEmbed, Startstelle übernommen, Steuerung nur für das eigene Video', async () => {
+test('Abspielen vom Mobilgerät: Titel über oEmbed, Startstelle übernommen, Steuerung nur für das eigene Video', async () => {
   const { cast, log, player } = setup();
   await cast.start();
   const p = log.receiver.player;

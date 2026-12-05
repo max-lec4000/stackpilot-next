@@ -170,3 +170,38 @@ test('Schicken: annehmen, gleich zeigen oder Hinweis; Zeigen und Löschen aus de
   host.setShow({ open: false });
   assert.deepEqual(host.state().show, { open: false });
 });
+
+test('W2b: Film-Kurzangaben im Zustand, Wecker und Jam als Befehle', async () => {
+  const film = { skip: 'Intro', nextEp: true, sleep: '30 min' };
+  const snap = { version: 4, mode: 'playing', guests: 2, current: { id: 'e1', trackId: 't1', title: 'Song', artist: 'A', cover: 'c'.repeat(32), by: 'Flo' }, queue: [{ id: 'e2', trackId: 't2', title: 'Zwei', cover: '../x', by: 'Max' }], volumeLimit: 70, guestList: [{ id: 'g1', name: 'Flo', blocked: false }] };
+  const jam = { active: true, jam: { snapshot: () => snap } };
+  const views = [];
+  const alarms = { view: () => ({ items: [], next: { at: 5, label: 'Mo–Fr 06:45', name: 'Morgens' } }), upsert: (a) => { views.push(a); return { items: [a] }; }, setOn: () => ({}), remove: () => ({}) };
+  const d = deps({
+    playback: { publicState: () => ({ active: true, audio: false, source: 'jellyfin', title: 'Film', itemId: 'f'.repeat(32), pos: 1, duration: 100, front: 'video' }) },
+    filmBrief: () => film, film: async () => ({ chapters: [] }), filmAct: async (a) => ({ did: a }), alarms, jam,
+  });
+  d.handlers = new Proxy({}, { get: (_, name) => async (arg) => { d.calls.push([name, arg]); return name.startsWith('jam:') && name !== 'jam:pick' ? { active: true, sessionId: 's1', qrUrl: 'http://x/j', qr: 'data:image/png;base64,AA', state: snap } : { tracks: [{ id: 't9', title: 'Neu', cover: 'b'.repeat(32) }], albums: [] }; } });
+  const host = new WebHost(d);
+  const st = host.state();
+  assert.equal(st.now.skip, 'Intro'); assert.equal(st.now.nextEp, true); assert.equal(st.now.sleep, '30 min');
+  assert.deepEqual(st.jam, { active: true, version: 4, guests: 2, queued: 1 });
+  assert.deepEqual(st.alarm, { at: 5, label: 'Mo–Fr 06:45', name: 'Morgens' });
+  const who = { id: 'd', name: 'iPad', rights: new Set(['player']) };
+  assert.deepEqual(await host.command('film-act', { skip: true }, who), { did: { skip: true } });
+  assert.deepEqual(d.calls.at(-1), ['notify', 'iPad: übersprungen']);
+  await host.command('alarm-save', { time: '07:00' }, who);
+  assert.equal(views[0].time, '07:00');
+  const v = await host.command('jam', null, who);
+  assert.equal(v.active, true); assert.equal(v.url, 'http://x/j'); assert.equal(v.qr, 'data:image/png;base64,AA');
+  assert.equal(v.current.cover, 'jf:' + 'c'.repeat(32));
+  assert.equal(host.coverAllowed('jf:' + 'c'.repeat(32)), true);
+  assert.equal(v.queue[0].cover, null, 'unsichere Cover-ID fällt weg');
+  assert.deepEqual(v.guests, [{ id: 'g1', name: 'Flo', blocked: false }]);
+  await host.command('jam-add', { trackId: 't9' }, who);
+  assert.deepEqual(d.calls.at(-1), ['jam:select-track', { sessionId: 's1', trackId: 't9', playNow: false }]);
+  const pick = await host.command('jam-pick', { q: 'neu' }, who);
+  assert.equal(pick.tracks[0].cover, 'jf:' + 'b'.repeat(32));
+  await host.command('jam-start', { fromPlayer: true }, who);
+  assert.ok(d.calls.some((c) => c[0] === 'jam:from-player'));
+});

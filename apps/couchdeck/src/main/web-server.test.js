@@ -28,6 +28,7 @@ function fakeHost() {
   };
   h.sentList = () => [{ id: '0123456789abcdef', name: 'a.pdf' }];
   h.remember = async ({ data }, d) => { h.calls.push(['remember', data.toString(), d.name]); return { later: true, note: 'gemerkt' }; };
+  h.trickTile = async (w, i) => (w === 320 && i === 0 ? { type: 'image/jpeg', data: Buffer.from([9, 9]) } : null);
   h.sentThumb = (id) => (id === '0123456789abcdef' ? { type: 'image/jpeg', data: Buffer.from([1, 2, 3]) } : null);
   return h;
 }
@@ -315,7 +316,8 @@ test('Stöbern: Freigabeliste und Rechte (Musik + Schicken darf nur Musik-Befehl
   assert.equal(COMMANDS['browse-act']({ type: 'jf', id: JF, kind: 'movie', action: 'play' }), true);
   assert.equal(COMMANDS['browse-act']({ type: 'jf', id: JF, action: 'delete' }), false);
   assert.equal(COMMANDS['browse-act']({ type: 'music', kind: 'track', id: 'nd-1', albumId: 'nd-a', action: 'next' }), true);
-  assert.equal(COMMANDS['browse-act']({ type: 'music', kind: 'playlist', id: 'nd-1', action: 'play' }), false);
+  assert.equal(COMMANDS['browse-act']({ type: 'music', kind: 'playlist', id: 'nd-1', action: 'play' }), true);
+  assert.equal(COMMANDS['browse-act']({ type: 'music', kind: 'single', id: 'nd-1', action: 'play' }), false);
   assert.equal(COMMANDS['browse-act']({ type: 'yt', id: 'dQw4w9WgXcQ', action: 'later' }), true);
   assert.equal(COMMANDS['browse-act']({ type: 'seerr', kind: 'tv', id: 12, action: 'request', seasons: [1, 2] }), true);
   assert.equal(COMMANDS['browse-act']({ type: 'seerr', kind: 'tv', id: 12, action: 'request', seasons: ['alle'] }), false);
@@ -355,5 +357,49 @@ test('Einstellung geändert: offene Seiten laden ihre Rechte neu', async () => {
       }).on('error', reject);
     });
     assert.deepEqual(got, ['state', 'rights']);
+  } finally { await server.stop(); }
+});
+
+test('W2b: Freigabeliste für Musik, Film, Wecker, Jam; Vorschaubilder nur mit Wiedergaberecht', async () => {
+  const ok = (n, a) => COMMANDS[n](a);
+  assert.equal(ok('browse-act', { type: 'mix', kind: 'genre', id: 'Hip Hop', action: 'play' }), true);
+  assert.equal(ok('browse-act', { type: 'mix', kind: 'genre', id: 'x\n', action: 'play' }), false);
+  assert.equal(ok('browse-act', { type: 'mix', kind: 'shell', id: 'x', action: 'play' }), false);
+  assert.equal(ok('browse-act', { type: 'mix', kind: 'all', id: 'all', action: 'queue' }), false);
+  assert.equal(ok('browse-act', { type: 'music', kind: 'artist', id: 'nd-1', action: 'radio' }), true);
+  assert.equal(ok('film-act', { audio: 2 }), true);
+  assert.equal(ok('film-act', { sub: -1 }), true);
+  assert.equal(ok('film-act', { audio: 2, sub: 1 }), false, 'genau eine Angabe');
+  assert.equal(ok('film-act', { skip: true }), true);
+  assert.equal(ok('film-act', { skip: 'ja' }), false);
+  assert.equal(ok('film-act', { seek: 5 }), false);
+  assert.equal(ok('alarm-save', { time: '06:45', days: [1], source: { kind: 'radio' }, volume: 30, ramp: 5 }), true);
+  assert.equal(ok('alarm-save', { time: '06:45', days: [1], source: { kind: 'radio', cmd: 'x' }, volume: 30, ramp: 5 }), false);
+  assert.equal(ok('alarm-save', { time: '06:45', extra: 1 }), false);
+  assert.equal(ok('alarm-on', { id: 'abcdef012345', on: false }), true);
+  assert.equal(ok('alarm-remove', '../wecker'), false);
+  assert.equal(ok('jam-act', { type: 'remove', entryId: 'Ab_9-x' }), true);
+  assert.equal(ok('jam-act', { type: 'limit', value: 70 }), true);
+  assert.equal(ok('jam-act', { type: 'limit', value: 170 }), false);
+  assert.equal(ok('jam-act', { type: 'kick', guestId: 'a' }), false);
+  assert.equal(ok('jam-act', { type: 'block', guestId: '<b>' }), false);
+  assert.equal(ok('jam-start', { fromPlayer: true }), true);
+  assert.equal(ok('jam-add', { trackId: 'a'.repeat(32), playNow: false }), true);
+  assert.equal(ok('jam-add', { trackId: '../x' }), false);
+  assert.equal(ok('jam-pick', { q: 'x'.repeat(81) }), false);
+  const { server, port, cfg } = await setup('music-send');
+  try {
+    const st = async (body) => (await request(port, 'POST', '/api/cmd', { body })).status;
+    assert.equal(await st({ name: 'music-home' }), 200, 'Musik + Schicken darf Musik');
+    assert.equal(await st({ name: 'film' }), 200);
+    assert.equal(await st({ name: 'jam' }), 200);
+    assert.equal((await request(port, 'GET', '/trick?w=320&i=0')).status, 200);
+    assert.equal((await request(port, 'GET', '/trick?w=320&i=1')).status, 404);
+    assert.equal((await request(port, 'GET', '/trick?w=abc&i=0')).status, 400);
+    cfg.mode = 'send';
+    assert.equal(await st({ name: 'music-home' }), 403);
+    assert.equal(await st({ name: 'alarms' }), 403);
+    assert.equal(await st({ name: 'jam-stop' }), 403);
+    assert.equal((await request(port, 'GET', '/trick?w=320&i=0')).status, 403);
   } finally { await server.stop(); }
 });

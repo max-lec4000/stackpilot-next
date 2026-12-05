@@ -359,6 +359,44 @@ main { padding: 0 32px 40px; }
 .spinner.small { width: 1.4rem; height: 1.4rem; border-width: 2px; }
 
 /* ---------- Hochformat und kleinere Geräte ---------- */
+/* ---------- W2b: Film-Zweitbildschirm, Musik, Jam, Wecker ---------- */
+.film-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; margin-top: 12px; }
+.film-row .pill { font-size: 1.05rem; padding: 0.7rem 1.2rem; }
+.seek-wrap { position: relative; }
+.seek { overflow: visible; }
+.seek-fill { border-radius: 5px; }
+.seek.drag .seek-fill { transition: none; }
+.seek-marks { position: absolute; inset: 0; pointer-events: none; }
+.seek-marks .mark { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--text2); opacity: 0.75; }
+.seek-tip { position: absolute; bottom: 30px; left: 0; display: grid; justify-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: var(--sheet);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6); z-index: 3; pointer-events: none; }
+.seek-pic { border-radius: 9px; background-color: var(--btn); background-repeat: no-repeat; }
+.seek-time { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; padding: 0 6px; }
+.chap-n { width: 2rem; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.tracks h3 { margin: 0.4rem 0 0.6rem; }
+.track-list { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.music-top { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 1.2rem; }
+.music-top .pill { font-size: 1.05rem; padding: 0.8rem 1.3rem; }
+.ptile.mix .tile-pic.none { font-size: 2.6rem; color: var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--tile)); }
+.x-card { width: min(46rem, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+.x-title { font-size: 1.3rem; }
+.x-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 0.2rem 0.4rem; }
+.x-body > p { margin-top: 0; }
+.jam-head { display: flex; gap: 1.2rem; align-items: center; margin-bottom: 1.2rem; }
+.jam-qr { width: 9.5rem; height: 9.5rem; border-radius: 14px; background: #fff; padding: 0.4rem; flex: none; image-rendering: pixelated; }
+.jam-link { display: grid; gap: 0.35rem; min-width: 0; word-break: break-all; }
+.jam-add { border-top: 1px solid var(--btn); padding-top: 1rem; }
+.jam-add h3 { font-size: 1.2rem; margin: 0 0 0.6rem; }
+.jam-results h3 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
+.field { display: grid; gap: 0.45rem; margin-bottom: 1rem; font-weight: 700; }
+.field select, .field input[type="time"] { font-size: 1.15rem; color: var(--text); background: var(--btn); border: 0; border-radius: 14px; padding: 0.7rem 0.9rem; -webkit-appearance: none; appearance: none; }
+.field input[type="time"] { font-size: 1.6rem; font-weight: 800; width: 9rem; }
+.field input[type="range"] { width: 100%; accent-color: var(--accent); height: 2rem; }
+.day-chips { margin-bottom: 0; }
+.alarm .alarm-time { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.alarm.off .qtext { opacity: 0.55; }
+.alarm .pill { flex: none; }
+
 @media (max-width: 900px), (max-aspect-ratio: 1/1) {
   .top { margin: 20px 20px 18px; }
   main { padding: 0 20px 48px; }

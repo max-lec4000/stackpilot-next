@@ -73,6 +73,27 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
     10 Minuten gültig).
 - **📌 Später am TV:** Am Fernseher erscheint auf der Kino-Startseite die Zeile „📌 Später ansehen“, in den Details
   gibt es den Knopf „📌 Später ansehen / Gemerkt“. Gesehene Filme und Folgen fallen von selbst heraus.
+- **Film-Zweitbildschirm** (W2b): Läuft am Fernseher ein Film oder eine Folge aus Jellyfin, zeigt „Läuft gerade“
+  eine Zeitleiste mit **Vorschaubildern** (Trickplay: beim Ziehen erscheint das Bild an dieser Stelle, losgelassen wird
+  gesprungen) und **Kapitelmarken**. Darüber stehen bei Bedarf **Intro/Abspann überspringen**, **Nächste Folge** und
+  der **Schlaf-Timer** (15/30/60/90 min, Ende der Folge, aus – derselbe wie am TV). „Spuren & Kapitel“ öffnet ein
+  Blatt mit **Kapiteln** (antippen = springen), **Tonspuren** und **Untertiteln** (antippen = umschalten) und den Infos.
+  Ohne Trickplay in Jellyfin bleibt die Zeitleiste wie bisher (nur Zeit).
+- **Musik** (W2b): Der Bereich Musik in Stöbern beginnt mit **📻 Radio**, **👥 Musik-Jam** und **⏰ Wecker**, darunter
+  **Tagesmixe** (Navidrome), **Mixe** (smarte Playlists, Lieblinge, Zufall aus allem,
+  Stimmungen), **Playlists** und **Genres**. Playlists öffnen ihre Titel (antippen = ab diesem Titel), Mixe spielen gemischt.
+  Im Blatt eines Albums oder Künstlers gibt es zusätzlich **Gemischt** und (mit Navidrome) **Radio** – ähnliche
+  Musik ohne Ende. Über Jellyfin fällt Radio weg; „Zufall aus allem“ ersetzt es.
+- **Musik-Wecker** (W2b): bis zu 10 Wecker, je mit Uhrzeit, **einmal** oder an **Wochentagen** (Mo–Fr, Sa/So, frei),
+  Musik (Playlist, Mix, Genre, Lieblinge, Radio, Zufall), Ziellautstärke und **langsam lauter** (0–30 min; Start bei
+  etwa 15 % der Ziellautstärke). Dreht jemand selbst an der Lautstärke, hört das Lauterwerden auf. Der Knopf
+  „⏰ Wecker“ zeigt den nächsten Termin. Der Wecker läuft **auch ohne Bild**, solange die Weboberfläche
+  eingeschaltet ist (Couchdeck bleibt dann im Hintergrund). Ein laufender Film oder Jam wird **nicht** unterbrochen –
+  der Wecker wird dann übersprungen (Hinweis am TV). Ein einmaliger Wecker schaltet sich danach ab.
+- **Musik-Jam als Gastgeber** (W2b): Jam starten (neu oder aus dem laufenden Player), Link und QR-Code für die
+  Gäste, Neuer Link, Jam beenden. Laufender Titel mit ⏭ Überspringen (bzw. ▶ Weiter) und die Warteschlange (wer
+  gewünscht hat; ⤒ nach vorn, ▶ sofort, ✕ entfernen), Gäste sperren und freigeben, Höchstlautstärke für Gäste. „Musik hinzufügen“ sucht Titel und
+  Alben (＋ anhängen, ▶ sofort spielen) und zeigt ohne Suche Vorschläge.
 - **Schicken** (W3): Fotos (JPEG, PNG) und PDFs auswählen (mehrere auf einmal), oder einen Link bzw. kurzen Text
   eingeben. „Gleich am Fernseher zeigen“ zeigt die erste Datei sofort; die übrigen liegen unter „Geschickt“.
   - YouTube-Links spielen direkt, Jellyfin-Links öffnen den Eintrag, andere Links erscheinen groß mit QR-Code.
@@ -100,6 +121,8 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
 Gekoppelte Geräte – und ohne Koppeln in der Einstellung „Alles“ jedes Gerät im Heimnetz/Tailnet – dürfen, was der
 Controller darf. **Nur am Fernseher** gehen immer: Einstellungen, Anmeldungen und Schlüssel, Couchdeck ausschalten,
 Geräte koppeln oder entfernen, Weboberfläche ein/aus, die Einstellung „Ohne Koppeln erlaubt“.
+Film-Zweitbildschirm, Wecker und Jam-Gastgeber brauchen das Recht `player` (wie Läuft gerade); die
+Musik-Startseite geht auch mit dem Recht `music` („Musik + Schicken“).
 
 ## Technik
 
@@ -112,6 +135,7 @@ src/main/web-pdf.js      PDF-Seiten als PNG (Poppler: pdfinfo, pdftoppm)
 src/main/web-browse.js   Stöbern: Startseite, Suche, Details, Aktionen (Abspielen, Merken, Anfragen, Wünschen), Auftrag bei TV aus
 src/main/watchlist.js    Merkliste „Später am TV“ (merkliste.json, 600, nur Jellyfin-IDs, höchstens 200)
 src/main/lidarr.js       Lidarr: Suche, Wunsch (Album/Künstler anlegen bzw. überwachen + suchen), Wunschliste (600)
+src/main/alarms.js       Musik-Wecker: Prüfung, nächster Termin, Auslösen je Minute, langsam lauter (wecker.json, 600)
 src/web/                 Oberfläche (HTML/CSS/JS ohne fremde Bibliotheken)
 src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symbol>), erzeugt von tools/web-deko.py
 ```
@@ -161,6 +185,24 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
   Ohne Schlüssel fehlt „Album wünschen“. Wünsche stehen in `lidarr-wuensche.json` (600, höchstens 100).
 - **Auftrag bei TV aus:** `web-auftrag.json` (600), wird beim nächsten Start der Oberfläche ausgeführt, wenn er
   jünger als 10 Minuten ist.
+- **Film-Zweitbildschirm:** Befehl `film` liefert Kapitel (Name, Sekunde), Ton- und Untertitelspuren (nur die,
+  die mpv kennt), Trickplay-Angaben und Kurzangaben (`skip`, `nextEp`, `sleep`; die stehen auch im Zustand unter
+  `now`). `film-act` nimmt genau eine Angabe: `audio`, `sub` (−1 = aus), `skip`, `next` oder `sleep`.
+  Trickplay: Couchdeck liest `/Items/{id}?fields=Trickplay` einmal je Video und wählt die Breite nahe 320 px;
+  `GET /trick?w=<breite>&i=<kachel>` (Recht `player`) holt die Kachel nur für das laufende Video über Couchdeck –
+  Jellyfin-Zugangsdaten bleiben im Hauptprozess. Die Seite schneidet das Einzelbild per `background-position` aus.
+- **Musik-Startseite:** Befehl `music-home` (Recht `browse` oder `music`): Navidrome mit Tagesmixen, smarten
+  Playlists, Playlists, Mixen (Lieblinge, alles) und Genres; Jellyfin mit Playlists, Stimmungsmixen und Genres.
+  Neue Verweis-Art `mix` (Arten `mood`, `genre`, `starred`, `all`, `radio`) und Musikaktionen `shuffle` und
+  `radio` (nur Navidrome, nicht für Playlists); `browse-act` nimmt für Playlists einen Startindex.
+- **Wecker:** `alarms.js` prüft alle 15 s; je Wecker höchstens einmal am Tag (`last`). Lauterwerden in Schritten
+  alle 10 s; weicht die Lautstärke um mehr als 2 ab, endet es. Musik startet über dieselben Wege wie Stöbern
+  (`playSource`). Befehle `alarms`, `alarm-save` (geprüft: Uhrzeit, Tage 1–7, Art der Musik, 5–100 %,
+  0–30 min), `alarm-on`, `alarm-remove`. Zeitzone des Containers (`TZ=Europe/Vienna`).
+- **Jam-Gastgeber:** Befehle `jam`, `jam-start` (`fromPlayer`), `jam-stop`, `jam-rotate`, `jam-act`
+  (überspringen, entfernen, verschieben, sofort spielen, fortsetzen, sperren/entsperren, Höchstlautstärke),
+  `jam-pick`, `jam-album`, `jam-add`. Der QR-Code kommt nur als `data:image`. Der Zustand trägt
+  `jam: {active, version, guests, queued}`; offene Seiten laden bei neuer Version nach.
 - **Ohne Bild:** Ist die Weboberfläche an, legt Couchdeck den Merker `~/.config/couchdeck/web-on` an. Die
   Startschleife (`deploy/bash_profile`) startet Couchdeck dann bei ausgeschaltetem Fernseher ohne Bild
   (`couchdeck-headless`, Zustand `web`). Musik, Fernbedienung und Schicken gehen weiter (Geschicktes wartet unter
@@ -171,7 +213,9 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
 - Unit-Tests: `web-devices.test.js`, `web-server.test.js` (inkl. Rechte-Stufen, Schicken, Stöbern, gzip/ETag,
   Verzierung, Farbwelt, Zeiger), `web-host.test.js`, `pointer.test.js`,
   `web-inbox.test.js` (Typen, Links, Grenzen, 30 Tage, Seitenbilder; mit Poppler auch eine echte PDF),
-  `web-browse.test.js`, `watchlist.test.js`, `lidarr.test.js`.
+  `web-browse.test.js` (auch Musik-Startseite, Mixe, Radio, Playlist ab Titel), `watchlist.test.js`,
+  `lidarr.test.js`, `alarms.test.js` (Prüfung, nächster Termin, Auslösen einmal je Tag, einmalig, übersprungen,
+  langsam lauter und Abbruch von Hand, höchstens 10).
 - Containerprüfung (`scripts/testvm/couchdeck-check-test-ubuntu.sh`):
   - Schritt „Weboberfläche“:
     1. Einschalten; der Merker wird geprüft. Mit „Nur Schicken“ ist die Fernbedienung ohne Koppeln gesperrt.
@@ -194,7 +238,11 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
     2. Merkliste: Zeile „📌 Später ansehen“ am TV, Knopf „Gemerkt“, `merkliste.json` 600.
     3. „Am TV öffnen“ und Musik spielen.
     4. Album wünschen gegen ein nachgebautes Lidarr (Profile, Ordner, Suche).
-    5. Merken per Kurzbefehl, TMDB-Link ohne Seerr, Stufe „Musik + Schicken“ (nur Musik).
+    5. Merken per Kurzbefehl, TMDB-Link ohne Seerr.
+    6. W2b: Musik-Startseite (Jellyfin), Wecker anlegen/ausschalten/löschen (`wecker.json` 600, nächster Termin
+       im Zustand, ungültige Uhrzeit abgelehnt), Testfilm: Spuren, Schlaf-Timer an und aus, nur eine Aktion je
+       Aufruf, Trickplay-Kachel (falls Jellyfin welche hat), Jam starten und beenden.
+    7. Stufe „Musik + Schicken“ (nur Musik).
   - Hat die Test-VM kein 3D-Gerät (`/dev/dri/renderD128` fehlt, z. B. ohne QXL-Treiber), bekommt nur der Testcontainer
     `WLR_RENDERER_ALLOW_SOFTWARE=1`, `WLR_RENDERER=pixman` und `WLR_DRM_NO_ATOMIC=0`. Unterwegs geht der Lauf über
     Hexmax: `CD_VM_PROXY='ssh -i <schlüssel> <benutzer>@<nas-tailnet-adresse> nc %h %p'`.
@@ -212,6 +260,10 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
   - Schicken (Dateiauswahl, Text, Liste, Zeigen-Knöpfe, Löschen, HEIC);
   - Stöbern (Startseite, Suche, Blatt mit Fortsetzen/Merken, Album als Nächstes, Seerr anfragen, Album wünschen,
     nur Musik in „Musik + Schicken“);
+  - Film-Zweitbildschirm (Kapitelmarken, Vorschau beim Ziehen, Sprung, Überspringen, Nächste Folge, Schlaf-Timer,
+    Blatt mit Kapiteln und Spuren);
+  - Musik (Radio, Mixe, Playlist ab Titel, Gemischt/Radio im Blatt), Wecker (anlegen, Tage, Musik, Lautstärke,
+    ein/aus, löschen) und Jam-Gastgeber (Start, Warteschlange, Gäste, Musik hinzufügen, beenden);
   - Hochformat und Status;
   - Entkoppeln, Rechte-Wechsel;
   - keine Skript- oder CSP-Fehler.

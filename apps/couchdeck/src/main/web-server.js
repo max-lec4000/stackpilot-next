@@ -53,6 +53,22 @@ const INPUT = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'home', 
 
 const isIndex = (a) => Number.isInteger(a) && a >= 0 && a < 10_000;
 const isTarget = (t) => t == null || t === 'music' || t === 'video';
+/** Name (Genre, Stimmung): 1–80 Zeichen ohne Steuerzeichen. */
+const isName = (v) => typeof v === 'string' && v.length >= 1 && v.length <= 80 && !/[\u0000-\u001f\u007f]/.test(v);
+const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+const isToken = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+const only = (a, keys) => !!a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).every((k) => keys.includes(k));
+/** Film-Zweitbildschirm: genau eine Angabe. */
+const isFilmAct = (a) => only(a, ['audio', 'sub', 'skip', 'next', 'sleep']) && Object.keys(a).length === 1
+  && (a.audio == null || isInt(a.audio, 0, 999)) && (a.sub == null || isInt(a.sub, -1, 999))
+  && [a.skip, a.next, a.sleep].every((x) => x == null || x === true);
+/** Wecker: Form prüft hier, Inhalt prüft alarms.js. */
+const isAlarm = (a) => only(a, ['id', 'on', 'time', 'days', 'source', 'volume', 'ramp']) && JSON.stringify(a).length < 600
+  && only(a.source, ['kind', 'id', 'name']);
+const JAM_ACTS = ['skip', 'remove', 'move', 'play-now', 'resume', 'block', 'unblock', 'limit'];
+const isJamAct = (a) => only(a, ['type', 'entryId', 'to', 'guestId', 'value']) && JAM_ACTS.includes(a.type)
+  && (a.entryId == null || isToken(a.entryId)) && (a.guestId == null || isToken(a.guestId))
+  && (a.to == null || isInt(a.to, 0, 1000)) && (a.value == null || isInt(a.value, 0, 100));
 const isId = (a) => typeof a === 'string' && /^[0-9a-f]{16}$/.test(a);
 const SEND_PER_MIN = 20;
 
@@ -64,7 +80,8 @@ const OPEN_MODES = {
 };
 // Recht je Befehl (Liste = eines davon genügt); sonst 'player'. Stöbern: „music“ darf nur Musik (prüft web-browse.js).
 const COMMAND_RIGHT = { status: 'status', theme: 'status', 'sent-show': 'send', 'sent-remove': 'manage',
-  'browse-home': ['browse', 'music'], 'browse-search': ['browse', 'music'], 'browse-detail': ['browse', 'music'], 'browse-act': ['browse', 'music'] };
+  'browse-home': ['browse', 'music'], 'browse-search': ['browse', 'music'], 'browse-detail': ['browse', 'music'], 'browse-act': ['browse', 'music'],
+  'music-home': ['browse', 'music'] };
 const hasRight = (who, name) => [].concat(COMMAND_RIGHT[name] || 'player').some((r) => who.rights.has(r));
 
 // Stöbern (W2): Verweise auf Einträge je Art und erlaubte Aktionen
@@ -72,12 +89,13 @@ const MUSIC_REF = /^[A-Za-z0-9_-]{1,80}$/;
 const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const BROWSE_REF = {
   jf: (a) => /^[0-9a-f]{32}$/.test(a.id ?? '') && (a.kind == null || ['movie', 'series', 'episode', 'boxset', 'season'].includes(a.kind)),
-  music: (a) => MUSIC_REF.test(a.id ?? '') && ['album', 'artist', 'track'].includes(a.kind) && (a.albumId == null || MUSIC_REF.test(a.albumId)),
+  music: (a) => MUSIC_REF.test(a.id ?? '') && ['album', 'artist', 'track', 'playlist'].includes(a.kind) && (a.albumId == null || MUSIC_REF.test(a.albumId)),
+  mix: (a) => ['mood', 'genre', 'starred', 'all', 'radio'].includes(a.kind) && isName(a.id),
   yt: (a) => /^[A-Za-z0-9_-]{11}$/.test(a.id ?? ''),
   seerr: (a) => Number.isInteger(a.id) && a.id > 0 && a.id < 1e9 && ['movie', 'tv'].includes(a.kind),
   lidarr: (a) => MBID.test(a.id ?? ''),
 };
-const BROWSE_ACTIONS = { jf: ['play', 'restart', 'open', 'later'], music: ['play', 'next', 'queue'], yt: ['play', 'later'], seerr: ['request', 'open'], lidarr: ['want'] };
+const BROWSE_ACTIONS = { jf: ['play', 'restart', 'open', 'later'], music: ['play', 'next', 'queue', 'shuffle', 'radio'], mix: ['play'], yt: ['play', 'later'], seerr: ['request', 'open'], lidarr: ['want'] };
 const isBrowseRef = (a) => !!a && typeof a === 'object' && typeof a.type === 'string' && Object.hasOwn(BROWSE_REF, a.type) && BROWSE_REF[a.type](a);
 const isSeasons = (s) => s == null || (Array.isArray(s) && s.length <= 100 && s.every((n) => Number.isInteger(n) && n > 0 && n < 1000));
 
@@ -113,7 +131,23 @@ const COMMANDS = {
   'browse-home': (a) => a == null,
   'browse-search': (a) => !!a && typeof a.q === 'string' && a.q.length <= 100 && ['all', 'video', 'music', 'youtube', 'seerr', 'lidarr'].includes(a.scope ?? 'all'),
   'browse-detail': (a) => isBrowseRef(a) && a.type !== 'lidarr',
-  'browse-act': (a) => isBrowseRef(a) && BROWSE_ACTIONS[a.type].includes(a.action) && isSeasons(a.seasons),
+  'browse-act': (a) => isBrowseRef(a) && BROWSE_ACTIONS[a.type].includes(a.action) && isSeasons(a.seasons) && (a.index == null || isInt(a.index, 0, 5000)),
+  // W2b: Musik am Mobilgerät, Film-Zweitbildschirm, Musik-Wecker, Jam-Gastgeber
+  'music-home': (a) => a == null,
+  film: (a) => a == null,
+  'film-act': isFilmAct,
+  alarms: (a) => a == null,
+  'alarm-save': isAlarm,
+  'alarm-on': (a) => only(a, ['id', 'on']) && /^[0-9a-f]{12}$/.test(a.id ?? '') && typeof a.on === 'boolean',
+  'alarm-remove': (a) => typeof a === 'string' && /^[0-9a-f]{12}$/.test(a),
+  jam: (a) => a == null,
+  'jam-start': (a) => a == null || (only(a, ['fromPlayer']) && typeof a.fromPlayer === 'boolean'),
+  'jam-stop': (a) => a == null,
+  'jam-rotate': (a) => a == null,
+  'jam-act': isJamAct,
+  'jam-pick': (a) => a == null || (only(a, ['q']) && typeof a.q === 'string' && a.q.length <= 80),
+  'jam-album': (a) => typeof a === 'string' && MUSIC_REF.test(a),
+  'jam-add': (a) => only(a, ['trackId', 'playNow']) && MUSIC_REF.test(a.trackId ?? '') && (a.playNow == null || typeof a.playNow === 'boolean'),
 };
 
 class WebServer {
@@ -228,6 +262,7 @@ class WebServer {
     const who = this.who(req);
     const deny = () => this.json(res, 403, { ok: false, code: 'forbidden', error: 'Ohne Koppeln nicht erlaubt – am Fernseher koppeln (Menü → Weboberfläche → Gerät koppeln).' });
     if (p === '/cover') return ['player', 'remote', 'browse', 'music'].some((r) => who.rights.has(r)) ? this.serveCover(res, url) : this.plain(res, 403, 'Nicht erlaubt.');
+    if (p === '/trick' && req.method === 'GET') return who.rights.has('player') ? this.serveTrick(res, url) : this.plain(res, 403, 'Nicht erlaubt.');
     const thumb = /^\/sent\/([0-9a-f]{16})\/thumb$/.exec(p);
     if (thumb && req.method === 'GET') return who.rights.has('send') ? this.serveThumb(res, thumb[1]) : this.plain(res, 403, 'Nicht erlaubt.');
     if (p === '/api/send') return who.rights.has('send') ? this.send(req, res, url, who) : deny();
@@ -364,6 +399,16 @@ class WebServer {
     return res.end(img.data);
   }
 
+  /** Vorschaubild-Kachel (Trickplay) des laufenden Films: /trick?w=<Breite>&i=<Kachel>. */
+  async serveTrick(res, url) {
+    const w = Number(url.searchParams.get('w')); const i = Number(url.searchParams.get('i'));
+    if (!isInt(w, 1, 2000) || !isInt(i, 0, 100_000)) return this.plain(res, 400, 'Ungültig.');
+    const img = await Promise.resolve(this.host.trickTile(w, i)).catch(() => null);
+    if (!img) return this.plain(res, 404, 'Kein Bild.');
+    res.writeHead(200, { ...this.headers(), 'Content-Type': img.type, 'Cache-Control': 'private, max-age=3600' });
+    return res.end(img.data);
+  }
+
   serveStatic(req, res, file) {
     const f = this.files.get(file);
     const head = { ...this.headers(), 'Content-Type': f.type, 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding' };
@@ -485,4 +530,4 @@ function readBody(req, limit) {
   });
 }
 
-module.exports = { WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, THEMES, readBody, guessName, isPointer };
+module.exports = { isFilmAct, isJamAct, isAlarm, WebServer, COMMANDS, INPUT, COOKIE, OPEN_MODES, THEMES, readBody, guessName, isPointer };

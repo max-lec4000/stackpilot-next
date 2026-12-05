@@ -40,7 +40,9 @@ class WebHost extends EventEmitter {
    *               coverNd(id, size), coverJf(id, size), input(action), sendText({ value, submit }), notify(text), headless,
    *               inbox (web-inbox.js), show(item, { device }) → true, wenn am Fernseher gezeigt,
    *               browse (web-browse.js), watchlist, yt, ytTitle(id) → Titel (für „Später am TV“ per Kurzbefehl),
-   *               theme() / setTheme(name) – Farbwelt der Oberfläche (web.theme) }
+   *               theme() / setTheme(name) – Farbwelt der Oberfläche (web.theme),
+   *               W2b: filmBrief() → { skip, next, sleep } (laufendes Video), film() → Angaben für den Zweitbildschirm,
+   *               filmAct(a), trickTile(width, index) → { type, data } | null, alarms (alarms.js), jam (jam-host.js) }
    */
   constructor(deps) {
     super();
@@ -102,7 +104,10 @@ class WebHost extends EventEmitter {
         itemId: ps.itemId && REF_ID.test(ps.itemId) ? ps.itemId : null,
         cover,
       };
+      if (!now.music) Object.assign(now, this.d.filmBrief?.() || {}); // Intro überspringen, nächste Folge, Schlaf-Timer
     }
+    const jam = this.d.jam;
+    const js = jam?.active ? jam.jam.snapshot() : null;
     const q = this.d.musicPlayer.queueInfo();
     return {
       screen: !this.d.headless,
@@ -114,6 +119,8 @@ class WebHost extends EventEmitter {
       sent: this.sentBrief(),
       theme: this.d.theme?.() || 'holz',
       pointer: !!this.d.pointer?.usable(), // Zeiger möglich (kein Video im Vollbild)
+      jam: js ? { active: true, version: js.version, guests: js.guests, queued: js.queue.length } : { active: false },
+      alarm: this.alarmBrief(),
     };
   }
 
@@ -191,6 +198,43 @@ class WebHost extends EventEmitter {
     throw new SendError('not-later', 'Merken geht für YouTube- und Jellyfin-Links.', 400);
   }
 
+  // ---------- W2b: Film-Zweitbildschirm, Wecker, Jam ----------
+
+  alarmBrief() {
+    const v = this.d.alarms?.view();
+    return v?.next ? { at: v.next.at, label: v.next.label, name: v.next.name } : null;
+  }
+
+  async trickTile(width, index) { return this.d.trickTile ? this.d.trickTile(width, index) : null; }
+
+  jamTrack(t) {
+    if (!t) return null;
+    const cover = coverRef('jf', t.cover);
+    if (cover) this.allow(cover);
+    return { id: t.id, title: t.title || '', artist: t.artist || '', duration: t.duration || 0, cover, by: t.by || null };
+  }
+
+  /** Gastgeberansicht des Jams: ohne Gäste-IDs nach außen außer für Sperren, Cover über Couchdeck. */
+  jamView(st) {
+    if (!st?.active) return { active: false };
+    const s = st.state || {};
+    const entry = (e) => e && { ...this.jamTrack(e), id: e.id, trackId: e.trackId, by: e.by };
+    return {
+      active: true, sessionId: st.sessionId, url: st.qrUrl || st.urls?.lan || st.urls?.tailnet || null, qr: typeof st.qr === 'string' && st.qr.startsWith('data:image/') ? st.qr : null,
+      version: s.version, current: entry(s.current), queue: (s.queue || []).slice(0, 100).map(entry), volumeLimit: s.volumeLimit,
+      guests: (s.guestList || []).slice(0, 50).map((g) => ({ id: g.id, name: g.name, blocked: !!g.blocked })),
+      mode: ['idle', 'playing', 'stopped', 'interrupted'].includes(s.mode) ? s.mode : 'idle',
+    };
+  }
+
+  async jamPick(term) {
+    const h = this.d.handlers;
+    const r = await h['jam:pick'](term || null);
+    const tracks = (r.tracks || []).slice(0, 30).map((t) => this.jamTrack(t)).filter(Boolean);
+    const albums = (r.albums || []).slice(0, 24).map((a) => { const cover = coverRef('jf', a.cover); if (cover) this.allow(cover); return { id: a.id, title: a.title || '', artist: a.artist || '', cover }; });
+    return { tracks, albums };
+  }
+
   coverAllowed(ref) { return this.allowed.has(ref); }
   allow(ref) {
     this.allowed.add(ref);
@@ -239,6 +283,38 @@ class WebHost extends EventEmitter {
       case 'browse-search': return this.d.browse.search(arg, device.rights);
       case 'browse-detail': return this.d.browse.detail(arg, device.rights);
       case 'browse-act': return this.d.browse.act(arg, device);
+      case 'music-home': return this.d.browse.musicHome(device.rights);
+      case 'film': return this.d.film();
+      case 'film-act': {
+        const r = await this.d.filmAct(arg);
+        if (arg.skip) this.notice(device, 'übersprungen');
+        if (arg.next) this.notice(device, 'nächste Folge');
+        this.emit('state');
+        return r ?? null;
+      }
+      case 'alarms': return this.d.alarms.view();
+      case 'alarm-save': { const v = this.d.alarms.upsert(arg); this.emit('state'); return v; }
+      case 'alarm-on': { const v = this.d.alarms.setOn(arg.id, arg.on); this.emit('state'); return v; }
+      case 'alarm-remove': { const v = this.d.alarms.remove(arg); this.emit('state'); return v; }
+      case 'jam': return this.jamView(await h['jam:status']());
+      case 'jam-start': {
+        const st = await h[arg?.fromPlayer ? 'jam:from-player' : 'jam:start']();
+        this.notice(device, 'Musik-Jam gestartet');
+        return this.jamView(st);
+      }
+      case 'jam-stop': return this.jamView(await h['jam:stop']());
+      case 'jam-rotate': return this.jamView(await h['jam:rotate']());
+      case 'jam-act': return this.jamView(await h['jam:action'](arg));
+      case 'jam-pick': return this.jamPick(arg?.q);
+      case 'jam-album': {
+        const r = await h['music:album']({ albumId: arg, forJam: true });
+        return { tracks: (r.tracks || []).slice(0, 200).map((t) => this.jamTrack(t)).filter(Boolean) };
+      }
+      case 'jam-add': {
+        const st = await h['jam:status']();
+        if (!st.active) throw new Error('Gerade läuft kein Jam.');
+        return this.jamView(await h['jam:select-track']({ sessionId: st.sessionId, trackId: arg.trackId, playNow: arg.playNow === true }));
+      }
       default: throw new Error('Unbekannter Befehl.');
     }
   }

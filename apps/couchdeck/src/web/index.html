@@ -154,7 +154,15 @@
           <h2 id="now-title" class="now-title"></h2>
           <div id="now-sub" class="now-sub"></div>
           <span class="grow"></span>
-          <div id="seek" class="seek" role="slider" aria-label="Position" tabindex="0"><div id="seek-fill" class="seek-fill"></div></div>
+          <div id="film-row" class="film-row" hidden>
+            <button id="film-skip" class="pill primary-pill" hidden>Intro überspringen</button>
+            <button id="film-next" class="pill" hidden>Nächste Folge ›</button>
+            <button id="film-sleep" class="pill">☾ Schlaf-Timer: aus</button>
+          </div>
+          <div class="seek-wrap">
+            <div id="seek-tip" class="seek-tip" hidden><div id="seek-pic" class="seek-pic"></div><span id="seek-time" class="seek-time"></span></div>
+            <div id="seek" class="seek" role="slider" aria-label="Position" tabindex="0"><div id="seek-fill" class="seek-fill"></div><div id="seek-marks" class="seek-marks"></div></div>
+          </div>
           <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
         </section>
         <section class="tile now-ctl" data-slot="w1">
@@ -185,7 +193,7 @@
           <div id="video-toggles" class="opt-grid" hidden>
             <button class="opt" data-seek="-10">⟲ 10 s</button>
             <button class="opt" data-seek="30">30 s ⟳</button>
-            <button id="info-open" class="opt">Infos</button>
+            <button id="film-open" class="opt">Spuren &amp; Kapitel</button>
             <button id="stop-video" class="opt subtle">Beenden</button>
           </div>
         </section>
@@ -327,16 +335,29 @@
   <div id="now-sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="Warteschlange und Liedtext">
     <div class="sheet-card now-sheet-card">
       <div class="sheet-head">
-        <div class="side-tabs">
+        <div id="music-tabs" class="side-tabs">
           <button class="side-tab" data-side="queue" aria-current="true">Warteschlange</button>
           <button class="side-tab" data-side="lyrics">Liedtext</button>
         </div>
-        <b id="info-head" hidden>Infos</b>
+        <div id="film-tabs" class="side-tabs" hidden>
+          <button class="side-tab" data-side="chapters">Kapitel</button>
+          <button class="side-tab" data-side="tracks">Ton &amp; Untertitel</button>
+          <button class="side-tab" data-side="info">Infos</button>
+        </div>
         <button id="now-sheet-close" class="pill subtle" aria-label="Schließen">✕</button>
       </div>
       <ol id="queue" class="queue"></ol>
       <div id="lyrics" class="lyrics" hidden></div>
       <div id="info" class="info" hidden></div>
+      <ol id="chapters" class="queue" hidden></ol>
+      <div id="tracks" class="info tracks" hidden></div>
+    </div>
+  </div>
+  <!-- Musik-Jam (Gastgeber) und Musik-Wecker -->
+  <div id="x-sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="x-title">
+    <div class="sheet-card x-card">
+      <div class="sheet-head"><b id="x-title" class="x-title"></b><button id="x-close" class="pill subtle" aria-label="Schließen">✕</button></div>
+      <div id="x-body" class="x-body"></div>
     </div>
   </div>
   <!-- Details beim Stöbern -->

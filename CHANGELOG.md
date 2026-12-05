@@ -2,6 +2,19 @@
 
 ## 0.5.0 – November 2026
 
+### Weboberfläche: Film-Zweitbildschirm, Musik-Wecker, Jam-Gastgeber, Playlists/Mixe/Radio (Couchdeck 0.22.0, Stufe W2b)
+
+- **Film-Zweitbildschirm:** Zeitleiste mit Vorschaubildern (Jellyfin-Trickplay) beim Ziehen und Kapitelmarken;
+  Intro/Abspann überspringen, nächste Folge und Schlaf-Timer direkt über der Zeitleiste; Blatt „Spuren & Kapitel“
+  mit Kapiteln, Ton- und Untertitelspuren.
+- **Musik:** Startseite mit Radio, Musik-Jam und Wecker, Tagesmixen und smarten Playlists (Navidrome), Playlists,
+  Mixen und Genres. Playlists starten ab dem angetippten Titel; im Blatt „Gemischt“ und (Navidrome) „Radio“.
+- **Musik-Wecker:** bis zu 10 Wecker (einmal oder Wochentage, Musik nach Wahl, Ziellautstärke, langsam lauter bis
+  30 min). Läuft ohne Bild, solange die Weboberfläche an ist; unterbricht keinen Film und keinen Jam.
+- **Jam als Gastgeber am Mobilgerät:** starten (auch aus dem Player), Link/QR, Warteschlange ordnen, Gäste sperren,
+  Höchstlautstärke, Musik suchen und anhängen, beenden.
+- Plan: Stufe W5 entfällt (Entscheidung Max), W4 (HTTPS) folgt erst, wenn alle Dienste auf HTTPS umgestellt sind.
+
 ### Weboberfläche: Zeiger wie mit der Maus, ruhigeres Holz (Couchdeck 0.21.0)
 
 - **Fernbedienung mit Zeiger:** Das Touchpad am Mobilgerät bewegt einen Zeiger am Fernseher wie eine Maus (relativ,

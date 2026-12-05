@@ -409,6 +409,7 @@
     if (S.tab === 'now') renderNow(st);
     if (S.tab === 'remote') padHint();
     renderShow(st);
+    if (S.x === 'jam' && st.jam && (st.jam.version !== S.jamSeen || !!st.jam.active !== !!S.jamV?.active)) { S.jamSeen = st.jam.version; loadJam(); }
     const sentKey = `${st.sent?.count}|${st.sent?.last}`;
     if (S.tab === 'send' && sentKey !== S.sentKey) loadSent();
     S.sentKey = sentKey;
@@ -544,7 +545,17 @@
     $('now-sub').textContent = [now.artist, now.album].filter(Boolean).join(' · ');
     setPlay($('now-play'), !!now.paused);
     const pct = now.duration ? Math.min(100, (now.pos / now.duration) * 100) : 0;
-    $('seek-fill').style.width = pct + '%';
+    if (!$('seek').classList.contains('drag')) $('seek-fill').style.width = pct + '%';
+    // Film: überspringen, nächste Folge, Schlaf-Timer (Kurzangaben im Zustand)
+    $('film-row').hidden = now.music;
+    if (!now.music) {
+      $('film-skip').hidden = !now.skip;
+      $('film-skip').textContent = SKIP_LABEL[now.skip] || 'Überspringen';
+      $('film-next').hidden = !now.nextEp;
+      $('film-sleep').textContent = `☾ Schlaf-Timer: ${now.sleep || 'aus'}`;
+      $('film-sleep').classList.toggle('on', !!now.sleep);
+      if (S.filmFor !== (now.itemId || now.title)) loadFilm();
+    } else { S.filmFor = null; S.film = null; $('seek-marks').textContent = ''; }
     $('t-pos').textContent = fmt(now.pos); $('t-dur').textContent = fmt(now.duration);
     const q = st.queue || {};
     $('music-toggles').hidden = !now.music;
@@ -565,18 +576,119 @@
       highlightLyric(now.pos);
     }
     if (!$('now-sheet').hidden) {
-      if (!now.music && S.side !== 'info') openNowSheet('info');
-      if (now.music && S.side === 'info') openNowSheet('queue');
+      if (!now.music && !FILM_SIDES.includes(S.side)) openNowSheet('info');
+      if (now.music && FILM_SIDES.includes(S.side)) openNowSheet('queue');
+      if (S.side === 'chapters') markChapter(now.pos);
     }
   }
+  const FILM_SIDES = ['chapters', 'tracks', 'info'];
+  const SKIP_LABEL = { Intro: 'Intro überspringen', Outro: 'Abspann überspringen', Recap: 'Rückblick überspringen', Preview: 'Vorschau überspringen', Commercial: 'Werbung überspringen' };
 
-  // Spulen per Tippen auf die Zeitleiste
-  $('seek').addEventListener('click', (e) => {
-    const now = S.state?.now; if (!now?.duration) return;
-    const r = $('seek').getBoundingClientRect();
-    const to = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * now.duration;
-    cmd('seek', { to: Math.round(to), target: now.front }).catch(() => {});
-  });
+  // Film-Zweitbildschirm: Kapitel, Ton/Untertitel, Vorschaubilder (Trickplay)
+  async function loadFilm() {
+    const now = S.state?.now;
+    if (!now || now.music) return;
+    const key = now.itemId || now.title;
+    S.filmFor = key;
+    let f;
+    try { f = await quiet('film'); } catch { return; }
+    if (S.filmFor !== key) return;
+    S.film = f || null;
+    renderMarks();
+    if (!$('now-sheet').hidden) renderFilmSide();
+  }
+  function renderMarks() {
+    const box = $('seek-marks'); box.textContent = '';
+    const dur = S.state?.now?.duration;
+    if (!dur) return;
+    for (const c of (S.film?.chapters || []).slice(1)) {
+      if (!(c.start > 0 && c.start < dur)) continue;
+      const m = el('span', 'mark'); m.style.left = ((c.start / dur) * 100).toFixed(2) + '%'; box.append(m);
+    }
+  }
+  function renderFilmSide() {
+    const f = S.film || {};
+    if (S.side === 'chapters') {
+      const ul = $('chapters'); ul.textContent = '';
+      for (const [i, c] of (f.chapters || []).entries()) {
+        const li = el('li', 'qrow chapter'); li.dataset.start = c.start;
+        const t = el('div', 'qtext'); t.append(el('b', null, c.name), el('span', 'muted', fmt(c.start)));
+        li.append(el('span', 'chap-n', String(i + 1)), t);
+        li.addEventListener('click', () => cmd('seek', { to: c.start, target: S.state?.now?.front }).catch(() => {}));
+        ul.append(li);
+      }
+      if (!ul.children.length) ul.append(el('li', 'muted', f.youtube ? 'YouTube-Videos haben hier keine Kapitel.' : 'Dieses Video hat keine Kapitel.'));
+      markChapter(S.state?.now?.pos || 0);
+    }
+    if (S.side === 'tracks') {
+      const box = $('tracks'); box.textContent = '';
+      if (f.youtube || (!f.audio?.length && !f.subs?.length)) { box.append(el('p', 'muted', 'Für dieses Video gibt es keine Auswahl.')); return; }
+      const group = (title, list, key) => {
+        box.append(el('h3', null, title));
+        const row = el('div', 'track-list');
+        for (const x of list) {
+          const b = button(x.label, async () => { try { const r = await cmd('film-act', { [key]: x.index }); if (r) { S.film = r; renderFilmSide(); } } catch { /* Meldung kam */ } }, 'pill track' + (x.on ? ' on' : ''));
+          b.toggleAttribute('aria-pressed', !!x.on);
+          row.append(b);
+        }
+        box.append(row);
+      };
+      group('Ton', f.audio || [], 'audio');
+      group('Untertitel', f.subs || [], 'sub');
+    }
+  }
+  function markChapter(pos) {
+    const rows = [...$('chapters').querySelectorAll('.chapter')];
+    let cur = null;
+    for (const r of rows) { if (Number(r.dataset.start) <= pos + 0.5) cur = r; }
+    for (const r of rows) r.classList.toggle('current', r === cur);
+  }
+  $('film-skip').addEventListener('click', () => cmd('film-act', { skip: true }).catch(() => {}));
+  $('film-next').addEventListener('click', () => cmd('film-act', { next: true }).catch(() => {}));
+  $('film-sleep').addEventListener('click', () => cmd('film-act', { sleep: true }).catch(() => {}));
+  $('film-open').addEventListener('click', () => openNowSheet(S.film?.chapters?.length ? 'chapters' : 'tracks'));
+
+  // Spulen: Zeitleiste tippen oder ziehen; beim Ziehen Vorschaubild (Trickplay) und Zeit über dem Finger
+  (() => {
+    const seek = $('seek');
+    let drag = null;
+    const frac = (e) => { const r = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+    function tip(f) {
+      const now = S.state?.now; if (!now?.duration) return;
+      const t = f * now.duration;
+      $('seek-time').textContent = fmt(t);
+      const tr = S.film?.trick; const pic = $('seek-pic');
+      pic.hidden = !tr || now.music;
+      if (tr && !now.music) {
+        const n = Math.min(tr.count - 1, Math.floor(t / tr.interval)); const per = tr.cols * tr.rows;
+        const k = n % per; const sc = 200 / tr.w;
+        pic.style.width = '200px'; pic.style.height = Math.round(tr.h * sc) + 'px';
+        pic.style.backgroundImage = `url("/trick?w=${tr.width}&i=${Math.floor(n / per)}")`;
+        pic.style.backgroundSize = `${Math.round(tr.cols * tr.w * sc)}px ${Math.round(tr.rows * tr.h * sc)}px`;
+        pic.style.backgroundPosition = `${-Math.round((k % tr.cols) * tr.w * sc)}px ${-Math.round(Math.floor(k / tr.cols) * tr.h * sc)}px`;
+      }
+      const box = $('seek-tip'); box.hidden = false;
+      const w = seek.clientWidth; const tw = box.offsetWidth;
+      box.style.left = Math.max(0, Math.min(w - tw, f * w - tw / 2)) + 'px';
+      $('seek-fill').style.width = (f * 100) + '%';
+    }
+    seek.addEventListener('pointerdown', (e) => {
+      if (!S.state?.now?.duration) return;
+      drag = { f: frac(e) };
+      try { seek.setPointerCapture(e.pointerId); } catch { /* egal */ }
+      seek.classList.add('drag'); tip(drag.f); e.preventDefault();
+    });
+    seek.addEventListener('pointermove', (e) => { if (drag) { drag.f = frac(e); tip(drag.f); } });
+    const end = (commit) => {
+      if (!drag) return;
+      const f = drag.f; drag = null;
+      seek.classList.remove('drag'); $('seek-tip').hidden = true;
+      const now = S.state?.now;
+      if (commit && now?.duration) cmd('seek', { to: Math.round(f * now.duration), target: now.front }).catch(() => {});
+    };
+    seek.addEventListener('pointerup', () => end(true));
+    seek.addEventListener('pointercancel', () => end(false));
+  })();
   for (const b of document.querySelectorAll('[data-seek]')) b.addEventListener('click', () => cmd('seek', { by: Number(b.dataset.seek), target: S.state?.now?.front }).catch(() => {}));
 
   $('shuffle').addEventListener('click', () => cmd('shuffle', !S.state?.queue?.shuffle).catch(() => {}));
@@ -586,7 +698,6 @@
   $('stop').addEventListener('click', stop);
   $('stop-video').addEventListener('click', stop);
   $('lyrics-open').addEventListener('click', () => openNowSheet('lyrics'));
-  $('info-open').addEventListener('click', () => openNowSheet('info'));
   const openNext = () => openNowSheet(S.state?.now?.music === false ? 'info' : 'queue');
   $('next-tile').addEventListener('click', openNext);
   $('next-tile').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNext(); } });
@@ -594,14 +705,17 @@
   // Blatt: Warteschlange / Liedtext (Musik) bzw. Infos (Film)
   function openNowSheet(side) {
     S.side = side;
-    const info = side === 'info';
-    document.querySelector('.side-tabs').hidden = info;
-    $('info-head').hidden = !info;
+    const film = FILM_SIDES.includes(side);
+    $('music-tabs').hidden = film;
+    $('film-tabs').hidden = !film;
     for (const x of document.querySelectorAll('.side-tab')) x.toggleAttribute('aria-current', x.dataset.side === side);
     $('queue').hidden = side !== 'queue';
     $('lyrics').hidden = side !== 'lyrics';
-    $('info').hidden = !info;
+    $('info').hidden = side !== 'info';
+    $('chapters').hidden = side !== 'chapters';
+    $('tracks').hidden = side !== 'tracks';
     $('now-sheet').hidden = false;
+    if (side === 'chapters' || side === 'tracks') { renderFilmSide(); loadFilm(); }
     if (side === 'lyrics') { S.infoFor = null; render(); }
     if (side === 'queue') { S.queueRev = null; render(); }
   }
@@ -816,10 +930,10 @@
     if (src) { const i = el('img', cls); i.alt = ''; i.loading = 'lazy'; i.decoding = 'async'; i.src = src; i.addEventListener('error', () => { i.replaceWith(el('div', cls + ' none', fallback)); }); return i; }
     return el('div', cls + ' none', fallback);
   }
-  const BR_ICON = { jf: '🎞', music: '♪', yt: '▶', seerr: '＋', lidarr: '💿' };
+  const BR_ICON = { jf: '🎞', music: '♪', mix: '✦', yt: '▶', seerr: '＋', lidarr: '💿' };
 
   function tile(it, { wide = false, push = false } = {}) {
-    const b = el('button', 'ptile' + (wide || it.type === 'yt' || it.kind === 'episode' ? ' wide' : '') + (it.type === 'music' ? ' square' : ''));
+    const b = el('button', 'ptile' + (wide || it.type === 'yt' || it.kind === 'episode' ? ' wide' : '') + (it.type === 'music' || it.type === 'mix' ? ' square' : '') + (it.type === 'mix' ? ' mix' : ''));
     const box = el('div', 'tile-img');
     box.append(img(imgSrc(it.image, wide ? 480 : 300), 'tile-pic', BR_ICON[it.type] || '•'));
     const badge = it.type === 'seerr' ? SEERR_LABEL[it.status] : it.type === 'lidarr' ? WISH_LABEL[it.state] : it.later ? '📌' : null;
@@ -831,10 +945,11 @@
     return b;
   }
 
-  function trackRow(t, { album = null } = {}) {
+  function trackRow(t, { album = null, playlist = null, index = 0 } = {}) {
     const li = el('li', 'qrow');
     const text = el('button', 'qtext'); text.append(el('b', null, t.title), el('span', 'muted', t.sub || ''));
-    text.addEventListener('click', () => act({ ...t, albumId: t.albumId || album }, 'play'));
+    // in einer Playlist: ab diesem Titel die Playlist spielen, sonst das Album ab diesem Titel
+    text.addEventListener('click', () => (playlist ? act(playlist, 'play', { index }) : act({ ...t, albumId: t.albumId || album }, 'play')));
     const add = el('button', 'qrm', '＋'); add.title = 'Zur Warteschlange'; add.setAttribute('aria-label', `„${t.title}“ zur Warteschlange`);
     add.addEventListener('click', () => act(t, 'queue'));
     li.append(text, add);
@@ -864,6 +979,7 @@
     }
     $('br-q').placeholder = PLACEHOLDER[BR.scope];
     if (BR.q) return runSearch();
+    if (BR.scope === 'music') return loadMusicHome();
     const body = $('br-body');
     const my = ++BR.seq;
     if (!body.childElementCount) body.append(el('div', 'spinner'));
@@ -891,6 +1007,35 @@
       const sec = $('br-later');
       if (sec) sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); else toast('Die Merkliste ist leer.');
     }
+  }
+
+  /** Musik ohne Suche: Radio, Jam, Wecker, Tagesmixe, Mixe, Playlists, Genres. */
+  async function loadMusicHome() {
+    const body = $('br-body');
+    const my = ++BR.seq;
+    if (!body.childElementCount) body.append(el('div', 'spinner'));
+    let h;
+    try { h = await cmd('music-home'); } catch { body.textContent = ''; return; }
+    if (my !== BR.seq) return;
+    BR.music = h;
+    body.textContent = '';
+    const top = el('div', 'music-top');
+    if (h.radio) top.append(button('📻 Radio', () => act({ type: 'mix', kind: 'radio', id: 'radio' }, 'play'), 'pill primary-pill'));
+    if (S.rights.has('player')) {
+      const jam = S.state?.jam;
+      top.append(button(jam?.active ? `👥 Musik-Jam läuft · ${jam.guests} ${jam.guests === 1 ? 'Gast' : 'Gäste'}` : '👥 Musik-Jam', openJam, 'pill' + (jam?.active ? ' on' : '')));
+      const al = S.state?.alarm;
+      top.append(button(al ? `⏰ Wecker · ${al.label}` : '⏰ Wecker', openAlarms, 'pill' + (al ? ' on' : '')));
+    }
+    body.append(top);
+    const parts = [
+      section('Tagesmixe', h.daily),
+      section('Mixe', [...(h.smart || []), ...(h.mixes || [])]),
+      section('Playlists', h.playlists),
+      section('Genres', h.genres),
+    ].filter(Boolean);
+    if (!parts.length) parts.push(hint('Oben nach Alben, Künstlern oder Titeln suchen.'));
+    body.append(...parts);
   }
 
   async function runSearch() {
@@ -970,7 +1115,8 @@
   $('br-sheet').addEventListener('click', (ev) => { if (ev.target === $('br-sheet')) closeBrSheet(); });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (!$('br-sheet').hidden) closeBrSheet();
+    if (!$('x-sheet').hidden) closeX();
+    else if (!$('br-sheet').hidden) closeBrSheet();
     else if (!$('now-sheet').hidden) closeNowSheet();
   });
 
@@ -1017,17 +1163,22 @@
         actions.append(lb);
       }
       if (x.overview) more.append(el('p', 'br-overview', x.overview));
+    } else if (x.type === 'mix') {
+      actions.append(button(x.kind === 'radio' ? '📻 Radio starten' : '▶ Abspielen (gemischt)', () => act(x, 'play'), 'pill primary-pill'));
     } else if (x.type === 'music') {
+      const radio = () => (BR.music?.radio && x.kind !== 'playlist' ? [button('📻 Radio', () => act(x, 'radio'))] : []);
       if (x.kind === 'artist') {
-        actions.append(button('▶ Zufällig abspielen', () => act(x, 'play'), 'pill primary-pill'));
+        actions.append(button('▶ Zufällig abspielen', () => act(x, 'play'), 'pill primary-pill'), ...radio());
         const a = section('Alben', x.albums, { grid: true, push: true }); // Album im selben Blatt, mit „Zurück“
         if (a) more.append(a);
         const s = section('Beliebte Titel', x.tracks, { tracks: true }); if (s) more.append(s);
       } else {
-        actions.append(button('▶ Abspielen', () => act(x, 'play'), 'pill primary-pill'), button('Als Nächstes', () => act(x, 'next')), button('Zur Warteschlange', () => act(x, 'queue')));
-        if (x.kind === 'album' && x.tracks?.length) {
+        actions.append(button('▶ Abspielen', () => act(x, 'play'), 'pill primary-pill'));
+        if (x.kind === 'playlist' || x.kind === 'album') actions.append(button('⤮ Gemischt', () => act(x, 'shuffle')));
+        actions.append(button('Als Nächstes', () => act(x, 'next')), button('Zur Warteschlange', () => act(x, 'queue')), ...radio());
+        if ((x.kind === 'album' || x.kind === 'playlist') && x.tracks?.length) {
           const ul = el('ul', 'queue br-tracks');
-          for (const t of x.tracks) ul.append(trackRow(t, { album: x.id }));
+          x.tracks.forEach((t, i) => ul.append(trackRow(t, x.kind === 'playlist' ? { playlist: x, index: i } : { album: x.id })));
           more.append(ul);
         }
       }
@@ -1044,6 +1195,242 @@
       actions.append(button('📺 Am TV öffnen', () => act(x, 'open')));
       if (x.overview) more.append(el('p', 'br-overview', x.overview));
     }
+  }
+
+  // ---------- Blatt für Musik-Jam und Wecker ----------
+
+  function openX(kind, title) {
+    S.x = kind;
+    $('x-title').textContent = title;
+    $('x-body').textContent = '';
+    $('x-body').append(el('div', 'spinner'));
+    $('x-sheet').hidden = false;
+  }
+  function closeX() {
+    $('x-sheet').hidden = true; S.x = null;
+    if (S.tab === 'browse' && BR.scope === 'music' && !BR.q) loadMusicHome();
+  }
+  $('x-close').addEventListener('click', closeX);
+  $('x-sheet').addEventListener('click', (ev) => { if (ev.target === $('x-sheet')) closeX(); });
+
+  // ---------- Musik-Jam: Gastgeberansicht ----------
+
+  function openJam() { S.jamV = null; openX('jam', 'Musik-Jam'); loadJam(); }
+
+  async function loadJam() {
+    let v;
+    try { v = await cmd('jam'); } catch { return; }
+    if (S.x !== 'jam') return;
+    S.jamV = v; S.jamSeen = v.version;
+    const body = $('x-body');
+    let main = $('jam-main'); let add = $('jam-add');
+    if (!v.active) {
+      body.textContent = '';
+      body.append(el('p', 'muted', 'Beim Musik-Jam wünschen sich Gäste mit dem eigenen Handy Musik – über einen QR-Code, ohne Koppeln. Gespielt wird hier am Fernseher.'));
+      const acts = el('div', 'br-actions');
+      const start = (arg) => cmd('jam-start', arg).then(() => loadJam()).catch(() => {});
+      acts.append(button('▶ Jam starten', () => start(), 'pill primary-pill'));
+      if (S.state?.now?.music) acts.append(button('Mit der laufenden Musik starten', () => start({ fromPlayer: true })));
+      body.append(acts);
+      return;
+    }
+    if (!main) { body.textContent = ''; main = el('div'); main.id = 'jam-main'; add = el('div', 'jam-add'); add.id = 'jam-add'; body.append(main, add); jamAddBox(add); }
+    main.textContent = '';
+    const jact = (a) => cmd('jam-act', a).then(() => loadJam()).catch(() => {});
+    const head = el('div', 'jam-head');
+    if (v.qr) { const q = el('img', 'jam-qr'); q.alt = 'QR-Code zum Mitmachen'; q.src = v.qr; head.append(q); }
+    const ht = el('div', 'jam-link');
+    ht.append(el('b', null, 'Mitmachen: QR-Code mit dem Handy scannen'), el('span', 'muted', v.url || ''));
+    const guests = v.guests || [];
+    ht.append(el('span', 'muted small', guests.length ? `${guests.length} ${guests.length === 1 ? 'Gast' : 'Gäste'}: ${guests.map((g) => g.name + (g.blocked ? ' (gesperrt)' : '')).join(', ')}` : 'Noch keine Gäste.'));
+    head.append(ht);
+    main.append(head);
+
+    const now = el('section', 'br-sec');
+    now.append(el('h3', null, 'Läuft'));
+    if (v.current) {
+      const ul = el('ul', 'queue'); ul.append(jamRow(v.current, [button('⏭ Überspringen', () => jact({ type: 'skip' }), 'pill')]));
+      now.append(ul);
+    } else if (v.mode === 'stopped' || v.mode === 'interrupted') now.append(button('▶ Weiter', () => jact({ type: 'resume' }), 'pill primary-pill'));
+    else now.append(el('p', 'muted', 'Gerade läuft nichts – wünsch dir unten etwas.'));
+    main.append(now);
+
+    const q = el('section', 'br-sec');
+    q.append(el('h3', null, `Warteschlange (${v.queue.length})`));
+    const ul = el('ul', 'queue jam-queue');
+    v.queue.forEach((e, i) => ul.append(jamRow(e, [
+      ...(i > 0 ? [button('⤒', () => jact({ type: 'move', entryId: e.id, to: 0 }), 'qrm')] : []),
+      button('▶', () => jact({ type: 'play-now', entryId: e.id }), 'qrm'),
+      button('✕', () => jact({ type: 'remove', entryId: e.id }), 'qrm'),
+    ])));
+    if (!v.queue.length) ul.append(el('li', 'muted', 'Leer.'));
+    q.append(ul);
+    main.append(q);
+
+    if (guests.length) {
+      const g = el('section', 'br-sec');
+      g.append(el('h3', null, 'Gäste'));
+      const row = el('div', 'br-actions');
+      for (const x of guests) row.append(button(x.blocked ? `${x.name} freigeben` : `${x.name} sperren`, () => jact({ type: x.blocked ? 'unblock' : 'block', guestId: x.id }), 'pill' + (x.blocked ? ' on' : '')));
+      g.append(row);
+      main.append(g);
+    }
+
+    const opts = el('section', 'br-sec');
+    opts.append(el('h3', null, 'Einstellungen'));
+    const lim = el('label', 'field'); lim.append(el('span', null, 'Lautstärke für Gäste höchstens'));
+    const sel = el('select');
+    for (let x = 30; x <= 100; x += 10) { const o = el('option', null, x + ' %'); o.value = x; if (x === v.volumeLimit) o.selected = true; sel.append(o); }
+    sel.addEventListener('change', () => jact({ type: 'limit', value: Number(sel.value) }));
+    lim.append(sel);
+    const acts = el('div', 'br-actions');
+    acts.append(
+      button('Neuer Link', () => { if (confirm('Neuen Link erzeugen? Der alte QR-Code gilt dann nicht mehr.')) cmd('jam-rotate').then(() => loadJam()).catch(() => {}); }),
+      button('Jam beenden', () => { if (confirm('Den Musik-Jam beenden?')) cmd('jam-stop').then(() => loadJam()).catch(() => {}); }, 'pill subtle'),
+    );
+    opts.append(lim, acts);
+    main.append(opts);
+  }
+
+  function jamRow(e, buttons) {
+    const li = el('li', 'qrow');
+    const im = el('img', 'qcover'); im.alt = ''; im.loading = 'lazy';
+    if (e.cover) im.src = coverUrl(e.cover, 120); else im.hidden = true;
+    const t = el('div', 'qtext');
+    t.append(el('b', null, e.title || '…'), el('span', 'muted', [e.artist, e.by ? 'gewünscht von ' + e.by : null].filter(Boolean).join(' · ')));
+    li.append(im, t, ...buttons);
+    return li;
+  }
+
+  /** „Musik hinzufügen“: Suche (Titel, Alben) aus den für den Jam freigegebenen Bibliotheken. */
+  function jamAddBox(box) {
+    box.append(el('h3', null, 'Musik hinzufügen'));
+    const form = el('form', 'br-search'); form.setAttribute('role', 'search');
+    const input = el('input'); input.type = 'search'; input.placeholder = 'Titel, Album, Künstler'; input.maxLength = 80; input.enterKeyHint = 'search';
+    form.append(input, el('button', 'pill', 'Suchen'));
+    const out = el('div', 'jam-results');
+    box.append(form, out);
+    const addRow = (t) => jamRow({ ...t, by: null }, [
+      button('＋', () => cmd('jam-add', { trackId: t.id }).then(() => { toast('Gewünscht'); loadJam(); }).catch(() => {}), 'qrm'),
+      button('▶', () => cmd('jam-add', { trackId: t.id, playNow: true }).then(() => loadJam()).catch(() => {}), 'qrm'),
+    ]);
+    const show = async (q) => {
+      out.textContent = ''; out.append(el('div', 'spinner'));
+      let r;
+      try { r = await cmd('jam-pick', q ? { q } : null); } catch { out.textContent = ''; return; }
+      out.textContent = '';
+      if (r.tracks?.length) { const ul = el('ul', 'queue'); for (const t of r.tracks) ul.append(addRow(t)); out.append(ul); }
+      if (r.albums?.length) {
+        out.append(el('h3', null, q ? 'Alben' : 'Neue Alben'));
+        const row = el('div', 'br-row grid');
+        for (const a of r.albums) {
+          const b = el('button', 'ptile square');
+          const pic = el('div', 'tile-img'); pic.append(img(a.cover ? coverUrl(a.cover, 300) : null, 'tile-pic', '♪'));
+          b.append(pic, el('b', null, a.title), el('span', null, a.artist || ''));
+          b.addEventListener('click', async () => {
+            let al; try { al = await cmd('jam-album', a.id); } catch { return; }
+            out.textContent = '';
+            out.append(button('‹ Zurück', () => show(q), 'pill subtle'), el('h3', null, a.title));
+            const ul = el('ul', 'queue'); for (const t of al.tracks || []) ul.append(addRow(t)); out.append(ul);
+          });
+          row.append(b);
+        }
+        out.append(row);
+      }
+      if (!out.childElementCount) out.append(hint('Nichts gefunden.'));
+    };
+    form.addEventListener('submit', (ev) => { ev.preventDefault(); input.blur(); show(input.value.trim()); });
+    show('');
+  }
+
+  // ---------- Musik-Wecker ----------
+
+  const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+  function openAlarms() { openX('alarm', 'Musik-Wecker'); loadAlarms(); }
+
+  async function loadAlarms(v) {
+    if (!v) { try { v = await cmd('alarms'); } catch { return; } }
+    if (S.x !== 'alarm') return;
+    const body = $('x-body'); body.textContent = '';
+    body.append(el('p', 'muted', 'Startet zur Uhrzeit Musik und wird langsam lauter – auch wenn der Fernseher aus ist (über den eingestellten Tonausgang). Ein Film oder ein Musik-Jam wird nicht unterbrochen.'));
+    const ul = el('ul', 'queue alarms');
+    for (const a of v.items) {
+      const li = el('li', 'qrow alarm' + (a.on ? '' : ' off'));
+      const t = el('div', 'qtext');
+      t.append(el('b', 'alarm-time', a.time), el('span', 'muted', [a.label.replace(' ' + a.time, ''), a.source.name || '', a.ramp ? `langsam lauter (${a.ramp} min) bis ${a.volume} %` : `${a.volume} %`].filter(Boolean).join(' · ')));
+      const tog = button(a.on ? 'An' : 'Aus', () => cmd('alarm-on', { id: a.id, on: !a.on }).then(loadAlarms).catch(() => {}), 'pill' + (a.on ? ' on' : ''));
+      tog.setAttribute('aria-pressed', a.on ? 'true' : 'false');
+      li.append(t, tog, button('Ändern', () => alarmForm(a), 'pill subtle'),
+        button('✕', () => { if (confirm(`Wecker ${a.time} löschen?`)) cmd('alarm-remove', a.id).then(loadAlarms).catch(() => {}); }, 'qrm'));
+      ul.append(li);
+    }
+    if (!v.items.length) ul.append(el('li', 'muted', 'Noch kein Wecker.'));
+    body.append(ul);
+    if (v.next) body.append(el('p', 'muted small', `Nächster: ${new Date(v.next.at).toLocaleString('de-AT', { weekday: 'long', hour: '2-digit', minute: '2-digit' })} – ${v.next.name || 'Musik'}`));
+    if (v.items.length < 10) body.append(button('＋ Neuer Wecker', () => alarmForm(null), 'pill primary-pill'));
+  }
+
+  async function alarmForm(a) {
+    const body = $('x-body'); body.textContent = ''; body.append(el('div', 'spinner'));
+    let h = BR.music;
+    if (!h) { try { h = await cmd('music-home'); BR.music = h; } catch { h = { radio: false, daily: [], smart: [], playlists: [], mixes: [], genres: [] }; } }
+    if (S.x !== 'alarm') return;
+    body.textContent = '';
+    const form = el('form', 'alarm-form');
+    const tf = el('label', 'field'); tf.append(el('span', null, 'Uhrzeit'));
+    const time = el('input'); time.type = 'time'; time.required = true; time.value = a?.time || '07:00'; tf.append(time);
+    const days = new Set(a ? a.days : [1, 2, 3, 4, 5]);
+    const df = el('div', 'field'); df.append(el('span', null, 'Tage (keiner = einmal)'));
+    const chips = el('div', 'chips day-chips');
+    DAYS.forEach((d, i) => {
+      const c = el('button', 'chip', d); c.type = 'button';
+      c.toggleAttribute('aria-pressed', days.has(i + 1));
+      c.addEventListener('click', () => { if (days.has(i + 1)) days.delete(i + 1); else days.add(i + 1); c.toggleAttribute('aria-pressed', days.has(i + 1)); });
+      chips.append(c);
+    });
+    df.append(chips);
+    const mf = el('label', 'field'); mf.append(el('span', null, 'Musik'));
+    const sel = el('select'); const srcs = new Map();
+    const opt = (group, kind, id, name) => {
+      const key = `${kind}|${id ?? ''}`; srcs.set(key, { kind, id: id ?? null, name });
+      const o = el('option', null, name); o.value = key; group.append(o);
+      if (a && a.source.kind === kind && (a.source.id ?? '') === (id ?? '')) o.selected = true;
+    };
+    const grp = (label) => { const g = document.createElement('optgroup'); g.label = label; sel.append(g); return g; };
+    const g0 = grp('Allgemein');
+    if (h.radio) opt(g0, 'radio', null, 'Radio (Zufall, passend gemischt)');
+    for (const m of h.mixes || []) opt(g0, m.kind, m.kind === 'mood' ? m.id : null, m.title);
+    if (h.daily?.length) { const g = grp('Tagesmixe'); for (const x of h.daily) opt(g, 'playlist', x.id, x.title); }
+    const pls = [...(h.smart || []), ...(h.playlists || [])];
+    if (pls.length) { const g = grp('Playlists'); for (const x of pls) opt(g, 'playlist', x.id, x.title); }
+    if (h.genres?.length) { const g = grp('Genres'); for (const x of h.genres) opt(g, 'genre', x.id, x.title); }
+    if (!srcs.size) opt(g0, 'all', null, 'Zufall aus allem');
+    mf.append(sel);
+    const vf = el('label', 'field'); const vl = el('span', null, '');
+    const vol = el('input'); vol.type = 'range'; vol.min = 5; vol.max = 100; vol.step = 5; vol.value = a?.volume || 35;
+    const vtxt = () => { vl.textContent = `Lautstärke am Ende: ${vol.value} %`; };
+    vol.addEventListener('input', vtxt); vtxt();
+    vf.append(vl, vol);
+    const rf = el('label', 'field'); rf.append(el('span', null, 'Langsam lauter'));
+    const ramp = el('select');
+    for (const m of [0, 5, 10, 15, 30]) { const o = el('option', null, m ? `in ${m} Minuten` : 'nein, gleich so laut'); o.value = m; if (m === (a ? a.ramp : 10)) o.selected = true; ramp.append(o); }
+    rf.append(ramp);
+    const acts = el('div', 'br-actions');
+    const save = el('button', 'pill primary-pill', 'Speichern'); save.type = 'submit';
+    acts.append(save, button('Abbrechen', (ev) => { ev.preventDefault(); loadAlarms(); }, 'pill subtle'));
+    form.append(tf, df, mf, vf, rf, acts);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const src = srcs.get(sel.value);
+      const arg = { on: true, time: time.value, days: [...days].sort(), source: src, volume: Number(vol.value), ramp: Number(ramp.value) };
+      if (a?.id) arg.id = a.id;
+      let v;
+      try { v = await cmd('alarm-save', arg); } catch { return; }
+      toast('Wecker gespeichert');
+      loadAlarms(v);
+    });
+    body.append(form);
   }
 
   boot();

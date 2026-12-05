@@ -33,6 +33,27 @@ let showState = { open: false };
 let theme = 'holz'; // Farbwelt (web.theme)
 let pointerOk = true; // Zeiger möglich (kein Video im Vollbild)
 let ptr = { x: 0, y: 0, clicks: [], wheel: 0 };
+// W2b: Film am TV (statt Musik), Jam, Wecker
+let filmMode = false; let filmSkip = 'Intro'; let filmSleep = null;
+const FILM = {
+  chapters: [{ name: 'Anfang', start: 0 }, { name: 'Mitte', start: 600 }, { name: 'Ende', start: 3000 }],
+  audio: [{ index: 1, label: 'Deutsch', on: true }, { index: 2, label: 'Englisch', on: false }],
+  subs: [{ index: -1, label: 'Aus', on: true }, { index: 3, label: 'Deutsch', on: false }],
+  trick: { width: 320, w: 320, h: 180, cols: 10, rows: 10, count: 540, interval: 10 },
+};
+let jamOn = false; let jamVer = 1;
+let jamQueue = [];
+const jamView = () => (jamOn ? { active: true, sessionId: 's1', url: 'http://192.0.2.5:8765/j/abc', qr: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="2" height="2"/><rect x="2" y="2" width="2" height="2"/></svg>').toString('base64'),
+  version: jamVer, current: { id: 'e0', trackId: 't0', title: 'Jam-Song', artist: 'Band', cover: 'nd:al-1', by: 'Flo' }, queue: jamQueue, volumeLimit: 70,
+  guests: [{ id: 'g1', name: 'Flo', blocked: false }], mode: 'playing' } : { active: false });
+let alarmList = [];
+const alarmView = () => ({ items: alarmList.map((a) => ({ ...a, label: (a.days.length ? 'Mo–Fr' : 'einmal') + ' ' + a.time, next: a.on ? Date.now() + 3600e3 : null })),
+  next: alarmList.find((a) => a.on) ? { at: Date.now() + 3600e3, label: 'Mo–Fr ' + alarmList.find((a) => a.on).time, name: alarmList.find((a) => a.on).source.name } : null });
+const MUSIC_HOME = { source: 'nd', radio: true,
+  daily: [{ type: 'music', kind: 'playlist', id: 'nd-d1', title: 'Tagesmix 1', sub: '25 Titel', image: 'nd:al-1' }], smart: [],
+  playlists: [{ type: 'music', kind: 'playlist', id: 'nd-p1', title: 'Morgens', sub: '3 Titel', image: null }],
+  mixes: [{ type: 'mix', kind: 'starred', id: 'starred', title: 'Lieblinge', sub: '♥ markierte Titel', image: null }, { type: 'mix', kind: 'all', id: 'all', title: 'Zufall aus allem', sub: '', image: null }],
+  genres: [{ type: 'mix', kind: 'genre', id: 'Hip Hop', title: 'Hip Hop', sub: '40 Titel', image: null }] };
 const inbox = new Inbox({
   dir: fs.mkdtempSync(path.join(os.tmpdir(), 'cd-web-ui-')) + '/geschickt',
   thumb: (buf) => ({ data: buf, width: 640, height: 480 }), // Vorschau = Foto selbst (ohne Electron)
@@ -43,7 +64,10 @@ host.state = () => ({
   screen: true,
   theme,
   pointer: pointerOk,
-  now: { front: 'music', music: true, title: QUEUE[index], artist: 'Testband', paused, pos, duration: 200, source: 'navidrome', itemId: 'nd-x' + index, cover: 'nd:al-1' },
+  now: filmMode ? { front: 'video', music: false, title: 'Testfilm', artist: null, paused, pos, duration: 5400, source: 'jellyfin', itemId: 'a'.repeat(32), cover: 'nd:al-1', skip: filmSkip, nextEp: true, sleep: filmSleep }
+    : { front: 'music', music: true, title: QUEUE[index], artist: 'Testband', paused, pos, duration: 200, source: 'navidrome', itemId: 'nd-x' + index, cover: 'nd:al-1' },
+  jam: { active: jamOn, version: jamVer, guests: jamOn ? 1 : 0, queued: jamQueue.length },
+  alarm: alarmView().next,
   queue: { active: true, index, queued: 1, count: QUEUE.length, shuffle: false, repeat: 'all' },
   volume: { volume: vol, mute: false },
   text: { open: textOpen, label: 'Suche', secret: false, value: textValue },
@@ -70,9 +94,31 @@ host.pointer = async (p) => {
 host.text = ({ value, submit }) => { if (!textOpen) return false; textValue = value; log.push(`text:${value}${submit ? ':⏎' : ''}`); host.emit('state'); return true; };
 host.coverAllowed = (ref) => ref === 'nd:al-1';
 host.cover = async () => ({ type: 'image/svg+xml', data: svgCover });
+host.trickTile = async (w, i) => (w === 320 && i < 6 ? { type: 'image/svg+xml', data: svgCover } : null);
 host.command = async (name, arg, who) => {
   log.push('cmd:' + name + (arg !== undefined ? ':' + JSON.stringify(arg) : ''));
   if (name.startsWith('browse-')) return browseCommand(name, arg, who);
+  if (name === 'music-home') return MUSIC_HOME;
+  if (name === 'film') return FILM;
+  if (name === 'film-act') {
+    if (arg.skip) filmSkip = null;
+    if (arg.sleep) filmSleep = filmSleep ? null : '15 min';
+    if (arg.audio != null) for (const a of FILM.audio) a.on = a.index === arg.audio;
+    if (arg.sub != null) for (const a of FILM.subs) a.on = a.index === arg.sub;
+    host.emit('state');
+    return arg.skip || arg.next ? null : FILM;
+  }
+  if (name === 'alarms') return alarmView();
+  if (name === 'alarm-save') { const a = { ...arg, id: arg.id || 'abcdef0123' + String(alarmList.length).padStart(2, '0') }; alarmList = [...alarmList.filter((x) => x.id !== a.id), a]; host.emit('state'); return alarmView(); }
+  if (name === 'alarm-on') { alarmList = alarmList.map((x) => (x.id === arg.id ? { ...x, on: arg.on } : x)); host.emit('state'); return alarmView(); }
+  if (name === 'alarm-remove') { alarmList = alarmList.filter((x) => x.id !== arg); host.emit('state'); return alarmView(); }
+  if (name === 'jam') return jamView();
+  if (name === 'jam-start') { jamOn = true; jamVer++; jamQueue = [{ id: 'e1', trackId: 't1', title: 'Wunsch Eins', artist: 'A', cover: null, by: 'Flo' }, { id: 'e2', trackId: 't2', title: 'Wunsch Zwei', artist: 'B', cover: 'nd:al-1', by: 'Max' }]; host.emit('state'); return jamView(); }
+  if (name === 'jam-stop') { jamOn = false; jamVer++; host.emit('state'); return jamView(); }
+  if (name === 'jam-act') { if (arg.type === 'remove') jamQueue = jamQueue.filter((e) => e.id !== arg.entryId); jamVer++; host.emit('state'); return jamView(); }
+  if (name === 'jam-pick') return { tracks: arg?.q ? [{ id: 'c'.repeat(32), title: 'Gefundenes Lied', artist: 'Band', cover: 'nd:al-1' }] : [], albums: [{ id: 'd'.repeat(32), title: 'Neues Album', artist: 'Band', cover: 'nd:al-1' }] };
+  if (name === 'jam-album') return { tracks: [{ id: 'e'.repeat(32), title: 'Albumtitel', artist: 'Band', cover: null }] };
+  if (name === 'jam-add') { jamQueue = [...jamQueue, { id: 'e' + (jamQueue.length + 3), trackId: arg.trackId, title: 'Gefundenes Lied', artist: 'Band', cover: null, by: null }]; jamVer++; host.emit('state'); return jamView(); }
   if (name === 'control' && arg.cmd === 'toggle') { paused = !paused; host.emit('state'); }
   if (name === 'control' && arg.cmd === 'next') { index = Math.min(index + 1, QUEUE.length - 1); pos = 0; host.emit('state'); }
   if (name === 'seek') { pos = arg.to; host.emit('state'); }
@@ -147,7 +193,8 @@ async function step(name, fn) {
   };
 
   for (const [engine, browserType] of [['webkit', webkit], ['chromium', chromium]]) {
-    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; theme = 'holz'; pointerOk = true; // gleicher Ausgangszustand je Browser
+    index = 1; pos = 42; paused = false; vol = 35; openMode = 'send'; showState = { open: false }; theme = 'holz'; pointerOk = true;
+    filmMode = false; filmSkip = 'Intro'; filmSleep = null; jamOn = false; jamQueue = []; alarmList = []; // gleicher Ausgangszustand je Browser
     for (const it of inbox.list()) inbox.remove(it.id);
     const browser = await browserType.launch();
     const errors = [];
@@ -337,6 +384,114 @@ async function step(name, fn) {
       await page.click('.side-tab[data-side=queue]');
       await page.click('#now-sheet-close');
       await page.waitForSelector('#now-sheet', { state: 'hidden' });
+    });
+
+    await step(tag('Film am TV (Zweitbildschirm): Intro überspringen, Schlaf-Timer, Kapitel, Ton/Untertitel, Ziehen mit Vorschaubild'), async () => {
+      filmMode = true; filmSkip = 'Intro'; filmSleep = null; pos = 300; host.emit('state');
+      await tabTo(page, 'now');
+      await until(async () => (await page.textContent('#now-title')) === 'Testfilm', 3000, 'Film läuft');
+      await page.waitForSelector('#film-row:not([hidden])');
+      assert.equal(await page.textContent('#film-skip'), 'Intro überspringen');
+      assert.equal(await page.isVisible('#film-next'), true, 'Nächste Folge');
+      await until(async () => (await page.locator('#seek-marks .mark').count()) === 2, 3000, 'Kapitelmarken auf der Zeitleiste');
+      log.length = 0;
+      await page.click('#film-skip');
+      await until(() => log.includes('cmd:film-act:{"skip":true}'), 3000, 'Überspringen');
+      await page.waitForSelector('#film-skip', { state: 'hidden' });
+      await page.click('#film-sleep');
+      await until(async () => /15 min/.test(await page.textContent('#film-sleep')), 3000, 'Schlaf-Timer');
+      // Ziehen auf der Zeitleiste: Vorschaubild + Zeit, Loslassen spult
+      const sb = await page.locator('#seek').boundingBox();
+      await page.mouse.move(sb.x + sb.width * 0.2, sb.y + sb.height / 2); await page.mouse.down();
+      await page.mouse.move(sb.x + sb.width * 0.25, sb.y + sb.height / 2, { steps: 4 });
+      try {
+        await page.waitForSelector('#seek-tip:not([hidden])');
+        assert.match(await page.evaluate(() => document.getElementById('seek-pic').style.backgroundImage), /\/trick\?w=320&i=1/);
+        assert.match(await page.textContent('#seek-time'), /^2[0-4]:\d\d$/, 'Zeit beim Ziehen (etwa 22:30)');
+        await until(() => page.evaluate(() => fetch('/trick?w=320&i=1').then((r) => r.ok)), 3000, 'Vorschaubild ladbar');
+        await shot(page, `web-film-${engine}`);
+      } finally { await page.mouse.up(); }
+      await until(() => log.some((x) => /^cmd:seek:\{"to":1[2-4]\d\d,"target":"video"\}$/.test(x)), 3000, 'Spulen nach dem Ziehen');
+      await page.waitForSelector('#seek-tip', { state: 'hidden' });
+      await page.click('#film-open');
+      await page.waitForSelector('#now-sheet:not([hidden])');
+      await until(async () => (await page.locator('#chapters .chapter').count()) === 3, 3000, 'Kapitelliste');
+      await page.click('#chapters .chapter:nth-child(2)');
+      await until(() => log.includes('cmd:seek:{"to":600,"target":"video"}'), 3000, 'Kapitel anspringen');
+      await until(async () => /Mitte/.test(await page.textContent('#chapters .chapter.current')), 3000, 'aktuelles Kapitel markiert');
+      await page.click('#film-tabs .side-tab[data-side=tracks]');
+      await page.locator('#tracks button', { hasText: 'Englisch' }).click();
+      await until(() => log.includes('cmd:film-act:{"audio":2}'), 3000, 'Tonspur');
+      await until(async () => (await page.locator('#tracks button.on', { hasText: 'Englisch' }).count()) === 1, 3000, 'Tonspur markiert');
+      if (engine === 'webkit') await shot(page, 'web-film-spuren-ipad');
+      await page.click('#now-sheet-close');
+      filmMode = false; pos = 42; host.emit('state');
+      await until(async () => (await page.textContent('#now-title')) === QUEUE[index], 3000, 'wieder Musik');
+      assert.equal(await page.isVisible('#film-row'), false);
+    });
+
+    await step(tag('Musik: Radio, Tagesmixe, Playlist ab Titel, Genre-Mix; Musik-Wecker anlegen/ausschalten; Jam als Gastgeber'), async () => {
+      await tabTo(page, 'browse');
+      await page.click('#br-scopes [data-scope=music]');
+      await page.waitForSelector('#br-body .music-top');
+      await until(async () => (await page.locator('#br-body .br-sec').count()) === 4, 3000, 'Tagesmixe, Mixe, Playlists, Genres');
+      log.length = 0;
+      await page.locator('.music-top button', { hasText: 'Radio' }).click();
+      await until(() => log.some((x) => x.startsWith('cmd:browse-act:') && x.includes('"type":"mix"') && x.includes('"kind":"radio"')), 3000, 'Radio');
+      await shot(page, `web-musik-${engine}`);
+      await page.locator('#br-body .br-sec', { hasText: 'Playlists' }).locator('.ptile').first().click();
+      await until(async () => (await page.locator('#br-detail .br-tracks .qrow').count()) === 2, 3000, 'Titel der Playlist');
+      await page.click('#br-detail .br-tracks .qrow:nth-child(2) .qtext');
+      await until(() => log.some((x) => x.includes('"kind":"playlist"') && x.includes('"index":1') && x.includes('"action":"play"')), 3000, 'Playlist ab dem 2. Titel');
+      await page.locator('#br-detail button', { hasText: 'Gemischt' }).click();
+      await until(() => log.some((x) => x.includes('"action":"shuffle"')), 3000, 'Gemischt');
+      await page.click('#br-close');
+      await page.locator('#br-body .br-sec', { hasText: 'Genres' }).locator('.ptile').first().click();
+      await page.locator('#br-detail button', { hasText: 'Abspielen' }).click();
+      await until(() => log.some((x) => x.includes('"type":"mix"') && x.includes('Hip Hop')), 3000, 'Genre-Mix');
+      await page.click('#br-close');
+
+      // Wecker
+      await page.locator('.music-top button', { hasText: 'Wecker' }).click();
+      await page.waitForSelector('#x-sheet:not([hidden])');
+      await page.locator('#x-body button', { hasText: 'Neuer Wecker' }).click();
+      await page.waitForSelector('.alarm-form');
+      await page.fill('.alarm-form input[type=time]', '06:45');
+      await page.locator('.alarm-form select').first().selectOption({ label: 'Morgens' });
+      await page.locator('.alarm-form button', { hasText: 'Speichern' }).click();
+      await until(() => log.some((x) => x.startsWith('cmd:alarm-save:') && x.includes('"time":"06:45"') && x.includes('"days":[1,2,3,4,5]') && x.includes('"kind":"playlist","id":"nd-p1"')), 3000, 'Wecker gespeichert');
+      await until(async () => (await page.locator('#x-body .alarm').count()) === 1, 3000, 'Wecker in der Liste');
+      if (engine === 'webkit') await shot(page, 'web-wecker-ipad');
+      await page.locator('#x-body .alarm button', { hasText: 'An' }).click();
+      await until(() => log.some((x) => x.startsWith('cmd:alarm-on:') && x.includes('"on":false')), 3000, 'Wecker aus');
+      await until(async () => (await page.locator('#x-body .alarm.off').count()) === 1, 3000, 'als aus angezeigt');
+      await page.click('#x-close');
+      await page.waitForSelector('#x-sheet', { state: 'hidden' });
+
+      // Jam
+      await page.locator('.music-top button', { hasText: 'Musik-Jam' }).click();
+      await page.waitForSelector('#x-sheet:not([hidden])');
+      await page.locator('#x-body button', { hasText: 'Jam starten' }).click();
+      await page.waitForSelector('#x-body .jam-qr');
+      assert.match(await page.textContent('#x-body .jam-link'), /192\.0\.2\.5:8765/);
+      await until(async () => (await page.locator('#jam-main .jam-queue .qrow').count()) === 2, 3000, 'Warteschlange');
+      await page.click('#jam-main .jam-queue .qrow:nth-child(1) .qrm:last-child');
+      await until(() => log.some((x) => x === 'cmd:jam-act:{"type":"remove","entryId":"e1"}'), 3000, 'Wunsch entfernt');
+      await until(async () => (await page.locator('#jam-main .jam-queue .qrow').count()) === 1, 3000, 'neu geladen');
+      await until(async () => (await page.locator('#jam-add .ptile').count()) === 1, 3000, 'neue Alben zum Hinzufügen');
+      await page.fill('#jam-add input[type=search]', 'gefunden');
+      await page.press('#jam-add input[type=search]', 'Enter');
+      await until(async () => /Gefundenes Lied/.test(await page.textContent('#jam-add')), 3000, 'Suchergebnis');
+      await page.locator('#jam-add .qrow .qrm').first().click();
+      await until(() => log.some((x) => x.startsWith('cmd:jam-add:') && x.includes('c'.repeat(32))), 3000, 'Wunsch hinzugefügt');
+      await until(async () => (await page.locator('#jam-main .jam-queue .qrow').count()) === 2, 3000, 'in der Warteschlange');
+      await shot(page, `web-jam-${engine}`);
+      page.once('dialog', (d) => d.accept());
+      await page.locator('#x-body button', { hasText: 'Jam beenden' }).click();
+      await until(() => log.includes('cmd:jam-stop'), 3000, 'Jam beendet');
+      await page.waitForSelector('#x-body button:has-text("Jam starten")');
+      await page.click('#x-close');
+      await page.click('#br-scopes [data-scope=all]');
     });
 
     await step(tag('Schicken: PDF + Foto auswählen, Text, Liste mit Vorschau, Zeigen-Steuerung, Löschen, HEIC abgelehnt'), async () => {

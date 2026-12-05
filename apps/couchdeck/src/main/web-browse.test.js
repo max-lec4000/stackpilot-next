@@ -185,3 +185,63 @@ test('Seerr anfragen (Staffeln) und Lidarr wünschen mit Gerätenamen', async ()
   assert.equal(r.state, 'searching');
   assert.deepEqual(log.at(-1), ['want', '11111111-1111-1111-1111-111111111111', { from: 'iPad' }]);
 });
+
+test('Musik am Mobilgerät (Navidrome): Tagesmixe, Playlists, Mixe, Genres; Abspielen, Mischen, Radio', async () => {
+  const { b, log } = setup();
+  const src = b.d.music().source;
+  Object.assign(src, {
+    home: async () => ({ daily: [{ kind: 'playlist', id: 'nd-d1', title: 'Tagesmix 1', songCount: 25, cover: 'pl-d1' }], smart: [], playlists: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens', songCount: 3, cover: 'pl-p1' }], genres: [{ name: 'Hip Hop', songCount: 40 }] }),
+    playlist: async () => ({ tracks: [{ kind: 'track', id: 'nd-t1', title: 'Lied', cover: 'al-1' }, { kind: 'track', id: 'nd-t2', title: 'Zwei', cover: 'al-1' }] }),
+    genreTracks: async (g) => { log.push(['genre', g]); return [{ id: 'nd-g1' }, { id: 'nd-g2' }]; },
+    starredTracks: async () => [{ id: 'nd-s1' }],
+    randomAll: async () => [{ id: 'nd-r1' }],
+  });
+  const h = await b.musicHome(MUSIC);
+  assert.equal(h.source, 'nd'); assert.equal(h.radio, true);
+  assert.equal(h.daily[0].title, 'Tagesmix 1'); assert.equal(h.daily[0].sub, '25 Titel');
+  assert.equal(h.playlists[0].kind, 'playlist');
+  assert.deepEqual(h.genres[0], { type: 'mix', kind: 'genre', id: 'Hip Hop', title: 'Hip Hop', sub: '40 Titel', image: null });
+  assert.deepEqual(h.mixes.map((m) => m.kind), ['starred', 'all']);
+  await assert.rejects(b.musicHome(new Set(['send'])), /Nicht freigegeben/);
+  const d = await b.detail({ type: 'music', kind: 'playlist', id: 'nd-p1' }, MUSIC);
+  assert.deepEqual(d.tracks.map((t) => t.id), ['nd-t1', 'nd-t2']);
+  const who = { name: 'iPad', rights: MUSIC };
+  await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'play' }, who);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 0 }]);
+  await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'play', index: 1 }, who);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 1 }]);
+  await b.act({ type: 'mix', kind: 'radio', id: 'radio', action: 'play' }, who);
+  assert.deepEqual(log.at(-1), ['nd:radio', {}]);
+  await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'shuffle' }, who);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], shuffle: true }]);
+  await b.act({ type: 'mix', kind: 'genre', id: 'Hip Hop', action: 'play' }, who);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-g1', 'nd-g2'], shuffle: true }]);
+  await b.act({ type: 'music', kind: 'album', id: 'nd-al1', action: 'radio' }, who);
+  assert.deepEqual(log.at(-1), ['nd:radio', { kind: 'album', id: 'nd-al1' }]);
+  await assert.rejects(b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'radio' }, who), /Titel, Album oder Künstler/);
+  await b.playSource({ kind: 'radio' });
+  assert.deepEqual(log.at(-1), ['nd:radio', {}]);
+  await b.playSource({ kind: 'starred' });
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-s1'], shuffle: true }]);
+  await assert.rejects(b.playSource({ kind: 'mood', id: 'party' }), /gibt es hier nicht/);
+});
+
+test('Musik am Mobilgerät (Jellyfin): Stimmungen und Playlists, kein Radio', async () => {
+  const { b, log } = setup();
+  const PL = 'd'.repeat(32);
+  b.d.music = () => ({ source: {}, kind: 'jf' });
+  b.d.mixes = {
+    overview: async () => ({ moods: [{ id: 'party', name: 'Party', icon: '✦' }], genres: [{ name: 'Rock', count: 9 }], playlists: [{ Id: PL, Name: 'Liste', ChildCount: 2, ImageTags: { Primary: 'x' } }, { Id: '../x', Name: 'böse' }] }),
+    tracks: async (a) => { log.push(['mix', a]); return [{ Id: 'e'.repeat(32), Name: 'T', Artists: ['A'] }]; },
+  };
+  const h = await b.musicHome(ALL);
+  assert.equal(h.radio, false);
+  assert.deepEqual(h.playlists.map((p) => p.id), [PL]);
+  assert.equal(h.playlists[0].image, 'jf:' + PL);
+  assert.equal(h.mixes[0].kind, 'mood');
+  await b.act({ type: 'mix', kind: 'mood', id: 'party', action: 'play' }, { name: 'x', rights: ALL });
+  assert.deepEqual(log.at(-2), ['mix', { kind: 'mood', id: 'party' }]);
+  await assert.rejects(b.act({ type: 'music', kind: 'album', id: 'nd-al1', action: 'radio' }, { name: 'x', rights: ALL }), /Navidrome/);
+  await b.playSource({ kind: 'radio' });
+  assert.deepEqual(log.at(-1), ['music:random-all', undefined]);
+});

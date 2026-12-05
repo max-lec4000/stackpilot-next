@@ -810,7 +810,7 @@ async function screenshot(port, file) {
     assert.equal((await evaluate(9333, "cd.call('web:enable', false)")).running, false);
   });
   await evaluate(9333, "cd.call('web:open', 'all').then(() => cd.call('web:enable', false)).then(() => true)").catch(() => {});
-  await step('Stöbern: Suche (Mediathek, Musik), Details, Merkliste am TV, Am TV öffnen, Musik spielen, Album wünschen (Lidarr), Merken per Kurzbefehl, Rechte', async () => {
+  await step('Stöbern: Suche (Mediathek, Musik), Details, Merkliste am TV, Am TV öffnen, Musik spielen, Album wünschen (Lidarr), Merken per Kurzbefehl, Wecker, Film-Spuren, Jam-Gastgeber, Rechte', async () => {
     // Nachgebautes Lidarr (nur 127.0.0.1, nur in dieser Prüfung): Suche, Anlegen, Stand
     const MB = '9e1b2b7c-1111-4222-8333-444455556666';
     const lid = { calls: [], added: false };
@@ -908,6 +908,41 @@ async function screenshot(port, file) {
       assert.equal((await tm.json()).item.link.type, 'tmdb');
       await until(async () => (await state()).show.kind === 'link' && 'ok', 8000, 'TMDB-Link am TV');
       await fetch(base + '/api/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'back' }) });
+
+      // W2b: Musik-Startseite (Jellyfin), Wecker, Film-Zweitbildschirm, Jam-Gastgeber
+      const mh = await cmd('music-home');
+      assert.equal(mh.source, 'jf');
+      assert.ok(Array.isArray(mh.playlists) && Array.isArray(mh.mixes) && mh.radio === false, JSON.stringify(mh).slice(0, 300));
+      const wv = await cmd('alarm-save', { time: '03:17', days: [], source: { kind: 'all', name: 'Zufall' }, volume: 30, ramp: 5 });
+      assert.equal(wv.items.length, 1);
+      assert.equal(wv.items[0].label, 'einmal 03:17');
+      assert.equal(sudo('stat', '-c', '%a', path.join(cfgDir, 'wecker.json')).trim(), '600');
+      assert.equal((await state()).alarm?.label, 'einmal 03:17');
+      assert.equal((await cmd('alarm-on', { id: wv.items[0].id, on: false })).next, null);
+      assert.equal((await cmd('alarm-remove', wv.items[0].id)).items.length, 0);
+      assert.match((await call('alarm-save', { time: '25:00', days: [], source: { kind: 'all' }, volume: 30, ramp: 0 })).error || '', /Ungültig|Uhrzeit/);
+
+      await evaluate(9333, `cd.call('player:play', { ids: [${JSON.stringify(film.id)}], startTicks: 0 }).then(() => true)`);
+      await until(async () => { const n = (await state()).now; return n && !n.music && n.pos > 0 && 'ok'; }, 20000, 'Film läuft');
+      const fi = await cmd('film');
+      assert.ok(fi && fi.audio.length >= 1 && fi.subs[0].label === 'Aus', 'Spuren: ' + JSON.stringify(fi).slice(0, 300));
+      assert.ok(Array.isArray(fi.chapters));
+      const fs1 = await cmd('film-act', { sleep: true });
+      assert.ok(fs1.sleep, 'Schlaf-Timer an');
+      for (let i = 0; i < 10 && (await state()).now?.sleep; i++) await cmd('film-act', { sleep: true });
+      assert.equal((await state()).now?.sleep ?? null, null, 'Schlaf-Timer wieder aus');
+      assert.equal((await call('film-act', { audio: 1, sub: 2 })).status, 400, 'nur eine Aktion je Aufruf');
+      if (fi.trick) assert.match((await fetch(`${base}/trick?w=${fi.trick.width}&i=0`)).headers.get('content-type') || '', /^image\//);
+      await cmd('control', { cmd: 'stop', target: 'video' });
+      await until(async () => !(await state()).now && 'ok', 10000, 'Film aus');
+
+      const j1 = await cmd('jam-start', { fromPlayer: false });
+      assert.equal(j1.active, true);
+      assert.match(j1.url || '', /^https?:\/\//);
+      assert.ok(!j1.qr || /^data:image\//.test(j1.qr));
+      assert.equal((await state()).jam?.active, true);
+      assert.equal((await cmd('jam-stop')).active, false);
+      await until(async () => !(await state()).jam?.active && 'ok', 8000, 'Jam aus');
 
       // Stufe „Musik + Schicken“: nur Musik suchen/spielen, Filme und Merken gesperrt
       await evaluate(9333, "cd.call('web:open', 'music-send').then(() => true)");

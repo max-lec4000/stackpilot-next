@@ -133,7 +133,10 @@ direkt am Mobilgerät tippen, siehst „Läuft gerade“ mit Warteschlange, Lied
 Links und Text auf den Fernseher schicken** (auch per Kurzbefehl aus dem Teilen-Menü; nach 30 Tagen weg).
 Unter **Stöbern** suchst du Filme, Serien und Musik, setzt am Fernseher fort, merkst Filme „📌 Später am TV“ (Zeile
 auf der Kino-Startseite), stellst Musik als Nächstes oder in die Warteschlange, fragst Fehlendes über Seerr an und
-wünschst Alben über Lidarr.
+wünschst Alben über Lidarr. Im Bereich Musik findest du Radio, Mixe und Playlists, steuerst einen **Musik-Jam**
+als Gastgeber und stellst einen **Musik-Wecker** (Uhrzeit, Wochentage, langsam lauter; geht auch ohne Bild). Bei
+Filmen wird das Mobilgerät zum **Zweitbildschirm**: Zeitleiste mit Vorschaubildern und Kapiteln, Ton und
+Untertitel, Intro überspringen, nächste Folge, Schlaf-Timer.
 Was ohne Koppeln erlaubt ist, stellst du am TV ein (Standard: alles). Erreichbar ist das nur im Heimnetz und
 Tailnet (Port 8766). Abgespielt wird immer am Fernseher. Details: `docs/weboberflaeche.md`.
 
@@ -199,6 +202,7 @@ src/jam/              Gastseite des Musik-Jams (Mobilgerät)
 src/main/web-*.js     Weboberfläche: Dienst, Koppeln, Verbindung zum Hauptprozess, „Geschickt“, PDF-Seiten, Stöbern
 src/main/watchlist.js Merkliste „Später am TV“ (Jellyfin-Einträge)
 src/main/lidarr.js    Musikwünsche über Lidarr
+src/main/alarms.js    Musik-Wecker (Weboberfläche)
 src/web/              Weboberfläche für Mobilgeräte
 src/renderer/         Oberfläche (HTML/CSS/JS, räumliche Navigation)
 deploy/               Installation auf dem Server

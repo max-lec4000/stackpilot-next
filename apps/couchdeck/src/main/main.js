@@ -24,6 +24,7 @@ const { WebHost } = require('./web-host');
 const { Pointer } = require('./pointer');
 const { Inbox } = require('./web-inbox');
 const { Browse } = require('./web-browse');
+const { Alarms } = require('./alarms');
 const { Watchlist } = require('./watchlist');
 const { Lidarr } = require('./lidarr');
 const webPdf = require('./web-pdf');
@@ -50,7 +51,7 @@ const windowed = process.argv.includes('--windowed');
 const headless = process.argv.includes('--headless-jam');
 // Weboberfläche (Mobilgeräte): wird weiter unten angelegt; send() meldet ihr Änderungen
 let webHost = null;
-const WEB_CHANNELS = new Set(['player-state', 'player-queue', 'volume', 'refresh']);
+const WEB_CHANNELS = new Set(['player-state', 'player-queue', 'volume', 'refresh', 'jam', 'sleep']);
 // Wayland-Backend wird im Startskript per --ozone-platform=wayland gesetzt
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -1044,8 +1045,97 @@ const pointer = new Pointer({
   send: (ch, p) => send(ch, p),
   usable: () => !headless && !(player.active && !audioOnly() && !pip.active),
 });
+// ---------- Film-Zweitbildschirm (Weboberfläche W2b) ----------
+
+/** Laufendes Jellyfin-Video (kein Musiktitel, kein YouTube) oder null. */
+function filmCurrent() {
+  const c = player.current;
+  return c && !c.yt && !c.nd && c.item?.Type !== 'Audio' && c.info?.source ? c : null;
+}
+
+/** Kurzangaben für den Zustand: Intro/Abspann überspringbar, nächste Folge, Schlaf-Timer. */
+function filmBrief() {
+  if (!player.active) return {};
+  const seg = player.activeSegment();
+  return { skip: seg ? seg.Type : null, nextEp: player.hasNextCandidate(), sleep: sleep.step > 0 && !sleep.music ? sleepLabel() : null };
+}
+
+/** Trickplay-Angaben (Vorschaubilder) einmal je Video laden; Breite um 320 px. */
+async function filmTrick(c) {
+  if (c.trick !== undefined) return c.trick;
+  c.trick = null;
+  const it = await jf.get(`/Items/${c.item.Id}`, { userId: jf.userId, fields: 'Trickplay' }).catch(() => null);
+  const per = it?.Trickplay?.[c.info.source.Id] || Object.values(it?.Trickplay || {})[0];
+  if (!per) return null;
+  const widths = Object.keys(per).map(Number).filter((w) => w > 0).sort((a, b) => Math.abs(a - 320) - Math.abs(b - 320));
+  const t = per[widths[0]];
+  if (!t?.ThumbnailCount || !t.TileWidth || !t.TileHeight || !t.Interval) return null;
+  c.trick = { width: widths[0], w: t.Width, h: t.Height, cols: t.TileWidth, rows: t.TileHeight, count: t.ThumbnailCount, interval: t.Interval / 1000 };
+  return c.trick;
+}
+
+async function filmInfo() {
+  const c = filmCurrent();
+  if (!c) return player.active && player.current?.yt ? { youtube: true, ...filmBrief(), chapters: [], audio: [], subs: [], trick: null } : null;
+  const streams = c.info.source.MediaStreams || [];
+  const name = (x) => String(x.DisplayTitle || x.Title || x.Language || `Spur ${x.Index}`).slice(0, 80);
+  return {
+    ...filmBrief(),
+    chapters: (c.item.Chapters || []).slice(0, 200).map((ch, i) => ({ name: String(ch.Name || `Kapitel ${i + 1}`).slice(0, 80), start: Math.round((ch.StartPositionTicks || 0) / TICKS) })),
+    audio: streams.filter((x) => x.Type === 'Audio' && c.audioMap.has(x.Index)).map((x) => ({ index: x.Index, label: name(x), on: x.Index === c.audioIndex })),
+    subs: [{ index: -1, label: 'Aus', on: !(c.subtitleIndex >= 0) },
+      ...streams.filter((x) => x.Type === 'Subtitle' && c.subMap.has(x.Index)).map((x) => ({ index: x.Index, label: name(x) + (x.IsForced ? ' (erzwungen)' : ''), on: x.Index === c.subtitleIndex }))],
+    trick: await filmTrick(c).catch(() => null),
+  };
+}
+
+async function filmAct(a) {
+  if (a.sleep) { cycleSleep(); return filmInfo(); }
+  if (!player.active) throw new Error('Gerade läuft kein Video.');
+  if (a.skip) { if (!player.skipSegment()) throw new Error('Gerade gibt es nichts zu überspringen.'); return null; }
+  if (a.next) { if (!player.hasNextCandidate()) throw new Error('Keine weitere Folge.'); await player.next(); return null; }
+  const c = filmCurrent();
+  if (!c) throw new Error('Spuren gibt es nur bei Filmen und Serien aus Jellyfin.');
+  if (a.audio != null) {
+    if (!c.audioMap.has(a.audio)) throw new Error('Diese Tonspur gibt es nicht.');
+    await player.setAudioStream(a.audio);
+  } else if (a.sub != null) {
+    if (a.sub >= 0 && !c.subMap.has(a.sub)) throw new Error('Diese Untertitel gibt es nicht.');
+    await player.setSubtitleStream(a.sub);
+  }
+  return filmInfo();
+}
+
+async function trickTile(width, index) {
+  const c = filmCurrent();
+  const t = c?.trick;
+  if (!t || width !== t.width || index >= Math.ceil(t.count / (t.cols * t.rows))) return null;
+  const res = await jf.request('GET', `/Videos/${c.item.Id}/Trickplay/${t.width}/${index}.jpg`, { query: { mediaSourceId: c.info.source.Id }, raw: true });
+  const type = res.headers.get('content-type') || 'image/jpeg';
+  if (!/^image\/(jpeg|png|webp)$/.test(type.split(';')[0])) return null;
+  return { type: type.split(';')[0], data: Buffer.from(await res.arrayBuffer()) };
+}
+
+// ---------- Musik-Wecker (Weboberfläche W2b) ----------
+
+const alarms = new Alarms({
+  file: path.join(config.DIR, 'wecker.json'),
+  start: (src) => browse.playSource(src),
+  canStart: () => {
+    if (jam.active || jam.opening) return 'Ein Musik-Jam läuft';
+    if (player.active && !audioOnly()) return 'Am Fernseher läuft ein Video';
+    return null;
+  },
+  getVolume: async () => (await system.getVolume()).volume,
+  setVolume: (v) => handlers['sys:setVolume'](v),
+  notify: (text) => toast(text),
+  log: (...a) => log(...a),
+});
+alarms.startTimer();
+
 webHost = new WebHost({
   playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, headless,
+  filmBrief, film: filmInfo, filmAct, trickTile, alarms, jam,
   jfItem: (id) => jf.item(id),
   coverNd: (id, size) => (profiles.enabled ? ndMusic.cover(id, size) : null),
   coverJf: (id, size) => music.cover(id, size),
@@ -1067,7 +1157,7 @@ webHost = new WebHost({
   },
 });
 const browse = new Browse({
-  jf, yt, seerr, lidarr, watchlist, handlers,
+  jf, yt, seerr, lidarr, watchlist, handlers, mixes,
   music: () => (profiles.enabled ? { source: ndMusic, kind: 'nd' } : { source: music, kind: 'jf' }),
   screen: () => !headless && !!win && !win.isDestroyed(),
   openOnTv: (payload) => { send('web-open', payload); return null; },

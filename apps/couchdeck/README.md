@@ -179,6 +179,13 @@ Mini-Player – mit ↓ am unteren Rand erreichbar.
 
 Tastatur: Pfeile, Enter, Esc/Backspace, F1 = Menü.
 
+**Nächste Folge:** Der Countdown (Einstellung „Countdown bis zur nächsten Folge“) beginnt mit dem Abspann – bekannt aus
+Jellyfins Segmenten oder aus Kapiteln wie „Credits“/„End Credits“/„Outro“. Kommt danach noch eine Szene (Kapitel
+„Post-credits scene“ o. Ä. oder Inhalt nach dem Abspann), erscheint ein Hinweis, „Abspann überspringen“ springt zur
+Szene und der Countdown kommt erst ganz am Ende; ohne Angaben zum Abspann ebenso erst am Ende. **Abbrechen** blendet
+den Countdown aus – die Folge läuft zu Ende, danach startet die nächste trotzdem. Anhalten nach der Folge: Schlaf-Timer
+„Ende der Folge“.
+
 ## Bildschirm-Automatik
 
 Couchdeck läuft nur, solange ein Bildschirm angeschlossen und eingeschaltet ist

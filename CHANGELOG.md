@@ -2,6 +2,16 @@
 
 ## 0.5.0 – November 2026
 
+### Nächste Folge: Szenen nach dem Abspann, Abbrechen spielt danach weiter (Couchdeck 0.22.2)
+
+- Abspann und Szene nach dem Abspann kommen jetzt auch aus den **Kapiteln** („Credits“, „End Credits“, „Outro“,
+  „Post-credits scene“ …), wenn Jellyfin keine Segmente kennt. Mit Szene nach dem Abspann: Hinweis, „Abspann
+  überspringen“ springt zur Szene, der Countdown zur nächsten Folge kommt erst ganz am Ende.
+- Ohne Angaben zum Abspann beginnt der Countdown erst so spät, dass er mit dem Ende der Folge abläuft (bisher
+  25 s vor Schluss – das schnitt kurze Abspänne mit Szene danach ab, z. B. Smiling Friends).
+- **Abbrechen** im Countdown blendet nur den Countdown aus: Die Folge läuft zu Ende, danach startet die nächste
+  (bisher schloss sich der Player). Anhalten nach der Folge weiter über den Schlaf-Timer „Ende der Folge“.
+
 ### Kino: Suche nur Filme & Serien, ohne Musik- und Playlist-Reiter (Couchdeck 0.22.1)
 
 - Die Suche im Kino zeigt standardmäßig nur Filme, Serien, Folgen und Sammlungen; Alben stehen im eigenen

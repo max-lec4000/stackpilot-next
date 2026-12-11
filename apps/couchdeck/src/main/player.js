@@ -128,6 +128,29 @@ class Mpv extends EventEmitter {
 }
 
 const SKIPPABLE = ['Intro', 'Outro', 'Recap', 'Preview', 'Sponsor', 'SelfPromo', 'Interaction'];
+
+// Abspann und Szene nach dem Abspann aus Kapitelnamen – für Folgen, zu denen Jellyfin keine Segmente kennt.
+const CREDITS_CHAPTER = /^(end ?credits|closing credits|credits|outro|ending|abspann|nachspann)$|\((end )?credits\)$/i;
+const POST_CHAPTER = /(post|mid|after)[- ]?credits?|stinger|nach dem abspann/i;
+
+/** { outro: Segment (Type Outro) oder null, postAt: Sekunde der Szene nach dem Abspann oder null } */
+function endingFromChapters(chapters, runTicks) {
+  const run = Number(runTicks) || 0;
+  const ch = (chapters || []).filter((c) => Number.isFinite(c?.StartPositionTicks))
+    .sort((a, b) => a.StartPositionTicks - b.StartPositionTicks);
+  let outro = null; let postAt = null;
+  if (!run) return { outro, postAt };
+  ch.forEach((c, i) => {
+    const name = String(c.Name || '').trim();
+    const end = Math.min(ch[i + 1]?.StartPositionTicks ?? run, run);
+    if (!outro && c.StartPositionTicks > run * 0.5 && end > c.StartPositionTicks && CREDITS_CHAPTER.test(name)) {
+      outro = { Id: 'kapitel-abspann', Type: 'Outro', StartTicks: c.StartPositionTicks, EndTicks: end };
+    } else if (outro && postAt == null && POST_CHAPTER.test(name)) {
+      postAt = c.StartPositionTicks / 10_000_000;
+    }
+  });
+  return { outro, postAt };
+}
 const SEGMENT_LABELS = {
   Intro: 'Intro', Outro: 'Abspann', Recap: 'Rückblick', Preview: 'Vorschau',
   Sponsor: 'Werbung', SelfPromo: 'Eigenwerbung', Interaction: 'Abo-Aufruf',
@@ -505,11 +528,13 @@ class Player extends EventEmitter {
     embeddedSubs.forEach((s, i) => subMap.set(s.Index, i + 1));
     info.externalSubs.forEach((s, i) => subMap.set(s.index, embeddedSubs.length + i + 1));
 
-    const segments = (await this.jf.mediaSegments(id)).Items || [];
+    let segments = (await this.jf.mediaSegments(id)).Items || [];
     if (gen !== this.loadGen) return;
+    const ending = endingFromChapters(item.Chapters, item.RunTimeTicks);
+    if (ending.outro && !segments.some((x) => x.Type === 'Outro')) segments = [...segments, ending.outro];
 
     this.current = {
-      item, info, audioMap, subMap, segments,
+      item, info, audioMap, subMap, segments, postCreditsAt: ending.postAt,
       audioIndex: opts.audioIndex ?? info.source.DefaultAudioStreamIndex,
       subtitleIndex: opts.subtitleIndex ?? info.source.DefaultSubtitleStreamIndex ?? -1,
       started: false, skippedSegments: new Set(), endReason: null,
@@ -884,7 +909,7 @@ class Player extends EventEmitter {
     if (!seg) return false;
     this.current.skippedSegments.add(seg.Id || seg.StartTicks);
     this.osc('skip', 'clear');
-    if (seg.Type === 'Outro' && config.get().player.autoplayNext && this.hasNextCandidate()) {
+    if (seg.Type === 'Outro' && config.get().player.autoplayNext && this.hasNextCandidate() && this.endingOf(this.current).post == null) {
       this.next();
     } else {
       this.seekAbsolute(seg.EndTicks / TICKS);
@@ -977,7 +1002,7 @@ class Player extends EventEmitter {
     const seg = this.activeSegment();
     const key = seg && (seg.Id || seg.StartTicks);
     // Beim Abspann übernimmt der Countdown zur nächsten Folge
-    const upNextHandles = seg?.Type === 'Outro' && this.upNextEnabled();
+    const upNextHandles = seg?.Type === 'Outro' && this.upNextEnabled() && this.endingOf(this.current).post == null;
     if (seg && !upNextHandles && !this.current.skippedSegments.has(key)) {
       const ytAuto = this.current.yt && this.yt?.settings.sponsorAuto && ['Sponsor', 'SelfPromo', 'Interaction'].includes(seg.Type);
       if ((config.get().player.autoSkipIntro && seg.Type === 'Intro') || ytAuto) {
@@ -998,10 +1023,25 @@ class Player extends EventEmitter {
 
   upNextEnabled() {
     const c = this.current;
-    return !!c && c.item.Type !== 'Audio' && config.get().player.autoplayNext && !c.upNextCancelled && !c.stopAfter && this.hasNextCandidate();
+    return !!c && c.item.Type !== 'Audio' && config.get().player.autoplayNext && !c.upNextDismissed && !c.stopAfter && this.hasNextCandidate();
   }
 
-  /** Startet kurz vor Schluss (Abspann-Segment bzw. 25 s vor Ende) einen Countdown. */
+  /**
+   * Wie endet die Folge? outro = Abspann (Jellyfin-Segment oder Kapitel), post = Sekunde einer Szene nach dem
+   * Abspann (Kapitel „Post-credits scene“ o. Ä., oder ≥ 5 s Inhalt nach dem Abspann-Segment), sonst null.
+   */
+  endingOf(c, dur = this.state.duration || 0) {
+    if (!c) return { outro: null, post: null };
+    const outro = c.segments.find((x) => x.Type === 'Outro' && x.StartTicks / TICKS > dur * 0.5) || null;
+    let post = c.postCreditsAt ?? null;
+    if (post == null && outro && dur && dur - outro.EndTicks / TICKS >= 5) post = outro.EndTicks / TICKS;
+    return { outro, post };
+  }
+
+  /**
+   * Countdown zur nächsten Folge: ab dem Abspann (Segment oder Kapitel); kommt nach dem Abspann noch eine Szene
+   * oder ist kein Abspann bekannt, erst ganz am Ende – so wird nichts abgeschnitten.
+   */
   checkUpNext() {
     const c = this.current;
     const dur = this.state.duration;
@@ -1009,8 +1049,13 @@ class Player extends EventEmitter {
       if (c?.upNext) { c.upNext = null; this.osc('upnext', 'clear'); }
       return;
     }
-    const outro = c.segments.find((x) => x.Type === 'Outro' && x.StartTicks / 10_000_000 > dur * 0.5);
-    const startAt = outro ? outro.StartTicks / 10_000_000 : dur - 25;
+    const { outro, post } = this.endingOf(c, dur);
+    if (post != null && outro && !c.postHinted && this.state.pos >= outro.StartTicks / TICKS && this.state.pos < post) {
+      c.postHinted = true;
+      this.osd('Nach dem Abspann kommt noch eine Szene');
+    }
+    const atEnd = dur - config.get().player.upNextSeconds - 1;
+    const startAt = outro && post == null ? outro.StartTicks / TICKS : atEnd;
     if (this.state.pos < startAt) {
       if (c.upNext) { c.upNext = null; this.osc('upnext', 'clear'); } // zurückgespult
       return;
@@ -1037,12 +1082,13 @@ class Player extends EventEmitter {
 
   get upNextActive() { return !!this.current?.upNext; }
 
+  /** Countdown weg, die Folge läuft zu Ende; danach startet die nächste trotzdem (Wunsch Max). */
   cancelUpNext() {
     if (!this.current) return;
-    this.current.upNextCancelled = true;
+    this.current.upNextDismissed = true;
     this.current.upNext = null;
     this.osc('upnext', 'clear');
-    this.osd('Automatisches Weiterspielen abgebrochen');
+    this.osd(this.hasNextCandidate() ? 'Folge läuft zu Ende – danach geht es weiter' : 'Countdown abgebrochen');
   }
 
   async onEof() {
@@ -1055,14 +1101,14 @@ class Player extends EventEmitter {
     if (this.current !== cur) return;
     clearInterval(this.progressTimer);
     const music = cur.item.Type === 'Audio';
-    if (music && !this.queueOwner?.() && !cur.upNextCancelled && !cur.stopAfter) {
+    if (music && !this.queueOwner?.() && !cur.stopAfter) {
       const i = await this.musicNextIndex(false);
       if (i >= 0) {
         this.current = null;
         this.goTo(i);
         try { await this.playCurrent({ startTicks: 0 }); return; } catch (err) { this.emit('error', err.message); }
       }
-    } else if ((music || config.get().player.autoplayNext) && !cur.upNextCancelled && !cur.stopAfter) {
+    } else if ((music || config.get().player.autoplayNext) && !cur.stopAfter) {
       let nextId = this.queue[this.index + 1];
       if (!nextId && !music) {
         const nxt = await this.jf.nextEpisode(cur.item).catch(() => null);
@@ -1177,4 +1223,4 @@ class Player extends EventEmitter {
   }
 }
 
-module.exports = { Player, shuffleList };
+module.exports = { Player, shuffleList, endingFromChapters };

@@ -15,6 +15,8 @@ wie Steam Big Picture unter SteamOS, ohne Desktop-Umgebung.
 Oben in der Mitte: **🎬 Kino** (blau) · **▶ YouTube** (rot) · **♪ Musik** (grün). Am oberen
 Rand noch einmal ↑ drücken → die Leiste wird größer, ←/→ wechselt den Bereich, ↓ zurück.
 Schneller: **LB / RB** (Schultertasten) wechseln den Bereich von überall (Tastatur: Bild↑ / Bild↓).
+Im Kino gibt es nur Reiter für Filme, Serien und Sammlungen – Musik und Playlists laufen über den Bereich Musik.
+Die **🔍 Suche** im Kino zeigt zuerst nur Filme und Serien; Alben findest du dort im Reiter **♪ Musik**.
 
 ## YouTube
 

@@ -77,7 +77,7 @@ async function startNavidrome() {
   docker('run', '--rm', '--user', uid, '--entrypoint', '/bin/sh', '-v', `${path.join(dir, 'music')}:/m`, ff, '-c', gen);
   fs.writeFileSync(path.join(dir, 'music', 'Playlists', 'Test-Export.m3u'), '#EXTM3U\n../ND Band 1/ND Album 1/01.mp3\n../ND Band 2/ND Album 2/02.mp3\n');
   try { docker('rm', '-f', ND); } catch { /* keiner da */ }
-  docker('run', '-d', '--name', ND, '-p', `127.0.0.1:${ND_PORT}:4533`, '-v', `${path.join(dir, 'music')}:/music:ro`, '-v', `${path.join(dir, 'data')}:/data`,
+  docker('run', '-d', '--name', ND, '--dns', '127.0.0.1', '-p', `127.0.0.1:${ND_PORT}:4533`, '-v', `${path.join(dir, 'music')}:/music:ro`, '-v', `${path.join(dir, 'data')}:/data`,
     '--user', uid, '-e', 'ND_SCANSCHEDULE=0', '-e', 'ND_LOGLEVEL=warn', ND_IMAGE);
   await until(async () => (await fetch(`${ND_BASE}/ping`)).ok, 60000, 'Navidrome');
   const r = await fetch(`${ND_BASE}/auth/createAdmin`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'max', password: 'geheim123' }) });
@@ -846,6 +846,21 @@ async function screenshot(port, file) {
       await evaluate(9333, `(async () => { for (const target of ['video', 'music']) await cd.call('player:control', { cmd: 'stop', target }).catch(() => {});
         noteActivity(); closeOverlay(); if (S.section !== 'kino') switchSection('kino'); replaceRoot(homeScreen()); return true; })()`);
       await until(() => evaluate(9333, '!S.player?.active && "ok"'), 8000, 'nichts läuft');
+      // Kino: keine Reiter für Musik/Playlists; Suche standardmäßig nur Filme & Serien, Musik als eigener Reiter
+      await until(() => evaluate(9333, "document.querySelector('.navrow .chip') && 'ok'"), 15000, 'Kino-Startseite');
+      const chips = await evaluate(9333, "[...document.querySelectorAll('.navrow .chip')].map((c) => c.textContent)");
+      assert.ok(chips.some((c) => /Suche/.test(c)) && !chips.some((c) => /Musik|Playlists/.test(c)), 'Kino-Reiter: ' + chips.join(' | '));
+      const ks = await evaluate(9333, `(async () => {
+        const v = await cd.call('jf:search', { term: 'Tiefer Bass', scope: 'video' });
+        const m = await cd.call('jf:search', { term: 'Tiefer Bass', scope: 'music' });
+        const f = await cd.call('jf:search', { term: 'Couchdeck Testfilm' });
+        push(searchScreen());
+        const tabs = [...document.querySelectorAll('.search-scope .tab')].map((b) => [b.dataset.scope, b.classList.contains('active')]);
+        pop();
+        return { v: v.Items.map((x) => x.Type), m: m.Items.map((x) => x.Type), f: f.Items.map((x) => x.Type), tabs };
+      })()`);
+      assert.ok(!ks.v.includes('MusicAlbum') && ks.m.includes('MusicAlbum') && ks.f.includes('Movie'), 'Kino-Suche: ' + JSON.stringify(ks));
+      assert.deepEqual(ks.tabs, [['video', true], ['music', false]]);
       const UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
       const call = async (name, arg) => {
         const r = await fetch(base + '/api/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(arg === undefined ? { name } : { name, arg }) });

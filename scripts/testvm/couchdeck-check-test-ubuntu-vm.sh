@@ -38,7 +38,9 @@ unit=$(node --test apps/couchdeck/src/main/*.test.js 2>&1) || { echo "$unit" | t
 echo "$unit" | grep -E '^(#|ℹ) (tests|pass|fail) ' | tr '\n' ' ' || true; echo
 
 echo "== Abbild $IMAGE bauen (Protokoll: $BUILDLOG)"
-sudo -n docker build --progress=plain -f apps/couchdeck/deploy/truenas/Dockerfile -t "$IMAGE" . >"$BUILDLOG" 2>&1 \
+# Bauen im Host-Netz: Das Heimnetz verteilt Hexmax (Pi-hole) als DNS, das die VM über macvtap nicht erreicht;
+# der Resolver der VM fällt auf IPv6-DNS zurück, das Docker-Bridge-Netz nicht.
+sudo -n docker build --network host --progress=plain -f apps/couchdeck/deploy/truenas/Dockerfile -t "$IMAGE" . >"$BUILDLOG" 2>&1 \
   || { tail -30 "$BUILDLOG"; exit 1; }
 sudo -n docker image inspect "$ND_IMAGE" >/dev/null 2>&1 || sudo -n docker pull -q "$ND_IMAGE"
 

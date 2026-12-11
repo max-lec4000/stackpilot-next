@@ -279,10 +279,11 @@ class Jellyfin extends EventEmitter {
     return res?.Items?.[1] || null;
   }
 
-  search(term) {
+  /** Suche in der Mediathek; scope 'video' (Filme, Serien, Folgen, Sammlungen) oder 'music' (Alben). */
+  search(term, scope = 'video') {
     return this.items({
       searchTerm: term, recursive: true, limit: 60,
-      includeItemTypes: 'Movie,Series,Episode,BoxSet,MusicAlbum',
+      includeItemTypes: scope === 'music' ? 'MusicAlbum' : 'Movie,Series,Episode,BoxSet',
     });
   }
 

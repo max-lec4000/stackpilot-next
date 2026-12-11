@@ -486,6 +486,7 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
 .key.span2 { grid-column: span 2; } .key.span3 { grid-column: span 3; }
 .search-results { flex: 1; min-width: 0; }
 .search-results .grid { padding-left: 0; }
+.search-results .tabs { padding: 0 0 1rem; }
 
 /* =========================================================
    Overlays: Menü, Fenster, Info, Meldungen

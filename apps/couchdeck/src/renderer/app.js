@@ -478,6 +478,9 @@ function keyboard(onChange, getValue, { secretField = false, extraKeys = [], onS
 
 // ---------- Home ----------
 
+// Musik und Playlists haben im Kino keinen Reiter – dafür ist der Bereich Musik da.
+const KINO_HIDDEN_VIEWS = new Set(['music', 'playlists']);
+
 function homeScreen() {
   const node = h('div', { class: 'screen' });
   const content = h('div', {}, h('div', { class: 'spinner' }));
@@ -500,7 +503,7 @@ function homeScreen() {
     const nav = h('div', { class: 'navrow' },
       h('button', { class: 'chip focusable', oncdselect: () => push(searchScreen()) }, h('span', { class: 'ci' }, '🔍'), 'Suche'),
       h('button', { class: 'chip focusable', oncdselect: () => push(seerrScreen()) }, h('span', { class: 'ci' }, '＋'), 'Anfragen'),
-      data.views.filter((v) => v.CollectionType !== 'music').map((v) => h('button', { class: 'chip focusable', oncdselect: () => push(libraryScreen(v)) },
+      data.views.filter((v) => !KINO_HIDDEN_VIEWS.has(v.CollectionType)).map((v) => h('button', { class: 'chip focusable', oncdselect: () => push(libraryScreen(v)) },
         h('span', { class: 'ci' }, VIEW_ICON[v.CollectionType] || '▤'), v.Name)),
       h('button', { class: 'chip focusable', oncdselect: openMenu }, h('span', { class: 'ci' }, '☰'), 'Menü'));
     // Spotlight: Weiterschauen zuerst, dann Neuheiten – nur Titel mit Hintergrundbild
@@ -967,21 +970,32 @@ function detailScreen(stub, { seasonId } = {}) {
 function searchScreen() {
   const node = h('div', { class: 'screen' });
   const results = h('div', { class: 'grid' });
-  let t = null; let seq = 0;
+  let t = null; let seq = 0; let scope = 'video'; let term = '';
+  async function run() {
+    const my = ++seq;
+    if (term.length < 2) { results.textContent = ''; return; }
+    const res = await call('jf:search', { term, scope });
+    if (my !== seq) return;
+    results.textContent = '';
+    for (const it of res.Items) results.append(cardFor(it));
+    if (!res.Items.length) results.append(h('div', { class: 'empty' }, scope === 'music' ? 'Keine Musik gefunden.' : 'Keine Filme oder Serien gefunden.'));
+  }
   const kb = keyboard((v) => {
     clearTimeout(t);
-    t = setTimeout(async () => {
-      const my = ++seq;
-      if (v.trim().length < 2) { results.textContent = ''; return; }
-      const res = await call('jf:search', v.trim());
-      if (my !== seq) return;
-      results.textContent = '';
-      for (const it of res.Items) results.append(cardFor(it));
-      if (!res.Items.length) results.append(h('div', { class: 'empty' }, 'Nichts gefunden.'));
-    }, 350);
+    term = v.trim();
+    t = setTimeout(run, 350);
   });
+  // Standard: nur Filme und Serien; Musik auf Wunsch als eigener Reiter
+  const SCOPES = [['video', '🎞 Filme & Serien'], ['music', '♪ Musik']];
+  const tabs = h('div', { class: 'tabs search-scope' }, SCOPES.map(([key, name]) =>
+    h('button', { class: `tab focusable${key === scope ? ' active' : ''}`, data: { scope: key }, oncdselect: (e) => {
+      if (scope === key) return;
+      scope = key;
+      for (const b of tabs.children) b.classList.toggle('active', b === e.currentTarget);
+      clearTimeout(t); run();
+    } }, name)));
   node.append(h('div', { class: 'scroll' }, h('h1', { class: 'screen-title' }, 'Suche'),
-    h('div', { class: 'search-layout' }, kb.node, h('div', { class: 'search-results' }, results))));
+    h('div', { class: 'search-layout' }, kb.node, h('div', { class: 'search-results' }, tabs, results))));
   return {
     node, keyboard: kb,
     onAction(a) {

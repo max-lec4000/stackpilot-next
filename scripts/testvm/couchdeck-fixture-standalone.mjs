@@ -84,7 +84,8 @@ if (mode === 'setup') {
   for (const d of ['jellyfin/config', 'jellyfin/cache', 'media']) fs.mkdirSync(path.join(runDir, d), { recursive: true });
   makeMedia();
   try { docker('rm', '-f', CONTAINER); } catch { /* keiner da */ }
-  docker('run', '-d', '--name', CONTAINER, '--user', uid, '-p', `127.0.0.1:${PORT}:8096`,
+  // Kein Internet nötig: DNS sofort ablehnen statt auf das (für die VM unerreichbare) Heimnetz-DNS zu warten.
+  docker('run', '-d', '--name', CONTAINER, '--user', uid, '--dns', '127.0.0.1', '-p', `127.0.0.1:${PORT}:8096`,
     '-v', `${path.join(runDir, 'jellyfin/config')}:/config`, '-v', `${path.join(runDir, 'jellyfin/cache')}:/cache`,
     '-v', `${media}:/media:ro`, '-e', 'JELLYFIN_PublishedServerUrl=' + BASE, IMAGE);
   const info = await until(async () => { const i = await jf('/System/Info/Public'); return i?.Version && i; }, 180000, 'Jellyfin');

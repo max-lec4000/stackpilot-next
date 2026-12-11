@@ -2,6 +2,12 @@
 
 ## 0.5.0 – November 2026
 
+### Kino: Suche nur Filme & Serien, ohne Musik- und Playlist-Reiter (Couchdeck 0.22.1)
+
+- Die Suche im Kino zeigt standardmäßig nur Filme, Serien, Folgen und Sammlungen; Alben stehen im eigenen
+  Reiter „♪ Musik“ (Wunsch Max).
+- Die Kino-Startseite hat keinen Reiter „Playlists“ mehr (wie schon bei Musik) – dafür ist der Bereich Musik da.
+
 ### Weboberfläche: Film-Zweitbildschirm, Musik-Wecker, Jam-Gastgeber, Playlists/Mixe/Radio (Couchdeck 0.22.0, Stufe W2b)
 
 - **Film-Zweitbildschirm:** Zeitleiste mit Vorschaubildern (Jellyfin-Trickplay) beim Ziehen und Kapitelmarken;

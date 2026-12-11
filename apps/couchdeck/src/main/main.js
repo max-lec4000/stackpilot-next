@@ -642,7 +642,7 @@ const handlers = {
   'jf:person': (id) => jf.personItems(id),
   'jf:seasons': (id) => jf.seasons(id),
   'jf:episodes': ({ seriesId, seasonId }) => jf.episodes(seriesId, seasonId),
-  'jf:search': (term) => jf.search(term),
+  'jf:search': (a) => (typeof a === 'string' ? jf.search(a) : jf.search(a?.term, a?.scope === 'music' ? 'music' : 'video')),
   'jf:setPlayed': ({ id, played }) => jf.setPlayed(id, played),
   'jf:setFavorite': ({ id, fav }) => jf.setFavorite(id, fav),
   'jf:delete': async (id) => { const r = await jf.deleteItem(id); log('Gelöscht:', r.name, id); return r; },

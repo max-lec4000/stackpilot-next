@@ -37,6 +37,8 @@ const { isNd } = require('./navidrome');
 const musicMixer = require('./music-mixer');
 const rueckblick = require('./rueckblick');
 const { lrclib } = require('./lyrics');
+const { SeriesPrefs } = require('./series-prefs');
+const { UpdateCheck } = require('./update-check');
 
 // Navidrome-Cover in der Oberfläche: cdcover://nd/<Cover-ID>?s=300 (Zugangsdaten bleiben im Hauptprozess)
 // Geschicktes (Weboberfläche): cdsent://f/<id> Bild, cdsent://t/<id> Vorschau, cdsent://p/<id>/<seite>?w=<breite> PDF-Seite
@@ -68,6 +70,8 @@ const discovery = new Discovery({
 // Zwei Player, nur einer hörbar: `player` für Bild (Filme, Serien, YouTube, Cast), `musicPlayer` für Musik.
 // Startet einer, pausiert der andere und bleibt geladen (playback.js).
 const player = new Player(jf, yt);
+// Ton/Untertitel und Intro/Countdown je Serie (serien.json, nur für Couchdeck lesbar)
+player.seriesPrefs = new SeriesPrefs({ file: path.join(config.DIR, 'serien.json'), log: (...a) => log(...a) });
 const musicPlayer = new Player(jf, null, { role: 'music' });
 const playback = new Playback({ video: player, music: musicPlayer, jf, settings: () => config.get().music, log: (...a) => log(...a) });
 const bothPlayers = [player, musicPlayer];
@@ -338,6 +342,15 @@ player.on('mpv-key', (k, args = []) => {
   else if (k === 'sleep-cycle') cycleSleep();
   else if (k === 'upnext-now') player.next();
   else if (k === 'upnext-cancel') player.cancelUpNext();
+  else if (k === 'series-intro') {
+    const p = player.setSeriesOption('intro', player.introAuto() ? 'ask' : 'auto');
+    if (p) player.osd(p.intro === 'auto' ? 'Intro wird bei dieser Serie übersprungen' : 'Intro: Knopf zum Überspringen');
+  } else if (k === 'series-upnext') {
+    const p = player.setSeriesOption('upNext', player.current?.prefs?.upNext === 'end' ? null : 'end');
+    if (p) player.osd(p.upNext === 'end' ? 'Nächste Folge erst ganz am Ende' : 'Nächste Folge ab dem Abspann');
+  } else if (k === 'series-reset-tracks') {
+    if (player.setSeriesOption('reset-tracks')) player.osd('Sprachwahl für die Serie vergessen – ab der nächsten Folge wieder nach Regel');
+  }
   else if (k === 'volume-step') volumeStep(Number(args[0]) || 0);
   else if (k === 'toggle-mute') system.toggleMute().then(publishVolume).catch(() => {});
   else if (k === 'set-sink') system.setDefaultSink(args[0]).then(async () => {
@@ -923,8 +936,11 @@ const handlers = {
   'sys:power': (action) => { if (CONTAINER) throw new Error('Auf dem NAS nicht verfügbar'); return system.power(action); },
   'sys:setting': ({ section, key, value }) => {
     config.update({ [section]: { [key]: value } });
+    if (section === 'music' && key === 'levelMatch') musicPlayer.applyLevel(!!value).catch(() => {});
+    if (section === 'ui' && key === 'updateCheck' && value) updates.check().catch(() => {});
     return config.get()[section];
   },
+  'app:version': async ({ refresh = false } = {}) => (refresh ? updates.check() : updates.state()),
   'app:restart': async () => { await jam.suspend(); await stopPlaybackForQuit(2000); app.relaunch(); app.exit(0); },
   'app:heartbeat': (hb) => { watchdog.beat(hb); },
   // Couchdeck ausschalten: Merker setzen, den die Startschleife (bash_profile) auswertet
@@ -1136,6 +1152,7 @@ alarms.startTimer();
 webHost = new WebHost({
   playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, headless,
   filmBrief, film: filmInfo, filmAct, trickTile, alarms, jam,
+  version: () => updates.state(),
   jfItem: (id) => jf.item(id),
   coverNd: (id, size) => (profiles.enabled ? ndMusic.cover(id, size) : null),
   coverJf: (id, size) => music.cover(id, size),
@@ -1221,7 +1238,9 @@ async function refreshActivity() {
   if (knownAvailable) {
     for (const a of act.available) {
       if (a.status === 5 && !knownAvailable.has(a.key)) {
-        toast(`🎉 „${a.title}“ ist jetzt verfügbar`);
+        // Oberfläche zeigt „Deine Anfrage ist da“ mit „Jetzt ansehen“ (nach einem laufenden Video)
+        if (a.jellyfinId) send('request-ready', { title: a.title, jellyfinId: a.jellyfinId, poster: a.poster || '', mediaType: a.mediaType });
+        else toast(`🎉 „${a.title}“ ist jetzt verfügbar`);
         log('Verfügbar geworden:', a.title);
       }
     }
@@ -1234,6 +1253,15 @@ async function refreshActivity() {
 }
 
 setInterval(() => refreshActivity().catch(() => {}), 60_000);
+
+// ---------- Neue Couchdeck-Version? ----------
+const updates = new UpdateCheck({
+  current: app.getVersion(),
+  enabled: () => config.get().ui?.updateCheck !== false,
+  onFound: (s) => { log('Neue Couchdeck-Version veröffentlicht:', s.latest); send('update', s); },
+  log: (...a) => log(...a),
+});
+updates.start();
 
 // ---------- Neue Folgen deiner Serien: Hinweis, sobald eine dazukommt ----------
 

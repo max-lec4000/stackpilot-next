@@ -148,6 +148,18 @@ local function build_items()
     item(tname(t), function() send('set-sub', tostring(t.id)) end, { active = t.selected })
   end
 
+  -- Einstellungen je Serie (Couchdeck schickt sie als script-message 'series')
+  if S.series then
+    head('Serie: ' .. (S.series.name or ''))
+    item('Intro', function() send('series-intro') end,
+      { right = S.series.intro == 'auto' and 'Überspringen' or 'Knopf zeigen' })
+    item('Nächste Folge', function() send('series-upnext') end,
+      { right = S.series.upNext == 'end' and 'Erst ganz am Ende' or 'Ab dem Abspann' })
+    if S.series.tracks and S.series.tracks ~= '' then
+      item('Gemerkte Sprache', function() send('series-reset-tracks') end, { right = S.series.tracks .. ' · vergessen' })
+    end
+  end
+
   head('Wiedergabe')
   item('Nachtmodus', function() send('toggle-night') end, { right = S.night and 'An' or 'Aus', active = S.night })
   item('Sprache ↔ Rest', function() end, {
@@ -551,6 +563,12 @@ end)
 
 mp.register_script_message('upnext', function(secs, title)
   if secs == 'clear' then S.upnext = nil else S.upnext = { secs = secs, title = title or '' } end
+  render()
+end)
+
+mp.register_script_message('series', function(json)
+  if not json or json == '' then S.series = nil else S.series = utils.parse_json(json) end
+  if S.menu then S.items = build_items() end
   render()
 end)
 

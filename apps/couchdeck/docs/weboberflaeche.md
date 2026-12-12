@@ -113,7 +113,8 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
   Ein zweiter Kurzbefehl **„Später am TV“** schickt an `/api/send?merken=1` (oder mit Kopfzeile `X-Merken: 1`):
   YouTube-Links landen in „Später ansehen“ (Titel über YouTube-oEmbed), Jellyfin-Links auf der Merkliste. Braucht
   das Recht „Stöbern“ (Einstellung „Alles“ oder gekoppelt).
-- **Status:** freier Platz, erreichbare Dienste, Name des Geräts.
+- **Status:** freier Platz, erreichbare Dienste, Name des Geräts, Couchdeck-Version (mit Hinweis, wenn eine neuere
+  veröffentlicht ist).
 - Am Fernseher erscheint ein kurzer Hinweis, wenn ein Gerät die Wiedergabe beendet oder pausiert oder etwas schickt.
 
 ## Rechte

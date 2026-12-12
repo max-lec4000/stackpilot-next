@@ -83,7 +83,10 @@ test('Befehle gehen an die Couchdeck-Handler; Warteschlange und Status gekürzt'
   assert.equal((await host.cover('jf:alb', 120)).type, 'image/png');
 
   const st = await host.command('status', undefined, dev);
-  assert.deepEqual(st, { storage: { free: 7e12, total: 8e12, state: 'ok' }, services: [{ name: 'Jellyfin', up: true, ms: 12, error: null }] });
+  assert.deepEqual(st, { storage: { free: 7e12, total: 8e12, state: 'ok' }, services: [{ name: 'Jellyfin', up: true, ms: 12, error: null }], version: null });
+  d.version = () => ({ version: '0.24.0', latest: '0.25.0', update: true, checkedAt: 1, enabled: true, error: null });
+  assert.deepEqual((await host.command('status', undefined, dev)).version, { version: '0.24.0', latest: '0.25.0', update: true },
+    'Version mit Update-Hinweis, ohne interne Angaben');
 
   const info = await host.command('info', undefined, dev);
   assert.deepEqual(info.lyrics.lines, [{ at: 1.5, text: 'Hallo' }, { at: null, text: 'Welt' }]);

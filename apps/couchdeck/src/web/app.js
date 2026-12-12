@@ -817,6 +817,8 @@
     S.statusBrief = st; S.statusAt = Date.now();
     const s = st.storage;
     $('st-storage').textContent = s?.free != null ? `${gb(s.free)} frei${s.total ? ' von ' + gb(s.total) : ''}` : 'unbekannt';
+    const v = st.version;
+    $('st-version').textContent = v ? `Couchdeck ${v.version}${v.update ? ` · neu: ${v.latest} – auf dem NAS die App aktualisieren` : ''}` : '';
     const ul = $('st-services'); ul.textContent = '';
     for (const x of st.services || []) {
       const li = el('li', x.up ? 'up' : 'down');

@@ -128,7 +128,7 @@ Musikbibliothek noch leer, die Lieder kommen mit dem NAS-Umzug.
 ## Umsetzung J1
 
 - Code: `src/main/jam.js`, `jam-server.js`, `jam-host.js`, `music-source.js`, Gastseite `src/jam/`,
-  TV-Ansicht `jamScreen()` in `src/renderer/app.js`, Einstellungen `jam.port` (8765),
+  TV-Ansicht `jamScreen()` in `src/renderer/app-musik.js`, Einstellungen `jam.port` (8765),
   `jam.volumeLimit` (70), `jam.libraries` (leer = alle Musikbibliotheken) in `config.json`.
 - QR-Code über `qrencode` (installiert `deploy/install.sh` schon); fehlt es, steht die Adresse da.
 - Nebenbei behoben (`player.js`): Das `end-file` der ersetzten Datei stoppte die neue Wiedergabe

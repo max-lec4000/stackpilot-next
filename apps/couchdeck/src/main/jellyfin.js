@@ -237,7 +237,8 @@ class Jellyfin extends EventEmitter {
   }
 
   latest(parentId, limit = 20) {
-    return this.get('/Items/Latest', { userId: this.userId, parentId, limit, fields: ITEM_FIELDS });
+    // DateLastMediaAdded: für die gemischte Reihe „Neu hinzugefügt“ (Serien nach ihrer neuesten Folge)
+    return this.get('/Items/Latest', { userId: this.userId, parentId, limit, fields: ITEM_FIELDS + ',DateLastMediaAdded' });
   }
 
   items(query) {

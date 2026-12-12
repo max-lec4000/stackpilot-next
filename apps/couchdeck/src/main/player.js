@@ -127,6 +127,11 @@ class Mpv extends EventEmitter {
   }
 }
 
+const { chooseTracks, langOf } = require('./series-prefs');
+
+// Lautheitsangleich für Musik (dynamischer loudnorm, danach wieder 48 kHz – loudnorm rechnet intern mit 192 kHz)
+const LEVEL_FILTER = 'loudnorm=I=-18:TP=-2:LRA=11,aresample=48000';
+
 const SKIPPABLE = ['Intro', 'Outro', 'Recap', 'Preview', 'Sponsor', 'SelfPromo', 'Interaction'];
 
 // Abspann und Szene nach dem Abspann aus Kapitelnamen – für Folgen, zu denen Jellyfin keine Segmente kennt.
@@ -151,6 +156,26 @@ function endingFromChapters(chapters, runTicks) {
   });
   return { outro, postAt };
 }
+// Vorspann aus Kapitelnamen (in Max' Bibliothek: „Opening Credits“, „Opening Theme“, „Intro“, „Title Sequence“).
+const INTRO_CHAPTER = /^(intro|opening|opening credits|opening theme|opening titles|opening sequence|title sequence|main titles?|theme song|vorspann|titelsequenz)$/i;
+
+/** Intro-Segmente aus Kapiteln: Name passt, in den ersten 60 % der Folge, 5 s bis 4 min lang. */
+function introsFromChapters(chapters, runTicks) {
+  const run = Number(runTicks) || 0;
+  if (!run) return [];
+  const ch = (chapters || []).filter((c) => Number.isFinite(c?.StartPositionTicks))
+    .sort((a, b) => a.StartPositionTicks - b.StartPositionTicks);
+  const out = [];
+  ch.forEach((c, i) => {
+    const end = Math.min(ch[i + 1]?.StartPositionTicks ?? run, run);
+    const len = (end - c.StartPositionTicks) / 10_000_000;
+    if (INTRO_CHAPTER.test(String(c.Name || '').trim()) && c.StartPositionTicks < run * 0.6 && len >= 5 && len <= 240) {
+      out.push({ Id: `kapitel-intro-${out.length}`, Type: 'Intro', StartTicks: c.StartPositionTicks, EndTicks: end });
+    }
+  });
+  return out;
+}
+
 const SEGMENT_LABELS = {
   Intro: 'Intro', Outro: 'Abspann', Recap: 'Rückblick', Preview: 'Vorschau',
   Sponsor: 'Werbung', SelfPromo: 'Eigenwerbung', Interaction: 'Abo-Aufruf',
@@ -179,6 +204,7 @@ class Player extends EventEmitter {
     this.mpv.on('exit', () => {
       this.state.idle = null; // beendeter Prozess spielt nichts mehr
       this.soundKey = null; // neuer mpv-Prozess hat keine Filter mehr
+      this.levelKey = null;
       if (this.mpvRestarting) return; // gewollter Neustart (restartMpv)
       if (this.current) this.finish('error');
       // Neustart mit wachsender Pause, damit ein fehlendes mpv nicht im Sekundentakt neu versucht wird
@@ -509,6 +535,7 @@ class Player extends EventEmitter {
     this.setLoading(true, id && typeof id === 'object' ? id.title : '');
     if (this.mpvTainted) await this.restartMpv('vorige YouTube-Wiedergabe hing').catch(() => {});
     await this.ensureMpv();
+    this.osc('series', ''); // Serienangaben im Menü nur bei Jellyfin-Folgen (werden unten neu gesetzt)
     // startAt: Startstelle (z. B. vom Mobilgerät übernommen, das gerade bei 3:20 war)
     if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
     if (typeof id === 'string' && id.startsWith('nd-')) return this.playNdCurrent(id, opts, gen);
@@ -532,12 +559,22 @@ class Player extends EventEmitter {
     if (gen !== this.loadGen) return;
     const ending = endingFromChapters(item.Chapters, item.RunTimeTicks);
     if (ending.outro && !segments.some((x) => x.Type === 'Outro')) segments = [...segments, ending.outro];
+    if (!segments.some((x) => x.Type === 'Intro')) segments = [...segments, ...introsFromChapters(item.Chapters, item.RunTimeTicks)];
+
+    // Spuren: Originalton und Untertitel nach Regel, bei Serien die zuletzt gewählte Sprache (series-prefs.js)
+    const seriesId = item.Type === 'Episode' ? item.SeriesId || null : null;
+    const prefs = seriesId ? (this.seriesPrefs?.get(seriesId) || {}) : {};
+    const playable = streams.filter((s) => (s.Type === 'Audio' && audioMap.has(s.Index)) || (s.Type === 'Subtitle' && subMap.has(s.Index)));
+    const picked = chooseTracks(playable, prefs, {
+      fallbackAudio: info.source.DefaultAudioStreamIndex, fallbackSub: info.source.DefaultSubtitleStreamIndex ?? -1,
+    });
 
     this.current = {
       item, info, audioMap, subMap, segments, postCreditsAt: ending.postAt,
-      audioIndex: opts.audioIndex ?? info.source.DefaultAudioStreamIndex,
-      subtitleIndex: opts.subtitleIndex ?? info.source.DefaultSubtitleStreamIndex ?? -1,
+      audioIndex: opts.audioIndex ?? picked.audioIndex,
+      subtitleIndex: opts.subtitleIndex ?? picked.subtitleIndex ?? -1,
       started: false, skippedSegments: new Set(), endReason: null,
+      seriesId, seriesName: item.SeriesName || '', prefs,
     };
     this.state.pos = resumeTicks / TICKS;
 
@@ -549,6 +586,7 @@ class Player extends EventEmitter {
     const t = this.title(item);
     const opt = [`force-media-title=%${Buffer.byteLength(t)}%${t}`]; // mpv-Escaping für Sonderzeichen
     if (item.Type === 'Audio') opt.push('vid=no'); // eingebettete Cover dürfen den Mini-Player nicht verdecken
+    if (item.Type === 'Audio') await this.applyLevel();
     if (aid) opt.push(`aid=${aid}`);
     opt.push(`sid=${sid || 'no'}`);
     await this.mpv.command('loadfile', info.streamUrl, 'replace', -1, opt.join(',') + start).catch(async () =>
@@ -556,6 +594,7 @@ class Player extends EventEmitter {
       this.mpv.command('loadfile', info.streamUrl, 'replace', opt.join(',') + start));
     this.osc('theme', item.MediaType === 'Audio' ? 'music' : 'kino'); // Bedienleiste in Bereichsfarbe
     this.osc('duration', 0); // Dauer wieder von mpv
+    this.publishSeries();
     for (const s of info.externalSubs) {
       await this.mpv.command('sub-add', s.url, 'auto', s.title || 'Extern', s.lang || '').catch(() => {});
     }
@@ -590,6 +629,7 @@ class Player extends EventEmitter {
     const t = meta.artist ? `${meta.artist} · ${meta.title}` : meta.title;
     const opt = [`force-media-title=%${Buffer.byteLength(t)}%${t}`, 'vid=no'].join(',') + (startS > 0 ? `,start=${startS.toFixed(2)}` : '');
     const url = nd.streamUrl(id);
+    await this.applyLevel();
     await this.mpv.set('http-header-fields', []).catch(() => {});
     await this.mpv.command('loadfile', url, 'replace', -1, opt).catch(async () => this.mpv.command('loadfile', url, 'replace', opt));
     await this.mpv.set('volume', 100).catch(() => {});
@@ -802,6 +842,22 @@ class Player extends EventEmitter {
     this.osc('sound', this.soundProfile?.name || 'Standard');
   }
 
+  /**
+   * Musik gleich laut (music.levelMatch): Lautheitsangleich nur im Musik-Player – jeder Titel auf etwa
+   * −18 LUFS (Bezugswert von ReplayGain 2), auch ohne ReplayGain-Angaben in den Dateien (die haben nur ~20 %).
+   */
+  async applyLevel(on = !!config.get().music?.levelMatch) {
+    if (this.role !== 'music') return;
+    const key = on ? 'an' : 'aus';
+    if (key === this.levelKey) return;
+    this.levelKey = key;
+    await this.mpv.command('af', 'remove', '@level').catch(() => {});
+    if (on) {
+      await this.mpv.command('af', 'add', `@level:lavfi=[${LEVEL_FILTER}]`)
+        .catch((e) => { this.levelKey = null; this.emit('log', 'Musik gleich laut: ' + e.message); });
+    }
+  }
+
   setAudioDelay(sec) {
     return this.mpv.set('audio-delay', Math.round(sec * 100) / 100).catch(() => {});
   }
@@ -862,6 +918,8 @@ class Player extends EventEmitter {
     this.current.audioIndex = jfIndex;
     await this.mpv.set('aid', aid).catch(() => {});
     this.report('progress');
+    const s = this.streamOf(jfIndex);
+    if (s) this.rememberSeries({ audio: langOf(s) });
   }
 
   async setSubtitleStream(jfIndex) {
@@ -870,6 +928,58 @@ class Player extends EventEmitter {
     const sid = jfIndex >= 0 ? this.current.subMap.get(jfIndex) : null;
     await this.mpv.set('sid', sid || 'no').catch(() => {});
     this.report('progress');
+    const s = jfIndex >= 0 ? this.streamOf(jfIndex) : null;
+    if (jfIndex < 0) this.rememberSeries({ sub: 'off' });
+    else if (s && langOf(s)) this.rememberSeries({ sub: { lang: langOf(s), forced: !!s.IsForced } });
+  }
+
+  streamOf(jfIndex) {
+    return (this.current?.info?.source?.MediaStreams || []).find((s) => s.Index === jfIndex) || null;
+  }
+
+  /** Wahl für die ganze Serie merken (Ton/Untertitel) – mit einmaligem Hinweis je Folge. */
+  rememberSeries(patch) {
+    const c = this.current;
+    if (!c?.seriesId || !this.seriesPrefs) return;
+    if (patch.audio === null) return; // Spur ohne Sprachangabe – nichts zu merken
+    c.prefs = this.seriesPrefs.set(c.seriesId, { ...patch, name: c.seriesName || undefined });
+    this.publishSeries();
+    if (!c.prefNoted) {
+      c.prefNoted = true;
+      setTimeout(() => this.osd(`Gilt jetzt für alle Folgen${c.seriesName ? ' von ' + c.seriesName : ''}`), 2600);
+    }
+  }
+
+  /** Einstellung je Serie aus dem Player-Menü: intro ('auto'|'ask'|null), upNext ('end'|null), reset. */
+  setSeriesOption(key, value) {
+    const c = this.current;
+    if (!c?.seriesId || !this.seriesPrefs) return null;
+    const patch = key === 'reset-tracks' ? { audio: null, sub: null } : { [key]: value ?? null };
+    c.prefs = this.seriesPrefs.set(c.seriesId, { ...patch, name: c.seriesName || undefined });
+    if (key === 'upNext' && c.upNext) { c.upNext = null; this.osc('upnext', 'clear'); }
+    this.publishSeries();
+    return c.prefs;
+  }
+
+  /** Effektive Intro-Einstellung: je Serie, sonst global. */
+  introAuto(c = this.current) {
+    const own = c?.prefs?.intro;
+    return own ? own === 'auto' : !!config.get().player.autoSkipIntro;
+  }
+
+  /** Serien-Angaben für das Player-Menü (Bedienleiste). */
+  publishSeries() {
+    const c = this.current;
+    if (!c || !c.seriesId) return this.osc('series', '');
+    const p = c.prefs || {};
+    const tracks = [p.audio ? 'Ton ' + p.audio.toUpperCase() : null,
+      p.sub === 'off' ? 'UT aus' : p.sub?.lang ? 'UT ' + p.sub.lang.toUpperCase() + (p.sub.forced ? ' (erzwungen)' : '') : null].filter(Boolean);
+    return this.osc('series', JSON.stringify({
+      name: c.seriesName || 'Serie',
+      intro: this.introAuto(c) ? 'auto' : 'ask', introOwn: !!p.intro,
+      upNext: p.upNext === 'end' ? 'end' : 'auto',
+      tracks: tracks.join(' · '),
+    }));
   }
 
   async cycle(kind) {
@@ -1005,7 +1115,7 @@ class Player extends EventEmitter {
     const upNextHandles = seg?.Type === 'Outro' && this.upNextEnabled() && this.endingOf(this.current).post == null;
     if (seg && !upNextHandles && !this.current.skippedSegments.has(key)) {
       const ytAuto = this.current.yt && this.yt?.settings.sponsorAuto && ['Sponsor', 'SelfPromo', 'Interaction'].includes(seg.Type);
-      if ((config.get().player.autoSkipIntro && seg.Type === 'Intro') || ytAuto) {
+      if ((seg.Type === 'Intro' && this.introAuto()) || ytAuto) {
         this.skipSegment();
         this.osd(`${SEGMENT_LABELS[seg.Type]} übersprungen`);
       } else if (this.current.promptedSegment !== key) {
@@ -1035,7 +1145,10 @@ class Player extends EventEmitter {
     const outro = c.segments.find((x) => x.Type === 'Outro' && x.StartTicks / TICKS > dur * 0.5) || null;
     let post = c.postCreditsAt ?? null;
     if (post == null && outro && dur && dur - outro.EndTicks / TICKS >= 5) post = outro.EndTicks / TICKS;
-    return { outro, post };
+    const scene = post != null; // echte Szene nach dem Abspann (für den Hinweis)
+    // Serie auf „Nächste Folge erst am Ende“: Countdown nie im Abspann, Überspringen springt ans Abspann-Ende
+    if (post == null && outro && c.prefs?.upNext === 'end') post = outro.EndTicks / TICKS;
+    return { outro, post, scene };
   }
 
   /**
@@ -1049,13 +1162,13 @@ class Player extends EventEmitter {
       if (c?.upNext) { c.upNext = null; this.osc('upnext', 'clear'); }
       return;
     }
-    const { outro, post } = this.endingOf(c, dur);
-    if (post != null && outro && !c.postHinted && this.state.pos >= outro.StartTicks / TICKS && this.state.pos < post) {
+    const { outro, post, scene } = this.endingOf(c, dur);
+    if (scene && outro && !c.postHinted && this.state.pos >= outro.StartTicks / TICKS && this.state.pos < post) {
       c.postHinted = true;
       this.osd('Nach dem Abspann kommt noch eine Szene');
     }
     const atEnd = dur - config.get().player.upNextSeconds - 1;
-    const startAt = outro && post == null ? outro.StartTicks / TICKS : atEnd;
+    const startAt = outro && post == null && c.prefs?.upNext !== 'end' ? outro.StartTicks / TICKS : atEnd;
     if (this.state.pos < startAt) {
       if (c.upNext) { c.upNext = null; this.osc('upnext', 'clear'); } // zurückgespult
       return;
@@ -1223,4 +1336,4 @@ class Player extends EventEmitter {
   }
 }
 
-module.exports = { Player, shuffleList, endingFromChapters };
+module.exports = { Player, shuffleList, endingFromChapters, introsFromChapters, LEVEL_FILTER };

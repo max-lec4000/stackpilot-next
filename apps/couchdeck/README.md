@@ -186,6 +186,31 @@ Szene und der Countdown kommt erst ganz am Ende; ohne Angaben zum Abspann ebenso
 den Countdown aus – die Folge läuft zu Ende, danach startet die nächste trotzdem. Anhalten nach der Folge: Schlaf-Timer
 „Ende der Folge“.
 
+**Intro:** Neben Jellyfins Segmenten erkennt Couchdeck den Vorspann an Kapiteln wie „Opening Credits“, „Opening Theme“,
+„Intro“ oder „Title Sequence“ (in den ersten 60 % der Folge, 5 s bis 4 min) und zeigt „Intro überspringen“ – oder
+überspringt automatisch, je nach Einstellung.
+
+**Ton und Untertitel:** Gestartet wird im Originalton (die in der Datei als Standard markierte Spur). Untertitel:
+bei deutschem oder englischem Ton nur erzwungene (Übersetzung fremdsprachiger Stellen), bei anderem Ton deutsche,
+sonst englische. Wer in einer Folge Ton oder Untertitel wechselt (Y/X, Menü, Zweitbildschirm), dem merkt sich
+Couchdeck die Sprache für **alle weiteren Folgen dieser Serie**; „Gemerkte Sprache · vergessen“ im Player-Menü
+setzt das zurück.
+
+**Kino-Startseite:** Weiterschauen, „🆕 Neu hinzugefügt“ (Filme und Serien gemischt, neueste zuerst), Später ansehen,
+neue Folgen deiner Serien, nächste Folgen. Wird eine eigene Anfrage verfügbar, fragt Couchdeck „Jetzt ansehen?“ –
+nie über einem laufenden Film.
+
+**Musik gleich laut** (Einstellungen → Ton): Lautheitsangleich im Musik-Player (etwa −18 LUFS je Titel), auch
+für Dateien ohne ReplayGain-Angaben. Ab Werk aus.
+
+**Version:** Einstellungen → Über Couchdeck (A = jetzt nachsehen). Couchdeck schaut zweimal am Tag im öffentlichen
+Repository nach einer neueren Version (nur das Abrufen einer Datei, abschaltbar) und weist darauf hin; eingespielt
+wird über die App auf dem NAS.
+
+**Je Serie** (Player-Menü, Abschnitt „Serie“): *Intro* „Überspringen“ oder „Knopf zeigen“ (sonst gilt die
+allgemeine Einstellung) und *Nächste Folge* „Ab dem Abspann“ oder „Erst ganz am Ende“ – für Serien mit Szenen nach
+dem Abspann, die Jellyfin nicht kennt. Gespeichert in `serien.json` im Einstellungsordner.
+
 ## Bildschirm-Automatik
 
 Couchdeck läuft nur, solange ein Bildschirm angeschlossen und eingeschaltet ist
@@ -213,7 +238,19 @@ src/main/watchlist.js Merkliste „Später am TV“ (Jellyfin-Einträge)
 src/main/lidarr.js    Musikwünsche über Lidarr
 src/main/alarms.js    Musik-Wecker (Weboberfläche)
 src/web/              Weboberfläche für Mobilgeräte
-src/renderer/         Oberfläche (HTML/CSS/JS, räumliche Navigation)
+src/renderer/         Oberfläche am Fernseher (HTML/CSS/JS, räumliche Navigation), aufgeteilt nach Bereichen:
+  app-kern.js         Zustand, Helfer, Fokus/Navigation, Screens, Karten, Anmeldung, Bildschirmtastatur
+  app-kino.js         Startseite, Spotlight, Downloads, Bibliothek, Suche
+  app-anfragen.js     Anfragen (Seerr), Kurzinfo
+  app-einstellungen.js Tastenbelegung, Nachtmodus, Klangprofile, Einstellungen, Bildschirmschoner
+  app-bereiche.js     Bereichsleiste Kino/YouTube/Musik
+  app-youtube.js      YouTube, Anmeldung, Entdecken
+  app-musik.js        Läuft gerade, Mixe, Musikbereich, Jam-Gastgeber
+  app-bedienung.js    Mini-Player, Ladeanzeige, Menü
+  app-mobil.js        Koppeln, Geschickt/Zeigen, YouTube vom Mobilgerät
+  app-start.js        Lautstärke, Bluetooth, Eingabe, Ereignisse, Start
+  music-nd.js         Musik über Navidrome
+                      (klassische Skripte mit gemeinsamem globalem Bereich; Reihenfolge in index.html)
 deploy/               Installation auf dem Server
 ```
 

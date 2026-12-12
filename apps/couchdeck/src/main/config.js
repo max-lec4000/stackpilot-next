@@ -117,7 +117,8 @@ const DEFAULTS = {
   web: { enabled: false, port: 8766, open: 'all', theme: 'holz' }, // open: was Geräte ohne Koppeln dürfen (all | music-send | send); theme: Farbwelt der Oberfläche
   // Musik: Mischen und Wiederholen (off | one = Titel | all = Album/Liste | radio = offen gemischt aus aller Musik)
   // afterVideo: was nach einem Video mit pausierter Musik passiert (offer | resume | stay, siehe playback.js)
-  music: { shuffle: false, repeat: 'off', afterVideo: 'offer', lyricsOnline: true },
+  // levelMatch: Musik gleich laut (Lautheitsangleich im Musik-Player, siehe player.applyLevel)
+  music: { shuffle: false, repeat: 'off', afterVideo: 'offer', lyricsOnline: true, levelMatch: false },
   // Musik über Navidrome (statt Jellyfin), je Profil ein Navidrome-Nutzer – siehe music-profiles.js.
   // shares: Playlist-Freigaben je Navidrome-Nutzer (Ordner/Playlists des Admins als eigene Kopie).
   navidrome: { url: null, profiles: [], active: null, shares: {}, dailyMixes: true },
@@ -132,6 +133,7 @@ const DEFAULTS = {
   ui: {
     screensaverMin: 5, // Bildschirmschoner nach X Minuten ohne Eingabe (0 = aus)
     hints: false, // Tastenhinweise unten rechts (A/B/X/Y …)
+    updateCheck: true, // zweimal am Tag nach einer neuen Couchdeck-Version schauen (update-check.js)
     accent: 'violett',
   },
   // Nur lesender Zugriff (Status-Pings). Nichts davon wird verändert.

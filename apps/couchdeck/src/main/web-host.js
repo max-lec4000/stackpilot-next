@@ -266,7 +266,9 @@ class WebHost extends EventEmitter {
       case 'theme': this.d.setTheme(arg); this.emit('state'); return null;
       case 'status': {
         const [storage, services] = await Promise.all([this.d.mediaStorage().catch(() => null), this.d.system.serviceStatus().catch(() => [])]);
-        return { storage: storageBrief(storage), services: services.map((s) => ({ name: s.name, up: !!s.up, ms: s.ms ?? null, error: s.error || null })) };
+        const v = this.d.version?.() || null;
+        return { storage: storageBrief(storage), services: services.map((s) => ({ name: s.name, up: !!s.up, ms: s.ms ?? null, error: s.error || null })),
+          version: v ? { version: v.version, latest: v.latest || null, update: !!v.update } : null };
       }
       case 'sent-show': {
         const it = this.d.inbox?.get(arg);

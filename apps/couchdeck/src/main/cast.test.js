@@ -26,7 +26,7 @@ function fakeLib(log) {
   return { default: Receiver, Player, PlaylistRequestHandler, DataStore, Constants: { PLAYER_STATUSES: { PLAYING: 1, PAUSED: 2, STOPPED: 4 }, LOG_LEVELS: { WARN: 'warn' } } };
 }
 
-function setup({ blocked = null } = {}) {
+function setup({ blocked = null, start = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-cast-'));
   const log = { played: [], notes: [], fetches: [] };
   const player = {
@@ -37,9 +37,61 @@ function setup({ blocked = null } = {}) {
   const system = { async setVolume(v) { log.volume = v; }, async getVolume() { return { volume: 40, mute: false }; } };
   const fetch = async (url) => { log.fetches.push(url); return { ok: true, json: async () => ({ title: 'Ein Titel', author_name: 'Kanal' }) }; };
   const cast = new CastReceiver({ player, system, dataFile: path.join(dir, 'cast.json'), blocked: () => blocked, notify: (m) => log.notes.push(m),
-    lanAddresses: () => ['192.168.1.20'], fetch, load: async () => fakeLib(log) });
+    lanAddresses: () => ['192.168.1.20'], fetch,
+    load: async () => { const lib = fakeLib(log); if (start) lib.default.prototype.start = start; return lib; },
+    timers: { set: (fn, ms) => { log.timer = { fn, min: ms / 60000 }; return log.timer; }, clear: () => { log.timer = null; } } });
   return { cast, log, player, dir };
 }
+
+const refused = () => Object.assign(new Error('Failed to start YouTubeApp'), { cause: new Error('(YouTube) Query string test failed') });
+
+test('Anmeldung scheitert: wachsende Pausen statt Endlosschleife, abgelehnte Kennung wird vergessen', async () => {
+  let tries = 0; let ok = false;
+  const { cast, log } = setup({ start: async () => { tries += 1; if (!ok) throw refused(); } });
+  fs.writeFileSync(cast.dataFile, JSON.stringify({ 'app.pid': 'p', 'mdxContext.cl': { deviceId: 'd', screenId: 's', screenIdSecret: 'g' } }));
+  const st = await cast.start();
+  assert.equal(st.running, false);
+  assert.equal(st.error, 'Anmeldung bei YouTube gescheitert');
+  assert.deepEqual(JSON.parse(fs.readFileSync(cast.dataFile, 'utf8')), { 'app.pid': 'p', 'mdxContext.cl': { deviceId: 'd' } });
+  const pauses = [log.timer.min];
+  for (let i = 0; i < 5; i += 1) { log.timer.fn(); await cast.starting; pauses.push(log.timer.min); }
+  assert.deepEqual(pauses, [1, 5, 30, 120, 360, 360]);
+  assert.equal(tries, 6);
+  ok = true; log.timer.fn(); await cast.starting;
+  assert.equal(cast.status().running, true);
+  assert.equal(cast.status().error, null);
+});
+
+test('Ohne Internet bleibt die gemerkte Kennung erhalten; Ausschalten beendet die Versuche', async () => {
+  const { cast, log } = setup({ start: async () => { throw Object.assign(new Error('Failed to start YouTubeApp'), { cause: new Error('Connection error in getting lounge token') }); } });
+  const kept = JSON.stringify({ 'mdxContext.cl': { deviceId: 'd', screenId: 's', screenIdSecret: 'g' } });
+  fs.writeFileSync(cast.dataFile, kept);
+  await cast.start();
+  assert.equal(fs.readFileSync(cast.dataFile, 'utf8'), kept);
+  assert.equal(log.timer.min, 1);
+  await cast.stop();
+  assert.equal(log.timer, null);
+});
+
+test('Verbindung im Betrieb verloren: sauber aus, später neuer Versuch', async () => {
+  const { cast, log } = setup();
+  await cast.start();
+  log.receiver.handlers.terminate(new Error('weg'));
+  assert.equal(cast.status().running, false);
+  assert.equal(log.timer.min, 1);
+  log.timer.fn(); await cast.starting;
+  assert.equal(cast.status().running, true);
+});
+
+test('Ausschalten während des Starts: Empfänger bleibt aus', async () => {
+  let go;
+  const { cast, log } = setup({ start: () => new Promise((r) => { go = r; }) });
+  const p = cast.start();
+  while (!go) await new Promise((r) => setImmediate(r));
+  const stopped = cast.stop(); go(); await p; await stopped;
+  assert.equal(cast.status().running, false);
+  assert.equal(log.stopped, true);
+});
 
 test('Warteschlange nur aus der Auswahl am Handy – nie YouTubes „Als Nächstes“', () => {
   const t = { id: 'bbbbbbbbbbb', client: 'YT' };

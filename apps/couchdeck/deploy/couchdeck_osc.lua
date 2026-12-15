@@ -55,6 +55,11 @@ local function esc(s)
   return (s:gsub('\\', '\\\\'):gsub('{', '\\{'):gsub('}', '\\}'):gsub('\n', ' '))
 end
 
+-- Großschreibung samt Umlauten (string.upper kennt nur ASCII)
+local function upper(s)
+  return (s:upper():gsub('ä', 'Ä'):gsub('ö', 'Ö'):gsub('ü', 'Ü'))
+end
+
 local function fmt_time(t)
   if not t or t < 0 then return '--:--' end
   t = math.floor(t)
@@ -134,7 +139,22 @@ local function build_items()
     if #parts == 0 then table.insert(parts, 'Spur ' .. t.id) end
     return table.concat(parts, ' · ')
   end
-  if #audio > 1 then
+  if S.yt then
+    -- YouTube: Couchdeck kennt alle Auflösungen und Tonspuren, mpv nur die gerade geladenen
+    local q, a = S.yt.quality or {}, S.yt.audio or {}
+    if #q > 0 then
+      head('Qualität (nur dieses Video)')
+      for _, v in ipairs(q) do
+        item(v.label, function() send('yt-quality', tostring(v.index)) end, { active = v.on })
+      end
+    end
+    if #a > 0 then
+      head(#a > 1 and 'Tonspur' or 'Tonspur (nur eine vorhanden)')
+      for _, t in ipairs(a) do
+        item(t.label, function() send('yt-audio', tostring(t.index)) end, { active = t.on })
+      end
+    end
+  elseif #audio > 1 then
     head('Tonspur')
     for _, t in ipairs(audio) do
       item(tname(t), function() send('set-audio', tostring(t.id)) end, { active = t.selected })
@@ -412,7 +432,7 @@ local function draw()
       local y = pos[i] - offset
       if y >= top - p(4) and y + p(62) <= bottom + p(4) then
         if it.head then
-          if it.label ~= '' then add(text(mx + p(36), y + p(16), esc(it.label):upper(), p(21), MUTED, 7, true)) end
+          if it.label ~= '' then add(text(mx + p(36), y + p(16), upper(esc(it.label)), p(21), MUTED, 7, true)) end
         else
           local ih = p(62)
           local rx, rw = mx + p(24), mw - p(48)
@@ -569,6 +589,16 @@ end)
 mp.register_script_message('series', function(json)
   if not json or json == '' then S.series = nil else S.series = utils.parse_json(json) end
   if S.menu then S.items = build_items() end
+  render()
+end)
+
+-- YouTube: Tonspuren und Auflösungen zum Umschalten (leer = kein YouTube-Video)
+mp.register_script_message('yt', function(json)
+  if not json or json == '' then S.yt = nil else S.yt = utils.parse_json(json) end
+  if S.menu then
+    S.items = build_items()
+    if not selectable(S.idx) then S.idx = 0; move(1) end
+  end
   render()
 end)
 

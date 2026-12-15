@@ -14,6 +14,18 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
   export WLR_DRM_NO_ATOMIC="${WLR_DRM_NO_ATOMIC:-1}"
   log() { echo "=== $* $(date -Is) ===" >> "$LOG"; }
 
+  # Protokoll begrenzen: ab 20 MB nur das letzte 1 MB behalten (höchstens alle 5 Minuten nachsehen).
+  # An Ort und Stelle gekürzt, weil laufende Programme dieselbe Datei offen haben und anhängen.
+  trim_next=0
+  trim_log() {
+    [ "$SECONDS" -ge "$trim_next" ] || return 0
+    trim_next=$((SECONDS + 300))
+    [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 20971520 ] || return 0
+    tail -c 1048576 "$LOG" > "$LOG.tmp" && cat "$LOG.tmp" > "$LOG"
+    rm -f "$LOG.tmp"
+    log "Protokoll gekürzt (war über 20 MB)"
+  }
+
   # Ein Bildschirm gilt als da, wenn irgendein Grafikausgang "connected" meldet.
   # (Viele Monitore melden sich beim Ausschalten ab.)
   has_display() { grep -qsx connected /sys/class/drm/card*-*/status; }
@@ -49,6 +61,7 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
 
   waiting_logged=0
   while true; do
+    trim_log
     if [ -f "$OFF_FLAG" ]; then
       if [ -z "$pad_base" ]; then pad_base=$(pads); state off; log "Ausgeschaltet – warte auf Controller, Bildschirm aus/an oder StackPilot"; fi
       now=$(pads)
@@ -72,6 +85,7 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
         seen=0
         while kill -0 "$HL" 2>/dev/null; do
           sleep 2
+          trim_log
           why=""
           if [ -f "$OFF_FLAG" ]; then
             why="Ausgeschaltet"
@@ -122,6 +136,7 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && { [ "$(tty)" = "/dev/tty1" ] || [ "${COUCHDE
     off=0
     while kill -0 "$CAGE" 2>/dev/null; do
       sleep 2
+      trim_log
       why=""
       if [ -f "$OFF_FLAG" ]; then
         why="Ausgeschaltet"

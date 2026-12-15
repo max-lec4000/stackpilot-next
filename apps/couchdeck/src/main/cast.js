@@ -7,6 +7,16 @@ const fs = require('fs');
 const http = require('http');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+/** Pausen bis zum nächsten Versuch, wenn YouTube die Anmeldung ablehnt oder das Internet fehlt (danach alle 6 Stunden). */
+const RETRY_MIN = [1, 5, 30, 120, 360];
+const STABLE_MS = 10 * 60000; // so lange muss der Empfänger laufen, bis die Pausen wieder von vorn beginnen
+
+/** Ursachenkette eines Fehlers als kurzer Text (die Bibliothek nennt außen nur „Failed to start YouTubeApp“). */
+function causeText(e) {
+  const out = [];
+  for (let c = e; c && out.length < 5; c = c.cause) out.push(c.message || String(c));
+  return out.join(' ← ');
+}
 
 /** Warteschlange nur aus den vom Mobilgerät gewählten Videos (statt YouTubes „Als Nächstes“). */
 function queueNeighbours(target, videoIds) {
@@ -27,8 +37,12 @@ class CastReceiver {
    * @param {(msg: string) => void} o.notify  kurzer Hinweis am TV
    * @param {() => string[]} o.lanAddresses  Adressen im Heimnetz (DIAL nur dort, nicht im Tailnet)
    */
-  constructor({ player, system, settings = () => ({}), dataFile, blocked = () => null, notify = () => {}, log = () => {}, lanAddresses = () => [], fetch = globalThis.fetch, load = () => import('yt-cast-receiver') }) {
-    Object.assign(this, { player, system, settingsFn: settings, dataFile, blocked, notify, log, lanAddresses, fetch, load });
+  constructor({ player, system, settings = () => ({}), dataFile, blocked = () => null, notify = () => {}, log = () => {}, lanAddresses = () => [], fetch = globalThis.fetch, load = () => import('yt-cast-receiver'), timers = { set: setTimeout, clear: clearTimeout } }) {
+    Object.assign(this, { player, system, settingsFn: settings, dataFile, blocked, notify, log, lanAddresses, fetch, load, timers });
+    this.starting = null; // laufender Start (nie zwei gleichzeitig)
+    this.run = 0;         // zählt bei jedem stop() hoch: ein Start von davor gilt dann nicht mehr
+    this.retries = 0;
+    this.retryTimer = null;
     this.receiver = null;
     this.castPlayer = null;
     this.castVideoId = null; // gerade vom Mobilgerät gestartetes Video
@@ -49,9 +63,37 @@ class CastReceiver {
     } catch { return {}; }
   }
 
-  async start() {
+  start() {
+    this.starting ||= this.begin().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  /** Später erneut versuchen, mit wachsenden Pausen (nie dicht hintereinander bei YouTube anfragen). */
+  retryLater() {
+    this.clearRetry();
+    const min = RETRY_MIN[Math.min(this.retries, RETRY_MIN.length - 1)];
+    this.retries += 1;
+    this.retryTimer = this.timers.set(() => { this.retryTimer = null; this.start().catch((e) => this.log('Cast: ' + e.message)); }, min * 60000);
+    this.retryTimer?.unref?.();
+    this.log(`Cast: nächster Versuch in ${min} min`);
+  }
+
+  clearRetry() { if (this.retryTimer) this.timers.clear(this.retryTimer); this.retryTimer = null; }
+
+  /** Abgelehnte Bildschirm-Kennung vergessen, damit der nächste Versuch eine neue holt. */
+  forgetScreens() {
+    try {
+      const d = JSON.parse(fs.readFileSync(this.dataFile, 'utf8'));
+      for (const [k, v] of Object.entries(d)) if (k.startsWith('mdxContext.') && v) { delete v.screenId; delete v.screenIdSecret; }
+      fs.writeFileSync(this.dataFile, JSON.stringify(d), { mode: 0o600 });
+    } catch { /* noch nichts gemerkt */ }
+  }
+
+  async begin() {
     const s = this.settings;
     if (!s.enabled || this.receiver) return this.status();
+    this.clearRetry();
+    const run = this.run;
     let lib;
     try { lib = await this.load(); } catch (e) {
       this.lastError = 'nicht installiert';
@@ -118,6 +160,17 @@ class CastReceiver {
     receiver.on('senderConnect', (sender) => this.notify(`📱 ${sender?.name || 'Mobilgerät'} verbunden`));
     receiver.on('senderDisconnect', (sender) => this.notify(`📱 ${sender?.name || 'Mobilgerät'} getrennt`));
     receiver.on('error', (e) => this.log('Cast: ' + (e?.message || e)));
+    // Verbindung zu YouTube endgültig verloren: Die Bibliothek hat sich beendet, später neu anmelden
+    let startedAt = null;
+    receiver.on('terminate', (e) => {
+      if (this.receiver !== receiver) return;
+      this.stopPairing();
+      this.receiver = null; this.castPlayer = null; this.castVideoId = null;
+      this.lastError = 'Verbindung zu YouTube verloren';
+      this.log('Cast: beendet – ' + causeText(e));
+      if (Date.now() - startedAt > STABLE_MS) this.retries = 0;
+      this.retryLater();
+    });
     // Die Bibliothek bindet nur SSDP an die Heimnetz-Adresse; ihren DIAL-Webserver (express) startet sie
     // ohne Adresse – also auf allen Schnittstellen (auch Tailscale). Für diesen einen Start die Adresse
     // mitgeben.
@@ -131,11 +184,17 @@ class CastReceiver {
     try {
       await receiver.start();
     } catch (e) {
-      this.lastError = e.message;
-      this.log('Cast: Start fehlgeschlagen – ' + e.message);
+      const why = causeText(e);
+      this.log('Cast: Start fehlgeschlagen – ' + why);
+      if (run !== this.run) return this.status();
+      this.lastError = 'Anmeldung bei YouTube gescheitert';
+      if (/Query string test failed/.test(why)) this.forgetScreens();
+      this.retryLater();
       return this.status();
     }
     finally { http.Server.prototype.listen = origListen; }
+    if (run !== this.run) { await receiver.stop().catch(() => {}); return this.status(); } // inzwischen ausgeschaltet
+    startedAt = Date.now();
     this.receiver = receiver;
     this.castPlayer = castPlayer;
     this.lastError = null;
@@ -180,9 +239,14 @@ class CastReceiver {
   stopPairing() { try { this.pairing?.stop(); } catch { /* egal */ } this.pairing = null; }
 
   async stop() {
+    this.run += 1;
+    this.retries = 0;
+    this.lastError = null;
+    this.clearRetry();
     this.stopPairing();
     const r = this.receiver; this.receiver = null; this.castPlayer = null; this.castVideoId = null;
     if (r) await r.stop().catch(() => {});
+    if (this.starting) await this.starting.catch(() => {});
   }
 
   status() {

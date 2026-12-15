@@ -200,6 +200,10 @@ setzt das zurück.
 neue Folgen deiner Serien, nächste Folgen. Wird eine eigene Anfrage verfügbar, fragt Couchdeck „Jetzt ansehen?“ –
 nie über einem laufenden Film.
 
+**YouTube – Tonspur und Qualität** (Player-Menü, Weboberfläche): alle Auflösungen und Tonspuren des Videos, Original zuerst.
+Gilt für das laufende Video; gestartet wird mit dem Originalton und der Vorgabe aus Einstellungen → YouTube. Viele Videos
+haben nur eine Tonspur – lädt ein Kanal einen synchronisierten Film hoch, gibt es das Original dort nicht.
+
 **Musik gleich laut** (Einstellungen → Ton): Lautheitsangleich im Musik-Player (etwa −18 LUFS je Titel), auch
 für Dateien ohne ReplayGain-Angaben. Ab Werk aus.
 

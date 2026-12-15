@@ -362,6 +362,8 @@ player.on('mpv-key', (k, args = []) => {
     await publishSinks();
     publishVolume(await system.getVolume());
   }).catch((e) => player.osd('Ausgang: ' + e.message));
+  else if (k === 'yt-audio') player.ytSetAudio(args[0]);
+  else if (k === 'yt-quality') player.ytSetQuality(args[0]);
   else if (k === 'set-audio') player.setAudioByMpvId(args[0]);
   else if (k === 'set-sub') player.setSubByMpvId(args[0]);
   else if (k === 'stop') player.stop();
@@ -1092,7 +1094,7 @@ async function filmTrick(c) {
 
 async function filmInfo() {
   const c = filmCurrent();
-  if (!c) return player.active && player.current?.yt ? { youtube: true, ...filmBrief(), chapters: [], audio: [], subs: [], trick: null } : null;
+  if (!c) return player.active && player.current?.yt ? { youtube: true, ...filmBrief(), chapters: [], audio: [], quality: [], ...player.ytInfo(), subs: [], trick: null } : null;
   const streams = c.info.source.MediaStreams || [];
   const name = (x) => String(x.DisplayTitle || x.Title || x.Language || `Spur ${x.Index}`).slice(0, 80);
   return {
@@ -1110,8 +1112,13 @@ async function filmAct(a) {
   if (!player.active) throw new Error('Gerade läuft kein Video.');
   if (a.skip) { if (!player.skipSegment()) throw new Error('Gerade gibt es nichts zu überspringen.'); return null; }
   if (a.next) { if (!player.hasNextCandidate()) throw new Error('Keine weitere Folge.'); await player.next(); return null; }
+  if (player.current?.yt && (a.audio != null || a.quality != null)) {
+    const ok = await (a.audio != null ? player.ytSetAudio(a.audio) : player.ytSetQuality(a.quality));
+    if (!ok) throw new Error('Das lässt sich gerade nicht umschalten.');
+    return filmInfo();
+  }
   const c = filmCurrent();
-  if (!c) throw new Error('Spuren gibt es nur bei Filmen und Serien aus Jellyfin.');
+  if (!c) throw new Error('Spuren gibt es nur bei Filmen, Serien und YouTube-Videos.');
   if (a.audio != null) {
     if (!c.audioMap.has(a.audio)) throw new Error('Diese Tonspur gibt es nicht.');
     await player.setAudioStream(a.audio);

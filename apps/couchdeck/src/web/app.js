@@ -622,7 +622,7 @@
     }
     if (S.side === 'tracks') {
       const box = $('tracks'); box.textContent = '';
-      if (f.youtube || (!f.audio?.length && !f.subs?.length)) { box.append(el('p', 'muted', 'Für dieses Video gibt es keine Auswahl.')); return; }
+      if (!f.audio?.length && !f.subs?.length && !f.quality?.length) { box.append(el('p', 'muted', 'Für dieses Video gibt es keine Auswahl.')); return; }
       const group = (title, list, key) => {
         box.append(el('h3', null, title));
         const row = el('div', 'track-list');
@@ -633,8 +633,9 @@
         }
         box.append(row);
       };
-      group('Ton', f.audio || [], 'audio');
-      group('Untertitel', f.subs || [], 'sub');
+      if (f.quality?.length) group('Qualität (nur dieses Video)', f.quality, 'quality');
+      if (f.audio?.length || !f.youtube) group(f.youtube && f.audio.length === 1 ? 'Ton (nur eine Spur vorhanden)' : 'Ton', f.audio || [], 'audio');
+      if (!f.youtube) group('Untertitel', f.subs || [], 'sub');
     }
   }
   function markChapter(pos) {

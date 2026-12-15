@@ -18,10 +18,13 @@ const crypto = require('crypto');
 
 const MAX_ENTRIES = 12;
 
+// Gleiches Bild mit anderer Tonspur ist eine eigene Kombination
+const pairOf = (d) => `${d.video}\n${d.audio || ''}`;
+
 class HlsTrimmer {
   constructor() {
     this.entries = new Map(); // key -> { video, audio, at }
-    this.byUrl = new Map(); // video-URL -> key
+    this.byUrl = new Map(); // Video- + Ton-URL -> key
     this.server = null;
     this.port = 0;
     this.starting = null;
@@ -44,7 +47,7 @@ class HlsTrimmer {
    */
   async prepare(direct, { timeoutMs = 10000, fetchText = null } = {}) {
     if (!direct?.video || !/m3u8|playlist|index/i.test(direct.video)) return null;
-    const known = this.byUrl.get(direct.video);
+    const known = this.byUrl.get(pairOf(direct));
     if (known && this.entries.has(known)) return this.handleFor(known);
     await this.start();
     const [video, audio] = await Promise.all([
@@ -54,7 +57,7 @@ class HlsTrimmer {
     if (!video || (direct.audio && !audio)) return null;
     const key = crypto.randomBytes(9).toString('hex');
     this.entries.set(key, { video, audio, at: Date.now() });
-    this.byUrl.set(direct.video, key);
+    this.byUrl.set(pairOf(direct), key);
     // klein halten
     if (this.entries.size > MAX_ENTRIES) {
       const oldest = [...this.entries.entries()].sort((a, b) => a[1].at - b[1].at)[0][0];
@@ -65,10 +68,10 @@ class HlsTrimmer {
   }
 
   forget(direct) {
-    const key = direct?.video && this.byUrl.get(direct.video);
+    const key = direct?.video && this.byUrl.get(pairOf(direct));
     if (!key) return;
     this.entries.delete(key);
-    this.byUrl.delete(direct.video);
+    this.byUrl.delete(pairOf(direct));
   }
 
   handleFor(key) {

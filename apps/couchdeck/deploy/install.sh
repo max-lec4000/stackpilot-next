@@ -125,7 +125,8 @@ for d in /opt/stackpilot/node/bin /usr/local/bin /usr/bin; do
 done
 if [ -z "$NPM_DIR" ]; then
   echo "Hinweis: Node.js (npm) nicht gefunden – Couchdeck wird ohne „YouTube vom Mobilgerät streamen“ installiert."
-elif ( cd "$PREFIX/app.new" && PATH="$NPM_DIR:$PATH" npm ci --omit=dev --ignore-scripts --no-audit --no-fund ); then
+elif ( cd "$PREFIX/app.new" && PATH="$NPM_DIR:$PATH" npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+       && "$NPM_DIR/node" deploy/patch-cast.js node_modules/yt-cast-receiver ); then
   echo "Streamen vom Mobilgerät: eingerichtet."
 else
   rm -rf "$PREFIX/app.new/node_modules"

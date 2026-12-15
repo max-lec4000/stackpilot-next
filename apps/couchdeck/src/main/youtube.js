@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const config = require('./config');
 const { RouteProxy } = require('./youtube-route');
+const { ytStreams } = require('./youtube-tracks');
 
 const BIN = process.env.COUCHDECK_YTDLP || '/opt/couchdeck/bin/yt-dlp';
 // Von der YouTube-Anmeldung in Couchdeck geschrieben (siehe youtube-login.js)
@@ -280,15 +281,8 @@ class YouTube {
     const url = `https://www.youtube.com/watch?v=${entry.id}`;
     const attempt = async (route, extra) => {
       const out = await run([...(await this.baseArgs(route)), ...extra, '-f', this.formatString(), '-J', url], 40000);
-      const d = JSON.parse(out);
-      const parts = d.requested_formats || [d];
-      const video = parts.find((f) => f.vcodec && f.vcodec !== 'none') || parts[0];
-      // Ton = die andere angeforderte Spur. Achtung: yt-dlp meldet bei HLS-Tonspuren den Codec oft
-      // als unbekannt (acodec leer) – eine Suche nach "acodec" fand sie nicht, das Video lief stumm.
-      const audio = parts.find((f) => f !== video) || null;
-      if (!video?.url) throw new Error('keine Stream-Adresse');
-      if (parts.length > 1 && !audio?.url) throw new Error('keine Ton-Adresse');
-      return { at: Date.now(), video: video.url, audio: audio?.url || null, duration: d.duration || null, height: video.height || null };
+      // samt allen Tonspuren und Auflösungen zum Umschalten im Player; Originalton hat Vorrang
+      return { at: Date.now(), ...ytStreams(JSON.parse(out)) };
     };
     // Stream-Adressen gelten nur für die Internetadresse, über die sie abgefragt wurden:
     // mpv und die Segmentlisten laden deshalb über denselben Weg (route/proxy).

@@ -2,6 +2,23 @@
 
 Neueste Version oben. Bis 0.23.0 standen diese Einträge im gemeinsamen `CHANGELOG.md` des Repositorys.
 
+## YouTube: Tonspur und Qualität im Player wählen (Couchdeck 0.25.0)
+
+- **Tonspur wählen:** Hat ein YouTube-Video mehrere Tonspuren, stehen sie im Player-Menü (Original zuerst, dann Deutsch und
+  Englisch; mit „synchronisiert“ bzw. „automatisch übersetzt“). Die Tonspur-Taste wechselt zwischen Original, Deutsch und
+  Englisch. Gestartet wird immer mit dem **Originalton**.
+- Gibt es nur eine Tonspur, sagt Couchdeck das („Nur eine Tonspur: Deutsch“) – bisher stand dort „Tonspur gewechselt“,
+  obwohl sich nichts änderte. Ebenso „Keine Untertitel“.
+- **Qualität wählen:** alle Auflösungen des Videos im Player-Menü. Gilt nur für das laufende Video; die Vorgabe bleibt
+  Einstellungen → YouTube → Höchste Qualität.
+- Beides auch in der Weboberfläche (Läuft gerade → Spuren & Kapitel → Ton & Untertitel). Umgeschaltet wird an derselben Stelle und ohne neue Anfrage
+  an YouTube; klappt es nicht, geht es mit der vorherigen Wahl weiter.
+- **YouTube vom Mobilgerät streamen geht wieder:** YouTube verlangt seit Mitte Dezember 2026 bei der Anmeldung eines
+  Empfängers ein zusätzliches Geheimnis. Mobilgeräte sehen Couchdeck danach als neues Gerät.
+- **Keine Endlosschleife mehr**, wenn die Anmeldung scheitert oder das Internet ausfällt: neuer Versuch nach 1, 5, 30 und
+  120 Minuten, danach alle 6 Stunden. Vorher fragte Couchdeck ohne Pause an und füllte das Protokoll.
+- Das Protokoll `session.log` wird ab 20 MB auf das letzte 1 MB gekürzt.
+
 ## „Deine Anfrage ist da“, Neu hinzugefügt, Musik gleich laut, Update-Hinweis (Couchdeck 0.24.0)
 
 Enthält auch alles aus 0.23.0 (nicht einzeln veröffentlicht).

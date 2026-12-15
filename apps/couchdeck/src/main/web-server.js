@@ -59,8 +59,9 @@ const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const isToken = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const only = (a, keys) => !!a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).every((k) => keys.includes(k));
 /** Film-Zweitbildschirm: genau eine Angabe. */
-const isFilmAct = (a) => only(a, ['audio', 'sub', 'skip', 'next', 'sleep']) && Object.keys(a).length === 1
+const isFilmAct = (a) => only(a, ['audio', 'sub', 'quality', 'skip', 'next', 'sleep']) && Object.keys(a).length === 1
   && (a.audio == null || isInt(a.audio, 0, 999)) && (a.sub == null || isInt(a.sub, -1, 999))
+  && (a.quality == null || isInt(a.quality, 1, 9999))
   && [a.skip, a.next, a.sleep].every((x) => x == null || x === true);
 /** Wecker: Form prüft hier, Inhalt prüft alarms.js. */
 const isAlarm = (a) => only(a, ['id', 'on', 'time', 'days', 'source', 'volume', 'ramp']) && JSON.stringify(a).length < 600

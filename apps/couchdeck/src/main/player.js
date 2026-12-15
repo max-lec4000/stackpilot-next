@@ -11,6 +11,7 @@ const { TICKS } = require('./jellyfin');
 const sound = require('./sound');
 const config = require('./config');
 const { HlsTrimmer } = require('./hls');
+const { ytVariant, langBase } = require('./youtube-tracks');
 
 const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
 const socketPath = (role) => path.join(runtimeDir, `couchdeck-mpv-${process.pid}${role === 'music' ? '-musik' : ''}.sock`);
@@ -448,7 +449,7 @@ class Player extends EventEmitter {
     await this.playCurrent();
   }
 
-  async playYtCurrent(entry, { start = null, recoveries = 0 } = {}) {
+  async playYtCurrent(entry, { start = null, recoveries = 0, pick = null } = {}) {
     const t0 = Date.now();
     await this.ensureMpv();
     // SponsorBlock parallel abfragen – nicht auf die Antwort warten
@@ -458,7 +459,7 @@ class Player extends EventEmitter {
       item: { Id: entry.id, Name: entry.title, Type: 'YouTube', channel: entry.channel },
       entry, info: null, audioMap: new Map(), subMap: new Map(), segments: [],
       audioIndex: null, subtitleIndex: -1, started: false, skippedSegments: new Set(), endReason: null,
-      recoveries,
+      recoveries, pick, // pick: im Player gewählte Tonspur/Auflösung (nur dieses Video)
     };
     const cur = this.current;
     segP.then((segs) => { if (this.current === cur) cur.segments = segs; });
@@ -470,7 +471,7 @@ class Player extends EventEmitter {
     // Schneller Weg: vorab ermittelte direkte Stream-Adressen; sonst wie bisher über den ytdl-Hook
     const gen = this.loadGen;
     let resolveError = null;
-    const direct = await this.yt.resolve(entry).catch((e) => { resolveError = e; return null; });
+    const direct = ytVariant(await this.yt.resolve(entry).catch((e) => { resolveError = e; return null; }), pick);
     if (this.current !== cur || gen !== this.loadGen) return; // inzwischen abgebrochen oder etwas anderes gestartet
     if (resolveError && (resolveError.code === 'YOUTUBE_BOT_CHECK' || /sign in/i.test(resolveError.message))) {
       const botCheck = resolveError.code === 'YOUTUBE_BOT_CHECK';
@@ -487,8 +488,7 @@ class Player extends EventEmitter {
     if (direct?.video) {
       cur.direct = direct;
       // Segmentliste holen → Start/Sprünge über gekürzte Playlists (siehe hls.js)
-      const fetchText = direct.route ? (u, t) => this.yt.routes.fetchText(direct.route, u, t) : null;
-      cur.trim = await this.hls.prepare(direct, { fetchText }).catch(() => null);
+      cur.trim = await this.ytPrepare(direct);
       if (this.current !== cur || gen !== this.loadGen) return;
       cur.fullDuration = cur.trim?.total || direct.duration || 0;
       if (cur.fullDuration) { this.state.duration = cur.fullDuration; this.osc('duration', cur.fullDuration); }
@@ -519,6 +519,7 @@ class Player extends EventEmitter {
     this.startYtHealth(cur);
     if (resume) this.osd(`Fortgesetzt bei ${Math.floor(resume / 60)}:${String(Math.floor(resume % 60)).padStart(2, '0')}`);
     this.osc('theme', 'yt'); // Bedienleiste in YouTube-Rot
+    this.publishYt();
     await this.mpv.set('volume', 100).catch(() => {});
     await this.mpv.set('pause', false).catch(() => {});
     this.yt.addHistory(entry);
@@ -536,6 +537,7 @@ class Player extends EventEmitter {
     if (this.mpvTainted) await this.restartMpv('vorige YouTube-Wiedergabe hing').catch(() => {});
     await this.ensureMpv();
     this.osc('series', ''); // Serienangaben im Menü nur bei Jellyfin-Folgen (werden unten neu gesetzt)
+    this.osc('yt', ''); // Tonspuren/Qualität nur bei YouTube
     // startAt: Startstelle (z. B. vom Mobilgerät übernommen, das gerade bei 3:20 war)
     if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
     if (typeof id === 'string' && id.startsWith('nd-')) return this.playNdCurrent(id, opts, gen);
@@ -716,24 +718,95 @@ class Player extends EventEmitter {
       if (this.current !== cur) return;
       const to = cur.pendingSeek;
       cur.pendingSeek = null;
-      cur.endReason = 'switch'; // end-file des alten Streams nicht als Ende werten
-      cur.reloading = true;
-      cur.didReload = true;
-      await this.mpv.set('force-window', 'yes').catch(() => {}); // Fenster bleibt offen (kein Flackern zur Oberfläche)
-      const [url, opts] = this.ytLoadArgs(cur, to);
-      const from = this.state.pos;
-      this.state.pos = to;
-      cur.seekStarted = Date.now();
-      await this.mpv.command('loadfile', url, 'replace', opts).catch((e) => this.emit('log', 'YouTube-Sprung: ' + e.message));
-      this.osd(`Springe zu ${hms(to)} …`, 3000);
-      // Sicherheitsnetz: kommt nach 20 s kein Bild, mpv frisch starten und zurück an die alte Stelle
-      const started = cur.seekStarted;
-      cur.seekWatch = setTimeout(() => {
-        if (this.current !== cur || cur.seekStarted !== started || !cur.reloading) return;
-        this.emit('notice', 'Dorthin springen klappt gerade nicht – zurück zur alten Stelle.');
-        this.ytRecover(cur, `Sprung auf ${Math.round(to)} s hängt`, from);
-      }, 20000);
+      await this.ytReload(cur, to, {
+        text: `Springe zu ${hms(to)} …`, why: `Sprung auf ${Math.round(to)} s hängt`,
+        notice: 'Dorthin springen klappt gerade nicht – zurück zur alten Stelle.',
+      });
     }, 450);
+  }
+
+  /** YouTube-Stream an Sekunde `to` neu laden (Spulen außerhalb des Puffers, andere Tonspur/Auflösung). */
+  async ytReload(cur, to, { text, why, notice }) {
+    cur.endReason = 'switch'; // end-file des alten Streams nicht als Ende werten
+    cur.reloading = true;
+    cur.didReload = true;
+    await this.mpv.set('force-window', 'yes').catch(() => {}); // Fenster bleibt offen (kein Flackern zur Oberfläche)
+    const [url, opts] = this.ytLoadArgs(cur, to);
+    const from = this.state.pos;
+    this.state.pos = to;
+    cur.seekStarted = Date.now();
+    await this.mpv.command('loadfile', url, 'replace', opts).catch((e) => this.emit('log', 'YouTube-Neuladen: ' + e.message));
+    this.osd(text, 3000);
+    // Sicherheitsnetz: kommt nach 20 s kein Bild, mpv frisch starten und zurück an die alte Stelle
+    const started = cur.seekStarted;
+    clearTimeout(cur.seekWatch);
+    cur.seekWatch = setTimeout(() => {
+      if (this.current !== cur || cur.seekStarted !== started || !cur.reloading) return;
+      this.emit('notice', notice);
+      this.ytRecover(cur, why, from);
+    }, 20000);
+  }
+
+  /** Segmentliste holen – über denselben Weg, über den die Adressen abgefragt wurden. */
+  ytPrepare(direct) {
+    const fetchText = direct.route ? (u, t) => this.yt.routes.fetchText(direct.route, u, t) : null;
+    return this.hls.prepare(direct, { fetchText }).catch(() => null);
+  }
+
+  /** Tonspuren und Auflösungen des laufenden YouTube-Videos (Player-Menü, Weboberfläche). */
+  ytInfo() {
+    const d = this.current?.yt ? this.current.direct : null;
+    if (!d) return null;
+    return {
+      audio: (d.audios || []).map((a, i) => ({ index: i + 1, label: a.label, on: a.key === d.audioKey })),
+      quality: (d.videos || []).map((v) => ({ index: v.height, label: v.label, on: v.height === d.height })),
+    };
+  }
+
+  publishYt() {
+    const info = this.ytInfo();
+    return this.osc('yt', info ? JSON.stringify(info) : '');
+  }
+
+  /** Tonspur nach Nummer aus ytInfo(). */
+  ytSetAudio(index) {
+    const a = this.current?.direct?.audios?.[Number(index) - 1];
+    if (!a) return Promise.resolve(false);
+    return this.ytSwitch({ audio: a.key }, `Ton: ${a.label}`);
+  }
+
+  ytSetQuality(height) {
+    const v = this.current?.direct?.videos?.find((x) => x.height === Number(height));
+    if (!v) return Promise.resolve(false);
+    return this.ytSwitch({ height: v.height }, `Qualität: ${v.label} (nur dieses Video)`);
+  }
+
+  /**
+   * Tonspur/Auflösung wechseln: an derselben Stelle mit anderen Adressen neu laden. Klappt das nicht,
+   * geht es mit der vorherigen Wahl weiter. Gilt nur für das laufende Video.
+   */
+  async ytSwitch(change, text) {
+    const cur = this.current;
+    if (!cur?.yt || !cur.direct) return false;
+    if (this.loading || cur.reloading || cur.recovering || cur.switching) { this.osd('Einen Moment, das Video lädt noch …'); return false; }
+    const pick = { ...(cur.pick || {}), ...change };
+    const direct = ytVariant(cur.direct, pick);
+    if (direct.video === cur.direct.video && direct.audio === cur.direct.audio) { this.osd(text); return true; }
+    cur.switching = true;
+    this.osd(`${text} …`, 5000);
+    const trim = await this.ytPrepare(direct);
+    cur.switching = false;
+    if (this.current !== cur || cur.recovering) return false; // inzwischen beendet oder neu gestartet
+    if (cur.trim && !trim) { this.osd('Das lässt sich gerade nicht laden – es bleibt, wie es war.', 4000); return false; }
+    cur.prevPick = cur.pick;
+    cur.hasPrev = true;
+    cur.pick = pick; cur.direct = direct; cur.trim = trim;
+    this.emit('log', `YouTube: ${text}`);
+    this.publishYt();
+    this.emit('state', this.publicState());
+    if (cur.pendingSeek != null) return true; // gerade gespult: der Sprung lädt schon die neue Wahl
+    await this.ytReload(cur, this.state.pos, { text, why: 'Umschalten hängt', notice: 'Umschalten klappt gerade nicht – zurück zur vorherigen Wahl.' });
+    return true;
   }
   /**
    * loadfile-Adresse + Optionen für YouTube ab Sekunde `at`. Mit Segmentliste: gekürzte
@@ -779,7 +852,9 @@ class Player extends EventEmitter {
     this.setLoading(true, cur.entry.title);
     await this.restartMpv(why).catch((e) => this.emit('log', 'mpv-Neustart: ' + e.message));
     if (this.current !== cur) return; // inzwischen abgebrochen
-    await this.playYtCurrent(cur.entry, { start: Math.max(0, at || 0), recoveries: n })
+    // Scheitert gerade ein Umschalten, zurück zur Wahl davor
+    const pick = cur.hasPrev ? cur.prevPick : cur.pick;
+    await this.playYtCurrent(cur.entry, { start: Math.max(0, at || 0), recoveries: n, pick })
       .catch((e) => { this.emit('error', e.message); this.finish('error'); });
   }
 
@@ -985,6 +1060,19 @@ class Player extends EventEmitter {
   async cycle(kind) {
     if (!this.current) return;
     if (this.current.yt) {
+      if (kind === 'audio' && this.current.direct) {
+        // Taste wechselt nur zwischen Original, Deutsch und Englisch – manche Videos haben über 20 Spuren
+        const list = this.current.direct.audios || [];
+        if (list.length < 2) return this.osd(list[0]?.lang ? `Nur eine Tonspur: ${list[0].label}` : 'Nur eine Tonspur');
+        const quick = list.filter((a) => a.key === this.current.direct.audioKey || a.kind === 'original'
+          || (a.kind !== 'descriptive' && ['de', 'en'].includes(langBase(a.lang))));
+        if (quick.length < 2) return this.osd('Weitere Tonspuren im Menü');
+        const n = quick[(quick.findIndex((a) => a.key === this.current.direct.audioKey) + 1) % quick.length];
+        return this.ytSetAudio(list.indexOf(n) + 1);
+      }
+      const type = kind === 'audio' ? 'audio' : 'sub';
+      const count = ((await this.mpv.get('track-list').catch(() => null)) || []).filter((t) => t.type === type).length;
+      if (count < (kind === 'audio' ? 2 : 1)) return this.osd(kind === 'audio' ? 'Nur eine Tonspur' : 'Keine Untertitel');
       await this.mpv.command('cycle', kind === 'audio' ? 'aid' : 'sid').catch(() => {});
       return this.osd(kind === 'audio' ? 'Tonspur gewechselt' : 'Untertitel gewechselt');
     }
@@ -1069,7 +1157,7 @@ class Player extends EventEmitter {
       if (this.current && this.soundProfile) this.applySound().catch(() => {});
     } else if (e.event === 'playback-restart') {
       this.setLoading(false); // erstes Bild ist da
-      if (this.current?.reloading) { this.current.reloading = false; this.current.endReason = null; }
+      if (this.current?.reloading) { this.current.reloading = false; this.current.endReason = null; this.current.hasPrev = false; }
     } else if (e.event === 'file-loaded') {
       if (this.current?.reloading) this.osc('show');
       if (this.current?.fullDuration) this.osc('duration', this.current.fullDuration); // nach mpv-Neustart erneut

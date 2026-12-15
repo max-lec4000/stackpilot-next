@@ -370,6 +370,8 @@ test('W2b: Freigabeliste für Musik, Film, Wecker, Jam; Vorschaubilder nur mit W
   assert.equal(ok('film-act', { audio: 2 }), true);
   assert.equal(ok('film-act', { sub: -1 }), true);
   assert.equal(ok('film-act', { audio: 2, sub: 1 }), false, 'genau eine Angabe');
+  assert.equal(ok('film-act', { quality: 1080 }), true, 'YouTube-Auflösung');
+  assert.equal(ok('film-act', { quality: '1080' }), false);
   assert.equal(ok('film-act', { skip: true }), true);
   assert.equal(ok('film-act', { skip: 'ja' }), false);
   assert.equal(ok('film-act', { seek: 5 }), false);

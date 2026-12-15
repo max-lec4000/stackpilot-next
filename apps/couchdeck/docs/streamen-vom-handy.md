@@ -19,4 +19,9 @@ Mobilgerät bei 3:20 war, sieht am TV ab 3:20 weiter.
 - Netz: UDP 1900 (SSDP, Multicast) und TCP 8099 (DIAL), gebunden an die Heimnetz-Adresse – nicht im Tailnet.
   Couchdeck hält wie jeder Smart-TV eine Verbindung zu YouTubes Lounge-Dienst offen, solange Streamen an ist.
 - Code: `src/main/cast.js`; Abhängigkeiten kommen im NAS-Abbild per `npm ci` aus `package-lock.json`.
+  `deploy/patch-cast.js` korrigiert sie danach an zwei Stellen: Anmeldung mit `screenIdSecret` (seit Mitte Dezember 2026
+  Pflicht, Vorlage: [Pull Request 12](https://github.com/patrickkfkan/yt-cast-receiver/pull/12)) und keine endlose
+  Neuanmeldung nach einem Fehler. Passt eine Stelle nicht, bricht der Bau ab. Erscheint eine neue Version der Bibliothek
+  mit beidem, kann das Skript weg.
+- Scheitert die Anmeldung, versucht es Couchdeck nach 1, 5, 30 und 120 Minuten erneut, danach alle 6 Stunden.
   Fehlt die Bibliothek (z. B. alte Installation ohne `node_modules`), bleibt Streamen einfach aus.

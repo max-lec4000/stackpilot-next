@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const http = require('node:http');
 
 assert.ok(['sp-test', 'test-ubuntu'].includes(os.hostname()), 'Nur in einer Test-VM (sp-test, test-ubuntu)');
@@ -56,7 +56,10 @@ async function until(fn, ms, what) {
   throw new Error(`${what} nicht erreicht`);
 }
 const results = [];
+// Beim Entwickeln: CD_NUR=<Suchmuster> führt nur passende Schritte aus (der Start läuft immer)
+const ONLY = process.env.CD_NUR ? new RegExp(process.env.CD_NUR) : null;
 async function step(name, fn) {
+  if (ONLY && results.length >= 2 && !ONLY.test(name)) return;
   try { await fn(); results.push(true); console.log('✓', name); } catch (e) {
     results.push(false); console.log('✗', name, '–', e.message);
     if (results.filter((x) => !x).length === 1) logTail(40, true); // beim ersten Fehler: was sagt Couchdeck?
@@ -72,7 +75,12 @@ async function startNavidrome() {
   const gen = 'for a in 1 2; do for t in 1 2 3; do d="/m/ND Band $a/ND Album $a"; mkdir -p "$d"; ' +
     '/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((300+a*50+t*20)):duration=40" ' +
     '-metadata title="ND Lied $a.$t" -metadata artist="ND Band $a" -metadata album="ND Album $a" -metadata genre=Rock ' +
-    '-metadata date=199$a -metadata track=$t "$d/0$t.mp3"; done; done';
+    '-metadata date=199$a -metadata track=$t "$d/0$t.mp3"; done; done; ' +
+    // weitere kurze Alben mit Cover, damit Startseite, Kategorien und Suche etwas zu zeigen haben
+    'i=0; for c in 8a4fff 2f9e8f d9822b c2416b 3b6fd1 6aa84f b5533c 7d6b91 168aad e0a458 5e548e 9c6644; do i=$((i+1)); n=$(printf %02d $i); d="/m/Cover Band $n/Cover Album $n"; mkdir -p "$d"; ' +
+    '/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -f lavfi -i "color=c=0x$c:s=300x300" -frames:v 1 "$d/cover.jpg"; ' +
+    '/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((300+i*30)):duration=20" ' +
+    '-metadata title="Lied $n" -metadata artist="Cover Band $n" -metadata album="Cover Album $n" -metadata genre=Jazz -metadata date=20$n -metadata track=1 "$d/01.mp3"; done';
   const uid = `${process.getuid()}:${process.getgid()}`;
   docker('run', '--rm', '--user', uid, '--entrypoint', '/bin/sh', '-v', `${path.join(dir, 'music')}:/m`, ff, '-c', gen);
   fs.writeFileSync(path.join(dir, 'music', 'Playlists', 'Test-Export.m3u'), '#EXTM3U\n../ND Band 1/ND Album 1/01.mp3\n../ND Band 2/ND Album 2/02.mp3\n');
@@ -84,7 +92,7 @@ async function startNavidrome() {
   await r.text();
   const sub = (x) => fetch(`${ND_BASE}/rest/${x}?u=max&p=geheim123&v=1.16.1&c=test&f=json`).then((y) => y.json()).then((y) => y['subsonic-response']);
   await sub('startScan');
-  await until(async () => { const st = (await sub('getScanStatus')).scanStatus; return !st.scanning && st.count >= 6; }, 60000, 'Navidrome-Scan');
+  await until(async () => { const st = (await sub('getScanStatus')).scanStatus; return !st.scanning && st.count >= 18; }, 60000, 'Navidrome-Scan');
 }
 const data = path.join(T, 'data'); const link = path.join(T, 'link'); const ctl = path.join(link, 'control');
 const rd = (p) => sudo('cat', p);
@@ -479,6 +487,142 @@ async function screenshot(port, file) {
     assert.ok(Number(procs) >= 2, 'zwei mpv-Prozesse (Video + Musik): ' + procs);
     assert.match(dexec("pgrep -fa 'couchdeck-mpv-.*-musik' || true"), /--vid=no/, 'Musik-mpv ohne Bild');
   });
+  await step('Maus mit echten Tasten: Daumen hinten/vorn, Rechtsklick, Rad – an Oberfläche, Player und kleinem Video; ein Klick beendet nie', async () => {
+    const sw = 'export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/couchdeck/sway-ipc.*.sock | head -1); ';
+    // Virtuelle Fünf-Tasten-Maus (uinput): echte Tasten wie von Max' Maus; den Zeiger setzt sway
+    const mouse = spawn('sudo', ['-n', 'python3', path.join(__dirname, 'vmaus.py')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const answers = []; let buf = '';
+    mouse.stdout.on('data', (d) => { buf += d; const l = buf.split('\n'); buf = l.pop(); for (const x of l) answers.shift()?.(x); });
+    const reply = () => Promise.race([new Promise((res) => answers.push(res)), sleep(5000).then(() => { throw new Error('virtuelle Maus antwortet nicht'); })]);
+    const tell = async (x) => { const a = reply(); mouse.stdin.write(`${x}\n`); await a; };
+    const press = (b) => tell(`p ${b}`);
+    const wheel = (n) => tell(`w ${n}`);
+    let mpv = () => {};
+    try {
+    await reply();
+    await until(() => /Fünf|Dongle/.test(dexec(`${sw}swaymsg -t get_inputs -r`)), 8000, 'Maus in sway');
+    const pointAt = async (x, y) => { dexec(`${sw}swaymsg -q 'seat - cursor set ${Math.round(x)} ${Math.round(y)}'`); await tell('m 1 1'); await sleep(150); };
+    const ui = (js) => evaluate(9333, js);
+    const sock = dexec("pgrep -a -x mpv | grep -v -- '-musik' | grep -o 'input-ipc-server=[^ ]*' | head -1").trim().split('=')[1];
+    mpv = (...cmd) => {
+      const js = `const s=require('net').connect('${sock}');let b='';s.on('connect',()=>s.write(JSON.stringify({command:${JSON.stringify(cmd)},request_id:77})+String.fromCharCode(10)));`
+        + `s.on('data',(d)=>{b+=d;for(const l of b.split(String.fromCharCode(10))){try{const m=JSON.parse(l);if(m.request_id===77){console.log(JSON.stringify(m.data??null));process.exit(0);}}catch{}}});setTimeout(()=>process.exit(1),4000);`;
+      return JSON.parse(dexec(`ELECTRON_RUN_AS_NODE=1 /opt/couchdeck/electron/electron -e '${js.replace(/'/g, "'\\''")}'`).trim() || 'null');
+    };
+    const open = () => mpv('get_property', 'user-data/couchdeck/open');
+    const running = async () => (await ui('!!S.player?.video?.active')) === true;
+    const shot = (name) => {
+      if (!SHOTS) return;
+      mpv('screenshot-to-file', `/tmp/${name}.png`, 'window');
+      fs.mkdirSync(SHOTS, { recursive: true });
+      try { fs.writeFileSync(path.join(SHOTS, `${name}.png`), execFileSync('sudo', ['docker', 'exec', '-u', '568', NAME, 'cat', `/tmp/${name}.png`], { maxBuffer: 64e6 })); } catch (e) { console.log('  kein Bild', name, e.message.split('\n')[0]); }
+    };
+
+    // 1) Oberfläche: Kachel unter dem Zeiger, nicht die markierte
+    // Testfilm wieder „ungesehen“ (frühere Schritte haben ihn gespielt), sonst fehlt er auf der Startseite
+    await ui("cd.call('jf:items', { recursive: true, includeItemTypes: 'Movie', searchTerm: 'Couchdeck Testfilm' }).then((r) => cd.call('jf:setPlayed', { id: r.Items[0].Id, played: false })).then(() => { switchSection('kino', { reset: true }); })");
+    await sleep(1500);
+    const cards = await until(() => ui(`(() => { if (S.overlay) closeOverlay(); switchSection('kino'); while (S.stack.length > 1) pop();
+      const l = [...S.stack[0].node.querySelectorAll('.card.focusable')].filter((c) => c.item && c.offsetParent);
+      if (!l.length) return null; l[0].scrollIntoView({ block: 'center' }); setFocus(S.stack[0].node.querySelector('.focusable'), { scroll: false });
+      const r = l[0].getBoundingClientRect(); return { n: l.length, id: l[0].item.Id, title: l[0].item.SeriesName || l[0].item.Name, x: r.left + r.width / 2, y: r.top + r.height / 3 }; })()`), 15000, 'Kachel im Kino');
+    await sleep(700);
+    const at = await ui(`(() => { const c = [...S.stack[0].node.querySelectorAll('.card.focusable')].find((x) => x.item?.Id === '${cards.id}'); const r = c.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 3 }; })()`);
+    await pointAt(at.x, at.y);
+    await press('extra');
+    assert.equal(await until(() => ui("document.querySelector('#overlay .infopop h2')?.textContent"), 5000, 'Daumen vorn: Infos'), cards.title);
+    await press('extra');
+    await until(() => ui(`!S.overlay && S.stack.length === 2 && S.stack.at(-1).itemId === '${cards.id}'`), 5000, 'Daumen vorn nochmal: Detailseite');
+    await press('side');
+    await until(() => ui('S.stack.length === 1'), 5000, 'Daumen hinten: zurück');
+    await sleep(700);
+    await pointAt(at.x, at.y);
+    await press('right');
+    assert.match(await until(() => ui("document.querySelector('#overlay .queue-dialog')?.innerText"), 5000, 'Rechtsklick: Menü zur Kachel'), /Abspielen[\s\S]*Detailseite[\s\S]*Infos/);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'maus-kachelmenue.png'));
+    await press('side');
+    await until(() => ui('!S.overlay && S.stack.length === 1'), 5000, 'Daumen hinten schließt das Menü');
+    await pointAt(12, 500);
+    await press('right');
+    await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Rechtsklick auf freie Fläche: Hauptmenü');
+    await press('right');
+    await until(() => ui('!S.overlay'), 5000, 'Rechtsklick schließt das Hauptmenü');
+    // Seite „Tastenbelegung“ mit Maus-Spalte
+    const ctl = await ui("(async () => { push(controlsScreen()); await new Promise((r) => setTimeout(r, 300)); const t = S.stack.at(-1).node.innerText; return t; })()");
+    assert.match(ctl, /Daumen hinten[\s\S]*Daumen vorn[\s\S]*Rechtsklick/);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'maus-tastenbelegung.png'));
+    await ui('pop()');
+
+    // 2) Player im Vollbild (die Testeinstellungen spielen sonst ohne Fenster: --vo=null; der Ton bleibt stumm)
+    mpv('set_property', 'vo', 'wlshm');
+    mpv('set_property', 'loop-file', 'inf'); // der Testfilm ist nur 60 s lang
+    await ui("cd.call('sys:setting', { section: 'player', key: 'autoplayNext', value: false }).then(() => cd.call('jf:items', { recursive: true, includeItemTypes: 'Movie', searchTerm: 'Couchdeck Testfilm' })).then((r) => cd.call('player:play', { ids: [r.Items[0].Id], startTicks: 0 }))");
+    await until(() => ui('S.player?.video?.active && !S.player.video.paused && S.player.video.pos > 0.5'), 20000, 'Film läuft');
+    const out = JSON.parse(dexec(sw + 'swaymsg -t get_outputs -r')).find((o) => o.active).rect;
+    const k = out.height / 1080;
+    await pointAt(out.width * 0.3, out.height * 0.4);
+    await press('side'); await sleep(600);
+    assert.equal(await running(), true, 'ein Klick hinten beendet nicht');
+    await sleep(3200);
+    await press('right');
+    await until(() => open() === 'menu', 4000, 'Rechtsklick: Player-Menü');
+    await wheel(-2); await sleep(300); shot('maus-player-menue');
+    await press('side');
+    await until(() => open() === '', 4000, 'Daumen hinten schließt das Player-Menü');
+    await press('right'); await until(() => open() === 'menu', 4000, 'Menü auf'); await press('right'); await until(() => open() === '', 4000, 'Rechtsklick schließt das Menü');
+    await press('extra');
+    await until(() => open() === 'info', 4000, 'Daumen vorn: Infos im Video');
+    await sleep(400); shot('maus-infos-film');
+    await press('side');
+    await until(() => open() === '', 4000, 'Daumen hinten schließt die Infos');
+    assert.equal(await running(), true, 'Film läuft noch');
+    // Rad über der Zeitleiste spult (2 Rasten = 20 s)
+    mpv('set_property', 'pause', true);
+    const before = mpv('get_property', 'time-pos');
+    await pointAt(out.width * 0.5, out.height - 172 * k); await sleep(400);
+    await wheel(2); await sleep(1500);
+    const after = mpv('get_property', 'time-pos');
+    assert.ok(Math.abs(after - before - 20) < 3, `Rad über der Zeitleiste spult 20 s vor (${before} → ${after})`);
+    mpv('set_property', 'pause', false);
+
+    // 3) Infos nochmal: Detailseite, Film läuft klein weiter
+    await pointAt(out.width * 0.3, out.height * 0.4);
+    await press('extra'); await until(() => open() === 'info', 4000, 'Infos'); await press('extra');
+    await until(() => ui('S.pip?.active && S.stack.length === 2 && !!S.stack.at(-1).itemId'), 10000, 'Detailseite neben dem kleinen Video');
+    assert.equal(await running(), true, 'Film läuft klein weiter');
+    if (SHOTS) { await sleep(600); await screenshot(9333, path.join(SHOTS, 'maus-detail-neben-video.png')); }
+    const r = await ui('S.pip.rect');
+    const small = () => pointAt(r.x + r.w / 2, r.y + r.h / 2);
+    const focusUi = () => { const f = (n) => (n.focused ? n : (n.nodes || []).concat(n.floating_nodes || []).map(f).find(Boolean)); return f(JSON.parse(dexec(sw + 'swaymsg -t get_tree -r')))?.app_id !== 'couchdeck-player'; };
+    await small(); await press('side');
+    await until(() => ui('S.stack.length === 1'), 5000, 'Daumen hinten über dem kleinen Video: Oberfläche geht zurück');
+    await until(focusUi, 3000, 'Tastatur bleibt bei der Oberfläche');
+    await press('right'); await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Rechtsklick über dem kleinen Video: Hauptmenü');
+    await press('side'); await until(() => ui('!S.overlay'), 5000, 'Menü zu');
+    await press('extra'); await until(() => ui("!!document.querySelector('#overlay .infopop')"), 5000, 'Daumen vorn über dem kleinen Video: Infos');
+    await press('side'); await until(() => ui('!S.overlay'), 5000, 'Infos zu');
+    assert.equal(await running(), true, 'Film läuft nach allen Klicks auf das kleine Video');
+    await press('middle'); await until(() => ui('!S.pip?.active'), 8000, 'Rad drücken: zurück ins Vollbild');
+    await pointAt(out.width * 0.3, out.height * 0.4); await sleep(500);
+    await press('middle'); await until(() => ui('!!S.pip?.active'), 8000, 'Rad drücken: Bild-in-Bild');
+    await small(); await press('middle'); await until(() => ui('!S.pip?.active'), 8000, 'und zurück');
+    await pointAt(out.width * 0.3, out.height * 0.4); await sleep(3200);
+
+    // 4) Daumentasten tauschen und zweimal „zurück“ beendet
+    await ui("cd.call('sys:setting', { section: 'mouse', key: 'swap', value: true })");
+    await press('side'); await until(() => open() === 'info', 4000, 'vertauscht: hinten = Infos');
+    await press('extra'); await until(() => open() === '', 4000, 'vertauscht: vorn = zurück');
+    await ui("cd.call('sys:setting', { section: 'mouse', key: 'swap', value: false })");
+    await press('side'); await sleep(700);
+    assert.equal(await running(), true, 'erst Rückfrage');
+    await press('side');
+    await until(async () => !(await running()), 8000, 'zweimal hinten beendet');
+    await ui("cd.call('sys:setting', { section: 'player', key: 'autoplayNext', value: true })");
+    // Der kurze Film gilt nach dem Schritt oft als gesehen; dann fiele er später zu Recht von „Später ansehen“
+    await sleep(2000);
+    await ui(`cd.call('jf:setPlayed', { id: '${cards.id}', played: false })`);
+    } finally { mouse.stdin.end(); mpv('set_property', 'vo', 'null'); mpv('set_property', 'loop-file', 'no'); }
+  });
   await step('Startlautstärke gilt auch für einen später auftauchenden Ausgang – einmal je Start', async () => {
     // Stummer Testausgang (gibt nichts aus), mit gemerkter Lautstärke 100 % und von außen zum
     // Standard gemacht – wie WirePlumber, wenn der AirPlay-Lautsprecher nach dem Start auftaucht
@@ -501,6 +645,7 @@ async function screenshot(port, file) {
   });
   async function ndStep() {
     await startNavidrome();
+    await longPlaylist();
     const r = await evaluate(9333, `(async () => {
       const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };
       const top = () => document.querySelector('#screens .screen:not([hidden]):last-child') || [...document.querySelectorAll('.screen:not([hidden])')].at(-1);
@@ -511,10 +656,9 @@ async function screenshot(port, file) {
       const st = await cd.call('nd:profile-add', { user: 'max', password: 'geheim123', name: 'Max' });
       const mixes = await cd.call('nd:mixes-run');
       switchSection('music', { reset: true });
-      const homeOk = await wait(() => top()?.querySelectorAll('.nd-card').length >= 4);
+      const homeOk = await wait(() => top()?.querySelectorAll('.nd-card').length >= 4 && !top().querySelector('.spinner'));
       const homeText = top().innerText;
-      const home = await cd.call('nd:home');
-      const album = home.newest[0];
+      const album = (await cd.call('nd:find', { term: 'ND Album 1', kind: 'albums' })).albums[0];
       // wie die Oberfläche: als Bild (img-src erlaubt cdcover:, Datenabrufe per fetch bleiben gesperrt)
       const cover = await new Promise((res) => { const im = new Image(); im.onload = () => res({ ok: true, w: im.naturalWidth }); im.onerror = () => res({ ok: false }); im.src = 'cdcover://nd/' + encodeURIComponent(album.cover) + '?s=120'; });
       push(albumScreen(ndAlbumStub(album)));
@@ -546,7 +690,7 @@ async function screenshot(port, file) {
       for (let i = 0; i < 5; i++) await cd.call('music:sleep');
       const sleepOff = await wait(() => !/Schlaf/.test(status()), 3000);
       const pos0 = S.player.music.pos;
-      return { before, wrong, profiles: st.profiles.length, mixes: mixes.profiles?.max, homeOk, homeText: homeText.slice(0, 400), cover, albumButtons,
+      return { before, wrong, profiles: st.profiles.length, mixes: mixes.profiles?.max, homeOk, homeText: homeText.slice(0, 1500), cover, albumButtons,
         playing, npCover, rows, heart, starred, lyrics, moreRows, sleepOn, sleepOff, pos0 };
     })()`, 90000);
     assert.equal(r.before.configured, true, 'Navidrome-Adresse aus der Umgebung');
@@ -555,7 +699,9 @@ async function screenshot(port, file) {
     assert.equal(r.profiles, 1);
     assert.ok(r.mixes && !r.mixes.error && r.mixes.smart.total >= 6, 'Mixe: ' + JSON.stringify(r.mixes));
     assert.equal(r.homeOk, true, 'Startseite mit Karten');
-    assert.match(r.homeText, /es hört: Max/); assert.match(r.homeText, /Für dich/); assert.match(r.homeText, /Neu in der Bibliothek/);
+    assert.match(r.homeText, /Es hört: Max/);
+    for (const re of [/Suchen/, /Playlists/, /Alben/, /Künstler/, /Titel/, /Genres/, /Mehr/, /Lieblings-Playlists/, /Für dich/]) assert.match(r.homeText, re);
+    for (const re of [/Lieblingsalben/, /Rückblick/, /Musik-Einstellungen/]) assert.doesNotMatch(r.homeText, re, 'Startseite bleibt schlank');
     assert.ok(r.cover.ok && r.cover.w > 0, 'Cover über cdcover://: ' + JSON.stringify(r.cover));
     assert.ok(r.albumButtons.some((t) => /Radio ab Album/.test(t)) && !r.albumButtons.some((t) => /Albumdetails/.test(t)), r.albumButtons.join('|'));
     assert.equal(r.playing, true, 'Navidrome-Titel läuft im Musik-Player');
@@ -565,6 +711,7 @@ async function screenshot(port, file) {
     assert.match(r.lyrics, /Kein Liedtext/);
     for (const re of [/Zum Album/, /Zum Künstler/, /Radio ab diesem Titel/, /Zu einer Playlist/]) assert.ok(r.moreRows.some((t) => re.test(t)), 'Mehr (Navidrome): ' + r.moreRows.join('|'));
     assert.equal(r.sleepOn, true, 'Schlaf-Timer 15 min'); assert.equal(r.sleepOff, true, 'Schlaf-Timer wieder aus');
+    await musicPagesStep();
     const r2 = await evaluate(9333, `(async () => {
       const wait = async (fn, ms = 20000) => { for (let i = 0; i < ms / 250 && !fn(); i++) await new Promise((r) => setTimeout(r, 250)); return !!fn(); };
       const top = () => [...document.querySelectorAll('.screen:not([hidden])')].at(-1);
@@ -598,6 +745,101 @@ async function screenshot(port, file) {
     assert.equal(r2.enabled, false, 'Profil entfernt');
     assert.doesNotMatch(appLog(), /geheim123/, 'Passwort nicht im Protokoll');
     assert.equal(sudo('stat', '-c', '%a', path.join(data, '.config', 'couchdeck', 'config.json')).trim(), '600', 'Konfiguration (mit Passwörtern) nur für den Besitzer');
+  }
+  /** Abgleich langer Playlists gegen das echte Navidrome (es nummeriert nach jedem Löschen neu). */
+  async function longPlaylist() {
+    const { Navidrome } = require('../../apps/couchdeck/src/main/navidrome.js');
+    const nd = new Navidrome({ url: ND_BASE, user: 'max', password: 'geheim123' });
+    const ids = (await nd.songsBy({ end: 18 })).map((t) => t.id);
+    const many = (n, from) => Array.from({ length: n }, (_, i) => ids[(i + from) % ids.length]);
+    const id = await nd.savePlaylist({ name: 'Lang', comment: '' });
+    for (const want of [many(443, 0), many(454, 5), many(3, 1)]) {
+      await nd.setPlaylistTracks(id, want);
+      assert.deepEqual((await nd.playlistTrackRows(id)).map((r) => `nd-${r.mediaFileId}`), want, `Playlist mit ${want.length} Titeln`);
+    }
+    await nd.removePlaylist(id);
+  }
+  /** Startseite, Lieblings-Playlists, Kategorien und Suche, wie sie jemand am Fernseher bedient. */
+  async function musicPagesStep() {
+    const js = `const wait = async (fn, ms = 15000) => { for (let i = 0; i < ms / 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 200)); return !!fn(); };
+      const top = () => [...document.querySelectorAll('.screen:not([hidden])')].at(-1);
+      const fire = (b) => b.dispatchEvent(new Event('cdselect'));
+      const btn = (re, root = top()) => [...root.querySelectorAll('button.focusable')].find((b) => re.test(b.textContent));
+      const row = (re) => [...top().querySelectorAll('.row')].find((r) => re.test(r.querySelector('h2')?.textContent || ''));
+      const titles = (root) => [...root.querySelectorAll('.card .title')].map((t) => t.textContent);
+      const ready = (fn) => wait(() => !top().querySelector('.spinner') && fn());`;
+    const run = (body, ms = 40000) => evaluate(9333, `(async () => { ${js} ${body} })()`, ms);
+    const pic = async (name) => { if (SHOTS) { await sleep(900); await screenshot(9333, path.join(SHOTS, `musik-${name}.png`)); } };
+    const a = await run(`
+      const ids = (await cd.call('nd:list', { kind: 'tracks', sort: 'az' })).items.map((t) => t.id);
+      for (const [n, k] of [['Café am Abend', 6], ['Sport schnell', 9], ['Putzmusik', 12]]) await cd.call('nd:playlist-create', { name: n, ids: ids.slice(0, k) });
+      switchSection('music', { reset: true });
+      await ready(() => row(/Lieblings-Playlists/));
+      fire(btn(/☰ Playlists/));
+      await ready(() => top().querySelectorAll('.grid .card').length >= 4);
+      return { cards: titles(top()), groups: [...top().querySelectorAll('.nd-group')].map((x) => x.textContent) };`);
+    assert.deepEqual(a.groups, ['Deine Playlists', 'Automatische Mixe']);
+    for (const n of ['Café am Abend', 'Sport schnell', 'Putzmusik', 'Test-Export']) assert.equal(a.cards.filter((x) => x === n).length, 1, `${n} genau einmal: ` + a.cards.join('|'));
+    const b = await run(`
+      const card = [...top().querySelectorAll('.card')].find((c) => /Café am Abend/.test(c.textContent));
+      setFocus(card); fire(card);
+      await ready(() => btn(/Lieblings-Playlist/) && top().querySelectorAll('.list-item').length >= 6);
+      fire(btn(/Lieblings-Playlist/));
+      const star = await wait(() => btn(/★ Lieblings-Playlist/), 5000);
+      fire(btn(/^▶/)); await wait(() => S.player?.music?.active, 10000);
+      pop(); await wait(() => /★ Café am Abend/.test(top().textContent), 5000);
+      const inList = titles(top()).filter((t) => /★/.test(t));
+      const other = [...top().querySelectorAll('.card')].find((c) => /Putzmusik/.test(c.textContent));
+      setFocus(other); await musicCardMenu(other);
+      const menu = [...document.querySelectorAll('#overlay button')].map((x) => x.textContent);
+      fire([...document.querySelectorAll('#overlay button')].find((x) => /Lieblings-Playlists/.test(x.textContent)));
+      await wait(() => titles(top()).filter((t) => /★/.test(t)).length === 2, 5000);
+      const marked = titles(top()).filter((t) => /★/.test(t)).length;
+      return { star, inList, menu, marked };`);
+    assert.equal(b.star, true); assert.deepEqual(b.inList, ['★ Café am Abend']);
+    assert.ok(b.menu.some((t) => /☆ Zu den Lieblings-Playlists/.test(t)) && b.menu.some((t) => /Warteschlange/.test(t)), b.menu.join('|'));
+    assert.equal(b.marked, 2, 'Stern aus dem Kachelmenü');
+    await pic('playlists');
+    await run("pop(); await ready(() => /Café am Abend/.test(row(/Zuletzt gespielt/)?.textContent || '')); focusFirst(S.stack.at(-1)); return true;");
+    await pic('start-oben');
+    const c = await run(`
+      await ready(() => /Café am Abend/.test(row(/Zuletzt gespielt/)?.textContent || ''));
+      const tips = titles(row(/Für dich/)); fire(btn(/Andere Vorschläge/));
+      await wait(() => titles(row(/Für dich/)).join() !== tips.join(), 8000);
+      return { rows: [...top().querySelectorAll('.row h2')].map((x) => x.textContent), fav: titles(row(/Lieblings-Playlists/)), recent: titles(row(/Zuletzt gespielt/)), tips, tips2: titles(row(/Für dich/)),
+        why: [...row(/Für dich/).querySelectorAll('.why')].length, focusOk: !!focused?.isConnected };`);
+    assert.deepEqual(c.rows.filter((x) => x !== 'Tagesmixe'), ['Lieblings-Playlists', 'Zuletzt gespielt', 'Für dich']); // Tagesmixe erst ab genug Hörverlauf
+    assert.deepEqual(c.fav, ['Café am Abend', 'Putzmusik', 'Weitere aussuchen']);
+    assert.equal(c.recent[0], 'Café am Abend');
+    assert.ok(c.tips.length >= 5 && c.why >= 4 && c.focusOk, JSON.stringify(c)); assert.notDeepEqual(c.tips2, c.tips);
+    await pic('start');
+    const d = {};
+    for (const [key, re, min] of [['albums', /💿 Alben/, 14], ['artists', /👤 Künstler/, 14], ['tracks', /♪ Titel/, 18], ['genres', /♫ Genres/, 2]]) {
+      d[key] = await run(`fire(btn(${re})); await ready(() => top().querySelectorAll('.grid .card, .nd-tracks .list-item').length >= ${min});
+        const sort = btn(/^A–Z$/); if (sort && !sort.classList.contains('active')) { fire(sort); await ready(() => top().querySelectorAll('.grid .card, .nd-tracks .list-item').length >= ${min}); }
+        return { n: top().querySelectorAll('.grid .card, .nd-tracks .list-item').length, text: top().innerText.slice(0, 400) };`);
+      assert.ok(d[key].n >= min, `${key}: ${JSON.stringify(d[key])}`);
+      await pic(key);
+      await run('pop(); await ready(() => row(/Für dich/)); return true;');
+    }
+    const s = await run(`fire(btn(/Suchen/)); await wait(() => top().querySelector('.osk'));
+      const type = (v) => top().querySelector('.osk').cdKeyboard.set(v);
+      type('cafe'); await wait(() => /Café am Abend/.test(top().querySelector('.nd-results').textContent), 8000);
+      const all = top().querySelector('.nd-results').innerText;
+      type('cover'); await wait(() => top().querySelectorAll('.nd-results .card').length >= 8, 8000);
+      return { all, heads: [...top().querySelectorAll('.list-head')].map((x) => x.textContent) };`);
+    assert.match(s.all, /Playlists\s+(☰\s+)?Café am Abend/);
+    assert.deepEqual(s.heads, ['Alben', 'Künstler', 'Titel'].filter((x) => s.heads.includes(x))); assert.ok(s.heads.includes('Alben'));
+    await pic('suche-alles');
+    const s2 = await run(`const tab = (re) => fire([...top().querySelectorAll('.tab')].find((t) => re.test(t.textContent)));
+      tab(/^Alben$/); await wait(() => top().querySelectorAll('.list-head').length === 1 && top().querySelectorAll('.nd-results .card').length >= 12, 8000);
+      const albums = top().querySelectorAll('.nd-results .card').length;
+      tab(/^Playlists$/); top().querySelector('.osk').cdKeyboard.set('sport'); await wait(() => /Sport schnell/.test(top().querySelector('.nd-results').textContent), 8000);
+      return { albums, text: top().querySelector('.nd-results').innerText, heads: [...top().querySelectorAll('.list-head')].map((x) => x.textContent) };`);
+    assert.ok(s2.albums >= 12, 'Alben-Reiter: ' + s2.albums); assert.match(s2.text, /Sport schnell/); assert.deepEqual(s2.heads, ['Playlists']);
+    await pic('suche-playlists');
+    for (const t of [a, b, c, d, s, s2].map((x) => JSON.stringify(x))) assert.doesNotMatch(t, /\[object |undefined/, t.slice(0, 200));
+    await run("pop(); await cd.call('music:play', { albumId: (await cd.call('nd:find', { term: 'ND Album 1', kind: 'albums' })).albums[0].id }); await wait(() => S.player?.music?.active && /^ND/.test(S.player.music.title || 'ND')); return true;");
   }
   await step('Weboberfläche: einschalten, koppeln, Fernbedienung bewegt den Fokus, Zeiger (Bewegung, Hover, Klick, Mausrad, Rechtsklick), Text ins Suchfeld, Läuft gerade live, Gerät entfernen, aus', async () => {
     const pause = (ms) => sleep(ms);

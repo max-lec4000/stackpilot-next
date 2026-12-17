@@ -102,7 +102,8 @@ Titel für den Jam freigegeben sein und in die Warteschlange passen.
 Ist eine Navidrome-Adresse eingetragen (`COUCHDECK_NAVIDROME_URL`), legst du unter **♪ Musik →
 👤 Musik-Profil einrichten** je Person ein Profil mit ihrem Navidrome-Konto an. Danach kommt die
 Musik aus Navidrome: Tagesmixe, Smart-Playlists, Radio, Herzen, Liedtexte, Schlaf-Timer, Rückblick
-und Playlist-Freigaben. Gewechselt wird oben auf der Musik-Seite („Wer hört?“). Details:
+und Playlist-Freigaben. Die Startseite zeigt Tagesmixe, Lieblings-Playlists (☆), zuletzt Gespieltes und Vorschläge, alles
+Weitere steht in den Kategorien und in der Suche. Profil wechseln: „⋯ Mehr → Wer hört?“. Details:
 `docs/musik-navidrome.md`.
 
 ## Musik-Jam
@@ -135,7 +136,7 @@ direkt am Mobilgerät tippen, siehst „Läuft gerade“ mit Warteschlange, Lied
 Links und Text auf den Fernseher schicken** (auch per Kurzbefehl aus dem Teilen-Menü; nach 30 Tagen weg).
 Unter **Stöbern** suchst du Filme, Serien und Musik, setzt am Fernseher fort, merkst Filme „📌 Später am TV“ (Zeile
 auf der Kino-Startseite), stellst Musik als Nächstes oder in die Warteschlange, fragst Fehlendes über Seerr an und
-wünschst Alben über Lidarr. Im Bereich Musik findest du Radio, Mixe und Playlists, steuerst einen **Musik-Jam**
+wünschst Alben über Lidarr. Im Bereich Musik findest du Tagesmixe, Playlists, Alben und Radio, steuerst einen **Musik-Jam**
 als Gastgeber und stellst einen **Musik-Wecker** (Uhrzeit, Wochentage, langsam lauter; geht auch ohne Bild). Bei
 Filmen wird das Mobilgerät zum **Zweitbildschirm**: Zeitleiste mit Vorschaubildern und Kapiteln, Ton und
 Untertitel, Intro überspringen, nächste Folge, Schlaf-Timer.
@@ -177,7 +178,22 @@ stehen immer die Tasten, die gerade sinnvoll sind; die komplette Übersicht steh
 Menü unter **Tastenbelegung**. Läuft Musik (ohne Bild), erscheint unten links ein
 Mini-Player – mit ↓ am unteren Rand erreichbar.
 
-Tastatur: Pfeile, Enter, Esc/Backspace, F1 = Menü.
+Tastatur: Pfeile, Enter, Esc/Backspace, F1 = Menü, im Video `i` = Infos (`I` = technische Angaben).
+
+| Maus | Oberfläche | Während der Wiedergabe |
+|---|---|---|
+| Links | Auswählen | Pause · Knöpfe der Leiste |
+| Daumen hinten | Zurück | schließt Infos/Menü · sonst **2× beenden** |
+| Daumen vorn | Infos zur Kachel unter dem Zeiger · nochmal: Kanal bzw. Detailseite | Infos zum Video · nochmal: Kanal bzw. Detailseite |
+| Rechts | Kachel: Menü dazu · sonst Hauptmenü | Player-Menü auf/zu |
+| Rad drücken | kleines Video zurück ins Vollbild | Bild-in-Bild |
+| Rad | Blättern | Lautstärke · über der Zeitleiste spulen · in Menü und Infos blättern |
+
+Die Daumentasten sind unter Einstellungen → Maus frei belegbar und lassen sich tauschen. Ein einzelner Klick beendet nie ein Video.
+
+**Infos zum Video:** Tafel am rechten Rand, das Video läuft weiter. Bei YouTube mit Kanal, Datum, Aufrufen und Beschreibung;
+„Kanal besuchen“ macht das Video klein und öffnet die Kanalseite daneben. Die Angaben stammen aus dem Abruf, der das Video
+startet. Ohne sway (kein Bild-in-Bild) endet das Video dabei, die Stelle ist gemerkt.
 
 **Nächste Folge:** Der Countdown (Einstellung „Countdown bis zur nächsten Folge“) beginnt mit dem Abspann – bekannt aus
 Jellyfins Segmenten oder aus Kapiteln wie „Credits“/„End Credits“/„Outro“. Kommt danach noch eine Szene (Kapitel
@@ -234,7 +250,10 @@ src/main/main.js      Fenster, IPC, Eingabe-Routing, Fernsteuerung
 src/main/jellyfin.js  REST, Quick Connect, WebSocket-Sitzung
 src/main/player.js    mpv über JSON-IPC, Warteschlange, Fortschrittsmeldungen, Segmente
 src/main/gamepad.js   evdev-Leser für Gamepads/Fernbedienungen
+src/main/mouse.js     Maus: welche Taste was tut (Oberfläche und Player)
+src/main/video-info.js Infos zum Video: Angaben aufbereiten, Text für mpv umbrechen
 src/main/system.js    PipeWire-Ausgänge, Server-Status, Dienst-Pings, Ein/Aus
+src/main/music-start.js Musik-Startseite: Lieblings-Playlists, zuletzt gespielt, Vorschläge
 src/main/jam*.js      Musik-Jam: Warteschlange, Gastserver, Anbindung an den Player
 src/jam/              Gastseite des Musik-Jams (Mobilgerät)
 src/main/web-*.js     Weboberfläche: Dienst, Koppeln, Verbindung zum Hauptprozess, „Geschickt“, PDF-Seiten, Stöbern
@@ -253,7 +272,7 @@ src/renderer/         Oberfläche am Fernseher (HTML/CSS/JS, räumliche Navigati
   app-bedienung.js    Mini-Player, Ladeanzeige, Menü
   app-mobil.js        Koppeln, Geschickt/Zeigen, YouTube vom Mobilgerät
   app-start.js        Lautstärke, Bluetooth, Eingabe, Ereignisse, Start
-  music-nd.js         Musik über Navidrome
+  music-nd.js         Musik über Navidrome (Startseite, Kategorien, Suche)
                       (klassische Skripte mit gemeinsamem globalem Bereich; Reihenfolge in index.html)
 deploy/               Installation auf dem Server
 ```

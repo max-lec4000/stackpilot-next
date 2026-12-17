@@ -7,9 +7,12 @@
 --   sinks <json>            Audioausgänge [{name, description, active}]
 --   skip <label>|clear      "Intro überspringen"-Knopf zeigen/ausblenden
 --   show                    Leiste kurz einblenden
+--   info <json> <open|update>  Info-Tafel zum Video (Inhalt fertig umbrochen aus video-info.js), leer = schließen
+--   info-key                Infos zeigen; sind sie schon offen: Kanal bzw. Detailseite öffnen
+--   wheel <1|-1>            Mausrad hoch/runter
 -- Nachrichten an Couchdeck (script-message couchdeck ...):
 --   pad <aktion>, volume-step <n>, toggle-mute, set-sink <name>, set-audio <id>,
---   set-sub <id|no>, stop, select, menu-open
+--   set-sub <id|no>, stop, select, menu-open, info-open, info-act <knopf>, mouse <taste>
 
 local mp = require 'mp'
 local utils = require 'mp.utils'
@@ -52,7 +55,8 @@ local function send(...) mp.commandv('script-message', 'couchdeck', ...) end
 
 local function esc(s)
   s = tostring(s or '')
-  return (s:gsub('\\', '\\\\'):gsub('{', '\\{'):gsub('}', '\\}'):gsub('\n', ' '))
+  -- unsichtbares Zeichen hinter \, sonst wird aus einem fremden "\N" ein Zeilenumbruch
+  return (s:gsub('\\', '\\\239\187\191'):gsub('{', '\\{'):gsub('}', '\\}'):gsub('\n', ' '))
 end
 
 -- Großschreibung samt Umlauten (string.upper kennt nur ASCII)
@@ -118,6 +122,8 @@ local function build_items()
     adjust = function(d) send('volume-step', tostring(d * 5)) end,
     right = S.volume and (S.mute and 'stumm' or (S.volume .. ' %')) or '…',
   })
+
+  item('Infos zum Video', function() send('info-open') end)
 
   if #S.sinks > 0 then
     head('Audioausgang')
@@ -225,6 +231,7 @@ local function move(d)
 end
 
 local function open_menu()
+  S.panel = nil
   S.menu = true
   S.items = build_items()
   S.idx = 0
@@ -247,6 +254,32 @@ local function focus_outputs()
   return false
 end
 
+-- ---------- Infos zum Video ----------
+
+local function close_panel() S.panel = nil; show(2) end
+
+local function panel_act(key)
+  if key == 'close' then close_panel(); return end
+  if key == 'visit' or key == 'phone' then close_panel() end
+  send('info-act', key)
+end
+
+local function toggle_panel()
+  if S.panel then close_panel() else send('info-open') end
+end
+
+local function scroll_panel(d) S.panel.scroll = math.max(0, S.panel.scroll + d) end -- Ende: draw() begrenzt
+
+-- Knöpfe: der erste über die ganze Breite, danach zwei je Zeile
+local function panel_move(a)
+  local i, n = S.panel.idx, #S.panel.buttons
+  if a == 'up' then i = i <= 3 and 1 or i - 2
+  elseif a == 'down' then i = (i == 1 or (i % 2 == 1 and i + 1 == n)) and math.min(i + 1, n) or (i + 2 <= n and i + 2 or i)
+  elseif a == 'left' then i = (i > 1 and i % 2 == 1) and i - 1 or i
+  elseif a == 'right' then i = (i % 2 == 0 and i < n) and i + 1 or i end
+  S.panel.idx = i
+end
+
 -- ---------- Zeichnen ----------
 
 local render
@@ -259,8 +292,9 @@ local function draw()
   local k = H / 1080
   local function p(v) return math.floor(v * k + 0.5) end
   S.hits = {}
+  S.seekbar = nil
 
-  if not bar_visible() and not S.skip and not S.upnext then ov:remove(); return end
+  if not bar_visible() and not S.skip and not S.upnext and not S.panel then ov:remove(); return end
 
   local out = {}
   local function add(s) table.insert(out, s) end
@@ -319,6 +353,7 @@ local function draw()
     hit(sx, sy - p(22), sx + sw, sy + th + p(22), function(mx)
       if dur > 0 then send('seek-abs', tostring(math.floor((mx - sx) / sw * dur))) end
     end)
+    S.seekbar = { sx, sy - p(40), sx + sw, sy + th + p(40) } -- hier spult das Mausrad
     add(text(sx, sy + p(42), fmt_time(pos), p(27), WHITE, 4, true))
     if dur > 0 then
       local ende = os.date('%H:%M', os.time() + math.floor(dur - pos))
@@ -352,8 +387,12 @@ local function draw()
     add(text(fx + sd / 2, cy, '+30', p(22), WHITE, 5, true))
     hit(fx, cy - sd / 2, fx + sd, cy + sd / 2, function() send('seek-rel', '30') end)
 
-    -- rechts: Lautstärke, Menü
+    -- rechts: Infos, Bild-in-Bild, Lautstärke, Menü
     local bh = p(60)
+    local ix = fx + sd + p(20)
+    glass(ix, cy - bh / 2, bh, bh)
+    add(text(ix + bh / 2, cy, 'i', p(30), WHITE, 5, true))
+    hit(ix, cy - bh / 2, ix + bh, cy + bh / 2, toggle_panel)
     local mw = p(170)
     local mx = W - p(56) - mw
     glass(mx, cy - bh / 2, mw, bh)
@@ -469,6 +508,64 @@ local function draw()
     if y and (y - offset) > bottom then add(text(W - p(48), bottom + p(14), '▼', p(20), MUTED, 6, false)) end
   end
 
+  -- Infos zum Video rechts, das Video läuft daneben weiter
+  if S.panel then
+    local I = S.panel
+    local pw, pad = p(760), p(36)
+    local x0 = W - pw
+    local xt, wt = x0 + pad, pw - 2 * pad
+    add(rect(x0, 0, pw, H, PANEL, '00'))
+    add(rect(x0, 0, pw, p(5), ACCENT, '00'))
+    hit(x0, 0, W, H, function() end) -- Klicks auf die Tafel treffen nicht das Video
+    I.x = x0
+    add(text(xt, p(36), 'Infos zum Video', p(26), MUTED, 7, true))
+    add(text(W - pad, p(36), '✕ Schließen', p(26), MUTED, 9, false))
+    hit(W - p(220), p(16), W, p(82), close_panel)
+    local y = p(88)
+    for _, l in ipairs(I.title) do add(text(xt, y, esc(l), p(36), WHITE, 7, true)); y = y + p(44) end
+    if I.sub ~= '' then add(text(xt, y + p(4), esc(I.sub), p(27), ACCENT, 7, true)); y = y + p(44) end
+    y = y + p(10)
+    for _, f in ipairs(I.facts) do
+      add(text(xt, y, esc(f[1]), p(25), MUTED, 7, false))
+      add(text(xt + p(190), y, esc(f[2]), p(25), WHITE, 7, false))
+      y = y + p(36)
+    end
+    -- Knöpfe unten
+    local n, bh, gap = #I.buttons, p(60), p(10)
+    I.idx = math.max(1, math.min(n, I.idx))
+    local rows = 1 + math.ceil((n - 1) / 2)
+    local btop = H - p(32) - rows * bh - (rows - 1) * gap
+    for i, b in ipairs(I.buttons) do
+      local row = math.floor(i / 2)
+      local bw = i == 1 and wt or (wt - gap) / 2
+      local bx = xt + ((i > 1 and i % 2 == 1) and bw + gap or 0)
+      local by = btop + row * (bh + gap)
+      local focused = i == I.idx
+      add(rect(bx, by, bw, bh, focused and ACCENT or WHITE, focused and '00' or 'E4', p(14)))
+      add(text(bx + bw / 2, by + bh / 2, (b.on and '●  ' or '') .. esc(b.label), p(26), focused and DARK or WHITE, 5, focused))
+      hit(bx, by, bx + bw, by + bh, function() I.idx = i; panel_act(b.key) end)
+    end
+    -- Beschreibung dazwischen, zeilenweise blätterbar
+    local lh = p(35)
+    local ttop, tbottom = y + p(18), btop - p(24)
+    I.rows = math.max(0, math.floor((tbottom - ttop) / lh))
+    I.scroll = math.max(0, math.min(I.scroll, #I.text - I.rows))
+    if #I.text > 0 and I.rows > 0 then
+      add(rect(xt, y + p(6), wt, math.max(1, p(1.5)), WHITE, 'C8'))
+      for r = 1, math.min(I.rows, #I.text) do
+        local l = I.text[I.scroll + r]
+        if l and l ~= '' then add(text(xt, ttop + (r - 1) * lh, esc(l), p(25), WHITE, 7, false)) end
+      end
+      if #I.text > I.rows then -- Balken am Rand: wo im Text
+        local full = I.rows * lh
+        local kh = math.max(p(30), full * I.rows / #I.text)
+        local ky = ttop + (full - kh) * I.scroll / (#I.text - I.rows)
+        add(rect(W - p(18), ttop, p(5), full, WHITE, 'D8', p(2)))
+        add(rect(W - p(18), ky, p(5), kh, ACCENT, '00', p(2)))
+      end
+    end
+  end
+
   ov.res_x, ov.res_y = W, H
   ov.data = table.concat(out, '\n')
   ov:update()
@@ -486,7 +583,13 @@ local function draw()
   end
 end
 
-render = draw
+-- Was offen ist („menu“, „info“ oder leer), auch von außen lesbar (IPC, Containerprüfung)
+local shown
+render = function()
+  local open = S.menu and 'menu' or S.panel and 'info' or ''
+  if open ~= shown then shown = open; mp.set_property('user-data/couchdeck/open', open) end
+  draw()
+end
 
 -- ---------- Eingaben ----------
 
@@ -505,7 +608,7 @@ local function on_click()
       return
     end
   end
-  if S.menu then close_menu() else mp.commandv('cycle', 'pause') end
+  if S.menu then close_menu() elseif S.panel then close_panel() else mp.commandv('cycle', 'pause') end
   render()
 end
 
@@ -520,7 +623,26 @@ local function menu_input(a)
   return true
 end
 
+local function panel_input(a)
+  local I = S.panel
+  if a == 'up' or a == 'down' or a == 'left' or a == 'right' then panel_move(a)
+  elseif a == 'stick-up' then scroll_panel(-3)
+  elseif a == 'stick-down' then scroll_panel(3)
+  elseif a == 'lt' then scroll_panel(-math.max(1, (I.rows or 2) - 1))
+  elseif a == 'rt' then scroll_panel(math.max(1, (I.rows or 2) - 1))
+  elseif a == 'select' then panel_act(I.buttons[I.idx].key)
+  elseif a == 'back' or a == 'west' then close_panel()
+  elseif a == 'menu' or a == 'view' then open_menu()
+  else return false end
+  return true
+end
+
 mp.register_script_message('input', function(a)
+  if S.panel then
+    if not panel_input(a) then send('pad', a) end
+    render()
+    return
+  end
   show(3)
   if S.menu then
     -- im Menü navigiert der Stick wie das Kreuz
@@ -543,6 +665,54 @@ end)
 
 mp.register_script_message('toggle-menu', function()
   if S.menu then close_menu() else open_menu() end
+  render()
+end)
+
+mp.register_script_message('info-key', function()
+  if not S.panel then send('info-open'); return end
+  for _, b in ipairs(S.panel.buttons) do
+    if b.key == 'visit' then panel_act('visit'); break end
+  end
+  render()
+end)
+
+mp.register_script_message('info', function(json, how)
+  local d = (json and json ~= '') and utils.parse_json(json) or nil
+  if not d then S.panel = nil
+  elseif how == 'open' and not S.pip then
+    d.idx, d.scroll = 1, 0
+    if S.menu then close_menu() end
+    S.panel = d
+  elseif S.panel then
+    d.idx, d.scroll = S.panel.idx, S.panel.scroll
+    S.panel = d
+  end
+  render()
+end)
+
+-- Spulen mit dem Rad: mehrere Rasten werden zu einem Sprung (Streams nicht mit Sprüngen überfluten)
+local wheel_sum, wheel_timer = 0, nil
+local function wheel_seek(d)
+  wheel_sum = wheel_sum + d * 10
+  show(3)
+  if wheel_timer then return end
+  wheel_timer = mp.add_timeout(0.3, function()
+    wheel_timer = nil
+    local s = wheel_sum
+    wheel_sum = 0
+    if s ~= 0 then send('seek-rel', tostring(s)) end
+  end)
+end
+
+mp.register_script_message('wheel', function(v)
+  local d = (tonumber(v) or 0) > 0 and 1 or -1
+  local mx, my = mp.get_mouse_pos()
+  local b = S.seekbar
+  if S.pip then send('volume-step', tostring(d * 2)); return end
+  if S.menu then move(-d)
+  elseif S.panel and mx >= (S.panel.x or 0) then scroll_panel(-3 * d)
+  elseif b and mx >= b[1] and mx <= b[3] and my >= b[2] and my <= b[4] then wheel_seek(d)
+  else send('volume-step', tostring(d * 2)); return end
   render()
 end)
 
@@ -572,7 +742,7 @@ end)
 mp.register_script_message('show', function() show(3); render() end)
 mp.register_script_message('pip', function(v)
   S.pip = (v == 'yes')
-  if S.pip then S.menu = false end
+  if S.pip then S.menu = false; S.panel = nil end
   render()
 end)
 mp.register_script_message('duration', function(v)
@@ -640,13 +810,13 @@ mp.observe_property('osd-dimensions', 'native', function() render() end)
 
 -- Neue Datei: Menü schließen, Leiste kurz zeigen
 mp.register_event('file-loaded', function()
-  S.menu = false; S.skip = nil; S.upnext = nil; S.aspect = 1
+  S.menu = false; S.panel = nil; S.skip = nil; S.upnext = nil; S.aspect = 1
   mp.set_property('panscan', '0'); mp.set_property('keepaspect', 'yes')
   show(4); render()
 end)
-mp.register_event('end-file', function() S.menu = false; S.skip = nil; S.upnext = nil; ov:remove() end)
+mp.register_event('end-file', function() S.menu = false; S.panel = nil; S.skip = nil; S.upnext = nil; ov:remove() end)
 mp.observe_property('audio-delay', 'number', function() if S.menu then S.items = build_items(); render() end end)
 
 mp.add_periodic_timer(0.25, function()
-  if bar_visible() or S.skip or S.upnext then render() else ov:remove() end
+  if bar_visible() or S.skip or S.upnext or S.panel then render() else ov:remove() end
 end)

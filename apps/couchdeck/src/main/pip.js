@@ -60,6 +60,11 @@ class Pip {
     return this.state();
   }
 
+  /** Tastatur zurück an die Oberfläche: sway gibt dem kleinen Video den Fokus, sobald man dort eine Maustaste drückt. */
+  async focusUi() {
+    if (this.active) await this.run([`[pid=${this.pid}] focus`]).catch(() => {});
+  }
+
   /** Lage des Player-Fensters laut sway (oder null). */
   async mpvRect() {
     try {

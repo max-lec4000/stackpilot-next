@@ -49,11 +49,25 @@ const jamView = () => (jamOn ? { active: true, sessionId: 's1', url: 'http://192
 let alarmList = [];
 const alarmView = () => ({ items: alarmList.map((a) => ({ ...a, label: (a.days.length ? 'Mo–Fr' : 'einmal') + ' ' + a.time, next: a.on ? Date.now() + 3600e3 : null })),
   next: alarmList.find((a) => a.on) ? { at: Date.now() + 3600e3, label: 'Mo–Fr ' + alarmList.find((a) => a.on).time, name: alarmList.find((a) => a.on).source.name } : null });
-const MUSIC_HOME = { source: 'nd', radio: true,
-  daily: [{ type: 'music', kind: 'playlist', id: 'nd-d1', title: 'Tagesmix 1', sub: '25 Titel', image: 'nd:al-1' }], smart: [],
-  playlists: [{ type: 'music', kind: 'playlist', id: 'nd-p1', title: 'Morgens', sub: '3 Titel', image: null }],
+const PL = (id, title, pinned = false) => ({ type: 'music', kind: 'playlist', id, title, sub: '3 Titel', image: null, pinned });
+const pins = new Set();
+const PLAYLISTS = [['nd-p1', 'Morgens'], ['nd-p2', 'Abends am Fluss'], ['nd-p3', 'Sport schnell'], ['nd-p4', 'Putzmusik']];
+const plItems = () => PLAYLISTS.map(([id, t]) => PL(id, t, pins.has(id)));
+const alb = (i, why) => ({ type: 'music', kind: 'album', id: `nd-x${i}`, title: `Album ${i}`, sub: 'Band · 2001', image: 'nd:al-1', ...(why ? { why } : {}) });
+let tipRound = 0;
+const musicHome = () => ({ source: 'nd', radio: true, cats: ['playlists', 'albums', 'artists', 'tracks', 'genres'],
+  daily: [1, 2, 3].map((n) => ({ ...PL(`nd-d${n}`, `Tagesmix ${n}`), sub: '25 Titel', image: 'nd:al-1' })), smart: [],
+  favorites: plItems().filter((x) => x.pinned), recent: [alb(1), PL('nd-p3', 'Sport schnell'), alb(2)],
+  tips: [0, 1, 2, 3].map((n) => alb(10 + n + tipRound * 10, ['Länger nicht gehört', 'Neu in der Bibliothek', 'Überraschung', 'Aus deinen Playlists'][n])),
+  playlists: plItems(),
   mixes: [{ type: 'mix', kind: 'starred', id: 'starred', title: 'Lieblinge', sub: '♥ markierte Titel', image: null }, { type: 'mix', kind: 'all', id: 'all', title: 'Zufall aus allem', sub: '', image: null }],
-  genres: [{ type: 'mix', kind: 'genre', id: 'Hip Hop', title: 'Hip Hop', sub: '40 Titel', image: null }] };
+  genres: [{ type: 'mix', kind: 'genre', id: 'Hip Hop', title: 'Hip Hop', sub: '40 Titel', image: null }] });
+const musicList = (a) => {
+  if (a.kind === 'playlists') return { groups: [{ title: 'Deine Playlists', items: plItems() }, { title: 'Automatische Mixe', items: [PL('nd-d1', 'Tagesmix 1')] }], more: false };
+  if (a.kind === 'genres') return { items: musicHome().genres, more: false };
+  const o = a.offset || 0; const n = Math.min(60, 150 - o);
+  return { items: Array.from({ length: n }, (_, i) => (a.kind === 'tracks' ? { ...B_TRACK, id: `nd-t${o + i}`, title: `Lied ${o + i}` } : { ...alb(o + i), kind: a.kind === 'artists' ? 'artist' : 'album' })), more: o + n < 150 };
+};
 const inbox = new Inbox({
   dir: fs.mkdtempSync(path.join(os.tmpdir(), 'cd-web-ui-')) + '/geschickt',
   thumb: (buf) => ({ data: buf, width: 640, height: 480 }), // Vorschau = Foto selbst (ohne Electron)
@@ -98,7 +112,9 @@ host.trickTile = async (w, i) => (w === 320 && i < 6 ? { type: 'image/svg+xml', 
 host.command = async (name, arg, who) => {
   log.push('cmd:' + name + (arg !== undefined ? ':' + JSON.stringify(arg) : ''));
   if (name.startsWith('browse-')) return browseCommand(name, arg, who);
-  if (name === 'music-home') return MUSIC_HOME;
+  if (name === 'music-home') { if (arg?.refresh) tipRound += 1; return musicHome(); }
+  if (name === 'music-list') return musicList(arg);
+  if (name === 'music-pin') { if (arg.on) pins.add(arg.id); else pins.delete(arg.id); return { pinned: arg.on, note: arg.on ? 'Bei den Lieblings-Playlists' : 'Entfernt' }; }
   if (name === 'film') return FILM;
   if (name === 'film-act') {
     if (arg.skip) filmSkip = null;
@@ -147,12 +163,13 @@ function browseCommand(name, arg, who) {
     : { resume: [B_FILM], later: [B_SERIES], ytLater: [], requests: [{ ...B_SEERR, status: 2, requestStatus: 1 }], wishes: null, seerr: true, lidarr: true, youtube: false };
   if (name === 'browse-search') {
     if (arg.scope === 'lidarr') return { q: arg.q, lidarr: [B_LID] };
-    const music = { artists: [], albums: [B_ALBUM], tracks: [B_TRACK] };
-    return musicOnly ? { q: arg.q, music } : { q: arg.q, video: [{ ...B_FILM, later: browseLater }, B_SERIES], music, seerr: [B_SEERR] };
+    const found = plItems().filter((x) => x.title.toLowerCase().includes(arg.q.toLowerCase()));
+    const k = arg.kind; const music = { playlists: !k || k === 'playlists' ? found : [], artists: [], albums: !k || k === 'albums' ? [B_ALBUM] : [], tracks: !k || k === 'tracks' ? [B_TRACK] : [] };
+    return musicOnly || arg.scope === 'music' ? { q: arg.q, music } : { q: arg.q, video: [{ ...B_FILM, later: browseLater }, B_SERIES], music, seerr: [B_SEERR] };
   }
   if (name === 'browse-detail') {
     if (arg.type === 'jf') return { ...B_FILM, later: browseLater, overview: 'Eine Handlung.', year: 2020, runtime: 100, genres: ['Drama'], resume: 300 };
-    if (arg.type === 'music') return { tracks: [B_TRACK, { ...B_TRACK, id: 'nd-t2', title: 'Zwei' }] };
+    if (arg.type === 'music') return { ...(arg.kind === 'playlist' ? { pinned: pins.has(arg.id) } : {}), tracks: [B_TRACK, { ...B_TRACK, id: 'nd-t2', title: 'Zwei' }] };
     if (arg.type === 'seerr') return { ...B_SEERR, overview: 'Neu.' };
     return {};
   }
@@ -434,22 +451,63 @@ async function step(name, fn) {
       await tabTo(page, 'browse');
       await page.click('#br-scopes [data-scope=music]');
       await page.waitForSelector('#br-body .music-top');
-      await until(async () => (await page.locator('#br-body .br-sec').count()) === 4, 3000, 'Tagesmixe, Mixe, Playlists, Genres');
+      await until(async () => (await page.locator('#br-body .br-sec').count()) === 4, 3000, 'Tagesmixe, Lieblings-Playlists, Zuletzt gespielt, Für dich');
+      pins.clear();
+      const nav = (t) => page.locator('#br-body .music-nav .chip', { hasText: new RegExp(`^${t}$`) });
+      assert.equal(await page.locator('#br-body .music-nav .chip').allTextContents().then((l) => l.join()), 'Übersicht,Playlists,Alben,Künstler,Titel,Genres');
+      const tip = () => page.locator('#br-body .br-sec', { hasText: 'Für dich' }).locator('.ptile b').first().textContent();
+      const t0 = await tip();
+      await page.locator('.sec-head button').click();
+      await until(async () => (await tip()) !== t0, 3000, 'andere Vorschläge');
       log.length = 0;
       await page.locator('.music-top button', { hasText: 'Radio' }).click();
       await until(() => log.some((x) => x.startsWith('cmd:browse-act:') && x.includes('"type":"mix"') && x.includes('"kind":"radio"')), 3000, 'Radio');
       await shot(page, `web-musik-${engine}`);
-      await page.locator('#br-body .br-sec', { hasText: 'Playlists' }).locator('.ptile').first().click();
+      // Kategorie Playlists → Playlist öffnen, zu den Lieblingen
+      await nav('Playlists').click();
+      await until(async () => (await page.locator('#br-body .ptile').count()) === 5, 3000, 'alle Playlists');
+      assert.equal(await page.getAttribute('#br-q', 'placeholder'), 'Playlists suchen');
+      await page.locator('#br-body .ptile', { hasText: 'Morgens' }).click();
       await until(async () => (await page.locator('#br-detail .br-tracks .qrow').count()) === 2, 3000, 'Titel der Playlist');
       await page.click('#br-detail .br-tracks .qrow:nth-child(2) .qtext');
       await until(() => log.some((x) => x.includes('"kind":"playlist"') && x.includes('"index":1') && x.includes('"action":"play"')), 3000, 'Playlist ab dem 2. Titel');
       await page.locator('#br-detail button', { hasText: 'Gemischt' }).click();
       await until(() => log.some((x) => x.includes('"action":"shuffle"')), 3000, 'Gemischt');
+      await page.locator('#br-detail button', { hasText: '☆ Lieblings-Playlist' }).click();
+      await page.waitForSelector('#br-detail button:has-text("★ Lieblings-Playlist")');
       await page.click('#br-close');
-      await page.locator('#br-body .br-sec', { hasText: 'Genres' }).locator('.ptile').first().click();
+      await until(async () => (await page.locator('#br-body .ptile b', { hasText: '★ Morgens' }).count()) === 1, 3000, 'Stern in der Liste');
+      await shot(page, `web-musik-playlists-${engine}`);
+      // Suche nur in dieser Kategorie, dann nach Alben
+      await page.fill('#br-q', 'abend');
+      await until(async () => (await page.locator('#br-body .ptile b').allTextContents()).join() === 'Abends am Fluss', 4000, 'Playlist gefunden');
+      assert.ok(log.some((x) => x.startsWith('cmd:browse-search:') && x.includes('"kind":"playlists"')), 'nur Playlists gesucht');
+      await shot(page, `web-musik-suche-${engine}`);
+      await nav('Alben').click();
+      await until(async () => (await page.locator('#br-body .ptile b').allTextContents()).join() === 'Platte', 4000, 'Album gefunden');
+      await nav('Alles').click();
+      await until(async () => (await page.locator('#br-body .br-sec').count()) === 3, 4000, 'Playlists, Alben, Titel');
+      await page.fill('#br-q', '');
+      await until(async () => (await page.locator('#br-body .br-sec h3').allTextContents()).join() === 'Tagesmixe,Lieblings-Playlists,Zuletzt gespielt,Für dich', 4000, 'wieder Übersicht');
+      assert.equal(await page.locator('#br-body .br-sec', { hasText: 'Lieblings-Playlists' }).locator('.ptile').count(), 1);
+      await page.evaluate(() => document.querySelector('#br-body').scrollIntoView()); await shot(page, `web-musik-start-${engine}`);
+      // Alben: sortieren und nachladen
+      await nav('Alben').click();
+      await until(async () => (await page.locator('#br-body .ptile').count()) >= 60, 4000, 'erste Alben');
+      await page.locator('#br-body .music-sort .chip', { hasText: 'A–Z' }).click();
+      await until(() => log.some((x) => x.startsWith('cmd:music-list:') && x.includes('"sort":"az"')), 3000, 'sortiert');
+      await until(async () => (await page.locator('#br-body .ptile').count()) >= 60, 4000, 'neu sortierte Alben');
+      for (const n of [120, 150]) { await page.evaluate(() => { const l = [...document.querySelectorAll('#br-body .ptile')].at(-1); l.scrollIntoView(); }); await until(async () => (await page.locator('#br-body .ptile').count()) >= n, 5000, `${n} Alben`); }
+      assert.equal(await page.locator('#br-body button', { hasText: 'Mehr anzeigen' }).count(), 0, 'alles geladen');
+      await shot(page, `web-musik-alben-${engine}`);
+      await page.evaluate(() => document.querySelector('#br-q').scrollIntoView());
+      await nav('Genres').click();
+      await page.waitForSelector('#br-body .ptile:has-text("Hip Hop")');
+      await page.locator('#br-body .ptile').first().click();
       await page.locator('#br-detail button', { hasText: 'Abspielen' }).click();
       await until(() => log.some((x) => x.includes('"type":"mix"') && x.includes('Hip Hop')), 3000, 'Genre-Mix');
       await page.click('#br-close');
+      await nav('Übersicht').click(); await page.waitForSelector('#br-body .music-top');
 
       // Wecker
       await page.locator('.music-top button', { hasText: 'Wecker' }).click();

@@ -9,6 +9,8 @@ const shuffle = (list) => {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 };
+/** Vergleichsform: klein, ohne Akzente. */
+const plain = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const uniqueById = (list) => { const seen = new Set(); return list.filter((t) => t?.id && !seen.has(t.id) && seen.add(t.id)); };
 
 /** Reihenfolge ohne denselben Künstler kurz hintereinander (Abstand `gap`), sonst zufällig. */
@@ -93,22 +95,69 @@ class NavidromeMusic {
 
   // ---------- Oberfläche ----------
 
-  /** Startseite Musik: Mixe des Profils, zuletzt gehört, neu, meistgehört, Lieblinge, Playlists, Genres. */
-  async home() {
-    const nd = this.nd;
-    const [recent, newest, frequent, starred, playlists, genres] = await Promise.all([
-      nd.albumList('recent', { size: 24 }).catch(() => []),
-      nd.albumList('newest', { size: 24 }).catch(() => []),
-      nd.albumList('frequent', { size: 24 }).catch(() => []),
-      nd.starred().catch(() => ({ tracks: [], albums: [], artists: [] })),
-      nd.playlists().catch(() => []),
-      nd.genres().catch(() => []),
+  /**
+   * Playlists des Profils: Tagesmixe, automatische Mixe, übrige (A–Z). Ein Admin sieht in Navidrome auch die Vorlagen
+   * seiner freigegebenen Kopien – die fallen weg, sonst stünde jede Playlist doppelt da.
+   */
+  async playlists() {
+    const all = await this.nd.playlists();
+    const tag = (p) => (/^couchdeck:(daily|smart|share|top)(?::(\S+))?/.exec(p.comment || '') || []);
+    const copied = new Set(all.filter((p) => tag(p)[1] === 'share').map((p) => tag(p)[2]));
+    const list = all.filter((p) => !copied.has(raw(p.id))).sort((a, b) => a.title.localeCompare(b.title, 'de', { numeric: true, sensitivity: 'base' }));
+    const is = (p, t) => tag(p)[1] === t;
+    return { daily: list.filter((p) => is(p, 'daily')), smart: list.filter((p) => is(p, 'smart')), own: list.filter((p) => !is(p, 'daily') && !is(p, 'smart')) };
+  }
+  genres() { return this.nd.genres(); }
+
+  /**
+   * Suche in Couchdeck (der Jam nutzt search): zusätzlich Playlists, die Navidrome selbst nicht durchsucht.
+   * kind: nur Playlists, Alben, Künstler oder Titel, dann mehr Treffer.
+   */
+  async find(term, { kind = null } = {}) {
+    const q = String(term || '').trim().slice(0, 80);
+    const none = { playlists: [], albums: [], artists: [], tracks: [] };
+    if (q.length < 2) return none;
+    const want = (k) => !kind || kind === k;
+    const count = (k, n) => (kind === k ? 60 : want(k) ? n : 0);
+    const [r, lists] = await Promise.all([
+      kind === 'playlists' ? none : this.nd.search(q, { songs: count('tracks', 20), albums: count('albums', 12), artists: count('artists', 8) }),
+      want('playlists') ? this.playlists() : null,
     ]);
-    const tag = (p) => (/^couchdeck:(daily|smart|share|top)/.exec(p.comment || '') || [])[1] || null;
-    const daily = playlists.filter((p) => tag(p) === 'daily').sort((a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }));
-    const smart = playlists.filter((p) => tag(p) === 'smart');
-    const own = playlists.filter((p) => !['daily', 'smart'].includes(tag(p)));
-    return { recent, newest, frequent, starred, daily, smart, playlists: own, genres: genres.slice(0, 30) };
+    this.remember(r.tracks);
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    const playlists = lists ? [...lists.own, ...lists.smart, ...lists.daily].filter((p) => { const t = plain(p.title); return words.every((w) => t.includes(w)); }) : [];
+    return { playlists: playlists.slice(0, kind ? 60 : 12), albums: r.albums, artists: r.artists, tracks: r.tracks };
+  }
+
+  /** Kategorien: { items, more } seitenweise; Playlists in Gruppen ({ groups }). */
+  async list({ kind, sort = null, offset = 0, size = 60 } = {}) {
+    const page = (all) => ({ items: all.slice(offset, offset + size), more: all.length > offset + size });
+    if (kind === 'playlists') {
+      const p = await this.playlists();
+      return { groups: [{ title: 'Deine Playlists', items: p.own }, { title: 'Automatische Mixe', items: [...p.daily, ...p.smart] }].filter((g) => g.items.length), more: false };
+    }
+    if (kind === 'albums') {
+      if (sort === 'starred') return page((await this.nd.starred()).albums);
+      const items = await this.nd.albumList({ az: 'alphabeticalByName', frequent: 'frequent', recent: 'recent' }[sort] || 'newest', { size, offset });
+      return { items, more: items.length === size };
+    }
+    if (kind === 'artists') return page(sort === 'starred' ? (await this.nd.starred()).artists : await this.allArtists());
+    if (kind === 'genres') return page(await this.nd.genres());
+    if (kind === 'tracks') {
+      if (sort === 'starred') { const r = page((await this.nd.starred()).tracks); this.remember(r.items); return r; }
+      const items = this.remember(await this.nd.songsBy({ ...(sort === 'az' ? { sort: 'title', order: 'ASC' } : {}), start: offset, end: offset + size }));
+      return { items, more: items.length === size };
+    }
+    throw new Error('Unbekannte Liste.');
+  }
+
+  /** Künstler mit Alben; kurz gemerkt, weil die Liste lang ist und seitenweise abgefragt wird. */
+  async allArtists() {
+    const nd = this.nd;
+    if (this.artistCache?.nd !== nd || Date.now() - this.artistCache.at > 600000) {
+      this.artistCache = { nd, at: Date.now(), list: (await nd.artists()).filter((a) => a.albumCount > 0) };
+    }
+    return this.artistCache.list;
   }
 
   async playlist(id) { const r = await this.nd.playlist(id); this.remember(r.tracks); return r; }

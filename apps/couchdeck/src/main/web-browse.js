@@ -91,31 +91,60 @@ class Browse {
 
   // ---------- Startseite, Suche, Details ----------
 
+  /** Eintrag der Musik-Startseite oder einer Kategorie (Playlist, Album, Künstler, Titel, Genre). */
+  ndEntry(x) {
+    if (x.kind === 'genre' || x.songCount != null && !x.kind) return this.mixItem('genre', x.id || x.name, x.title || x.name, x.songCount ? `${x.songCount} Titel` : 'Genre');
+    const it = this.musicItem(x, 'nd');
+    if (!it) return null;
+    if (x.kind === 'playlist') it.pinned = this.d.start.isPinned(x.id);
+    if (x.why) it.why = x.why;
+    return it;
+  }
+
   /**
-   * Musik am Mobilgerät (W2b): Tagesmixe, Mixe, Playlists, Genres, Radio. Navidrome-Profil: Tagesmixe/Smart-Playlists
-   * und Radio; sonst Jellyfin-Stimmungen, -Genres und -Playlists.
+   * Musik-Startseite am Mobilgerät. Navidrome-Profil: Tagesmixe, Lieblings-Playlists, zuletzt gespielt, Vorschläge; alles
+   * Weitere über musicList. Ohne Profil: Stimmungen, Genres und Playlists aus Jellyfin. smart, playlists, mixes und genres
+   * braucht auch der Musik-Wecker.
    */
-  async musicHome(rights) {
+  async musicHome(rights, { refresh = false } = {}) {
     if (!(rights.has('music') || rights.has('browse'))) throw new BrowseError('Nicht freigegeben.');
-    const { source, kind } = this.d.music();
+    const { kind } = this.d.music();
     if (kind === 'nd') {
-      const h = await source.home();
-      const pl = (list) => (list || []).map((p) => this.musicItem(p, 'nd')).filter(Boolean);
+      const h = await this.d.start.home({ refresh });
+      const list = (l, n) => (l || []).slice(0, n).map((x) => this.ndEntry(x)).filter(Boolean);
       return {
-        source: 'nd', radio: true,
-        daily: pl(h.daily).slice(0, 20), smart: pl(h.smart).slice(0, 20), playlists: pl(h.playlists).slice(0, 60),
+        source: 'nd', radio: true, cats: ['playlists', 'albums', 'artists', 'tracks', 'genres'],
+        daily: list(h.daily, 20), favorites: list(h.favorites, 60), recent: list(h.recent, 12), tips: list(h.tips, 12),
+        smart: list(h.smart, 60), playlists: list(h.playlists, 500),
         mixes: [this.mixItem('starred', 'starred', 'Lieblinge', '♥ markierte Titel'), this.mixItem('all', 'all', 'Zufall aus allem')],
-        genres: (h.genres || []).slice(0, 24).map((g) => this.mixItem('genre', g.name, g.name, g.songCount ? `${g.songCount} Titel` : '')),
+        genres: list(h.genres, 60),
       };
     }
     const o = await this.d.mixes.overview();
     return {
-      source: 'jf', radio: false, daily: [], smart: [],
+      source: 'jf', radio: false, cats: [], daily: [], smart: [], favorites: [], recent: [], tips: [],
       playlists: (o.playlists || []).filter((p) => JF_ID.test(p.Id || '')).slice(0, 60)
         .map((p) => ({ type: 'music', kind: 'playlist', id: p.Id, title: str(p.Name), sub: p.ChildCount ? `${p.ChildCount} Titel` : 'Playlist', image: p.ImageTags?.Primary ? this.cover('jf', p.Id) : null })),
       mixes: [...(o.moods || []).map((m) => this.mixItem('mood', m.id, m.name, m.icon || '')), this.mixItem('all', 'all', 'Zufall aus allem')],
       genres: (o.genres || []).slice(0, 24).map((g) => this.mixItem('genre', g.name, g.name, g.count ? `${g.count} Titel` : '')),
     };
+  }
+
+  /** Eine Musik-Kategorie (nur mit Navidrome-Profil): { items, more } bzw. bei Playlists { groups }. */
+  async musicList(a, rights) {
+    if (!(rights.has('music') || rights.has('browse'))) throw new BrowseError('Nicht freigegeben.');
+    const { source, kind } = this.d.music();
+    if (kind !== 'nd') throw new BrowseError('Dafür braucht es ein Musik-Profil (Navidrome).');
+    const r = await source.list(a);
+    const map = (l) => l.map((x) => this.ndEntry(x)).filter(Boolean);
+    return r.groups ? { groups: r.groups.map((g) => ({ title: g.title, items: map(g.items) })), more: false } : { items: map(r.items), more: r.more };
+  }
+
+  /** Playlist zu den Lieblings-Playlists der Musik-Startseite (auch am Fernseher) bzw. wieder weg. */
+  async musicPin({ id, on }, rights) {
+    if (!(rights.has('music') || rights.has('browse'))) throw new BrowseError('Nicht freigegeben.');
+    if (this.d.music().kind !== 'nd') throw new BrowseError('Dafür braucht es ein Musik-Profil (Navidrome).');
+    return { ...this.d.start.pin(id, on), note: on ? 'Bei den Lieblings-Playlists' : 'Von den Lieblings-Playlists entfernt' };
   }
 
   /** Titel-IDs eines Mixes (zufällig, bis 100). */
@@ -140,7 +169,7 @@ class Browse {
     }
     const ids = src.kind === 'playlist' ? await this.musicIds({ kind: 'playlist', id: src.id }) : await this.mixIds(src);
     if (!ids.length) throw new BrowseError('Keine Musik gefunden.');
-    return h['music:play-ids']({ ids, shuffle: src.kind !== 'playlist' });
+    return h['music:play-ids']({ ids, shuffle: src.kind !== 'playlist', ...(['playlist', 'genre'].includes(src.kind) ? { from: { kind: src.kind, id: src.id } } : {}) });
   }
 
 
@@ -184,7 +213,7 @@ class Browse {
   async laterItems() { return (await this.laterRaw()).map((it) => this.video(it)).filter(Boolean); }
 
   /** Suche je Bereich: all (Mediathek + Musik + Seerr), video, music, youtube, seerr, lidarr. */
-  async search({ q, scope = 'all' }, rights) {
+  async search({ q, scope = 'all', kind: only = null }, rights) {
     const term = String(q || '').trim().slice(0, 100);
     if (term.length < 2) return { q: term };
     const browse = rights.has('browse');
@@ -198,12 +227,9 @@ class Browse {
     }
     if (want('music')) {
       const { source, kind } = this.d.music();
-      jobs.push(source.search(term).then((r) => {
-        out.music = {
-          artists: (r.artists || []).slice(0, 8).map((x) => this.musicItem(x, kind)).filter(Boolean),
-          albums: (r.albums || []).slice(0, 16).map((x) => this.musicItem(x, kind)).filter(Boolean),
-          tracks: (r.tracks || []).slice(0, 20).map((x) => this.musicItem(x, kind)).filter(Boolean),
-        };
+      const pick = (k, list, n) => (only && only !== k ? [] : (list || []).slice(0, only ? 60 : n).map((x) => (kind === 'nd' ? this.ndEntry(x) : this.musicItem(x, kind))).filter(Boolean));
+      jobs.push((kind === 'nd' ? source.find(term, { kind: only }) : this.jfFind(source, term)).then((r) => {
+        out.music = { playlists: pick('playlists', r.playlists, 12), artists: pick('artists', r.artists, 8), albums: pick('albums', r.albums, 16), tracks: pick('tracks', r.tracks, 20) };
       }).catch((e) => { out.musicError = e.message; }));
     }
     if (browse && want('seerr') && this.d.seerr.configured) {
@@ -223,6 +249,14 @@ class Browse {
     return out;
   }
 
+  /** Jellyfin durchsucht Playlists nicht mit: nach Namen aus der Übersicht ergänzen. */
+  async jfFind(source, term) {
+    const [r, o] = await Promise.all([source.search(term), this.d.mixes?.overview().catch(() => null)]);
+    const t = term.toLowerCase();
+    return { ...r, playlists: (o?.playlists || []).filter((p) => JF_ID.test(p.Id || '') && String(p.Name || '').toLowerCase().includes(t))
+      .map((p) => ({ kind: 'playlist', id: p.Id, title: p.Name, songCount: p.ChildCount, cover: p.ImageTags?.Primary ? p.Id : null })) };
+  }
+
   /** Details für das Blatt am Mobilgerät. */
   async detail({ type, id, kind }, rights) {
     if (type === 'music') {
@@ -234,7 +268,7 @@ class Browse {
       if (kind === 'playlist') {
         const tracks = ck === 'nd' ? (await source.playlist(id)).tracks.slice(0, 200) : ((await this.d.mixes.tracks({ kind: 'playlist', id })) || []).slice(0, 200)
           .map((t) => ({ kind: 'track', id: t.Id, title: t.Name, artist: (t.Artists || [])[0] || t.AlbumArtist, album: t.Album, albumId: t.AlbumId, duration: t.RunTimeTicks ? t.RunTimeTicks / TICKS : null }));
-        return { tracks: tracks.map((t) => this.musicItem({ ...t, kind: 'track' }, ck)).filter(Boolean) };
+        return { ...(ck === 'nd' ? { pinned: this.d.start.isPinned(id) } : {}), tracks: tracks.map((t) => this.musicItem({ ...t, kind: 'track' }, ck)).filter(Boolean) };
       }
       if (kind === 'artist') {
         const r = await source.artist(id);
@@ -299,11 +333,12 @@ class Browse {
     }
     if (music) {
       const ids = await this.musicIds(a);
-      if (a.action === 'shuffle') { await h['music:play-ids']({ ids, shuffle: true }); return { note: 'Läuft gemischt' }; }
+      const from = a.kind === 'playlist' ? { from: { kind: 'playlist', id: a.id } } : {};
+      if (a.action === 'shuffle') { await h['music:play-ids']({ ids, shuffle: true, ...from }); return { note: 'Läuft gemischt' }; }
       if (a.action === 'play') {
         if (a.kind === 'album') await h['music:play']({ albumId: a.id });
         else if (a.kind === 'track' && a.albumId) await h['music:play']({ albumId: a.albumId, trackId: a.id });
-        else if (a.kind === 'playlist') await h['music:play-ids']({ ids, index: Number.isInteger(a.index) ? Math.min(a.index, ids.length - 1) : 0 });
+        else if (a.kind === 'playlist') await h['music:play-ids']({ ids, index: Number.isInteger(a.index) ? Math.min(a.index, ids.length - 1) : 0, ...from });
         else await h['music:play-ids']({ ids, shuffle: a.kind === 'artist' });
         return { note: 'Läuft' };
       }

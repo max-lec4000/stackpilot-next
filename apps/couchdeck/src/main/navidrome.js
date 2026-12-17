@@ -233,8 +233,10 @@ class Navidrome {
   /** Titel einer (normalen) Playlist komplett ersetzen – über die eigene Schnittstelle (auch für andere als Admin). */
   async setPlaylistTracks(id, songIds) {
     const rows = await this.playlistTrackRows(id);
-    for (let i = 0; i < rows.length; i += 200) {
-      const q = rows.slice(i, i + 200).map((r) => `id=${encodeURIComponent(r.id)}`).join('&');
+    // Von hinten löschen: Navidrome nummeriert die übrigen Titel nach jedem Löschen neu. Von vorn blieb ab 200 Titeln ein
+    // Teil stehen, und lange Playlists enthielten nach dem Abgleich Titel doppelt.
+    for (let end = rows.length; end > 0; end -= 200) {
+      const q = rows.slice(Math.max(0, end - 200), end).map((r) => `id=${encodeURIComponent(r.id)}`).join('&');
       await this.api('DELETE', `playlist/${raw(id)}/tracks?${q}`);
     }
     for (let i = 0; i < songIds.length; i += 200) await this.api('POST', `playlist/${raw(id)}/tracks`, { ids: songIds.slice(i, i + 200).map(raw) });

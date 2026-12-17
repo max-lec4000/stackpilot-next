@@ -82,7 +82,8 @@ const OPEN_MODES = {
 // Recht je Befehl (Liste = eines davon genügt); sonst 'player'. Stöbern: „music“ darf nur Musik (prüft web-browse.js).
 const COMMAND_RIGHT = { status: 'status', theme: 'status', 'sent-show': 'send', 'sent-remove': 'manage',
   'browse-home': ['browse', 'music'], 'browse-search': ['browse', 'music'], 'browse-detail': ['browse', 'music'], 'browse-act': ['browse', 'music'],
-  'music-home': ['browse', 'music'] };
+  'music-home': ['browse', 'music'], 'music-list': ['browse', 'music'], 'music-pin': ['browse', 'music'] };
+const MUSIC_KINDS = ['playlists', 'albums', 'artists', 'tracks', 'genres'];
 const hasRight = (who, name) => [].concat(COMMAND_RIGHT[name] || 'player').some((r) => who.rights.has(r));
 
 // Stöbern (W2): Verweise auf Einträge je Art und erlaubte Aktionen
@@ -130,11 +131,15 @@ const COMMANDS = {
   'sent-show': isId,
   'sent-remove': isId,
   'browse-home': (a) => a == null,
-  'browse-search': (a) => !!a && typeof a.q === 'string' && a.q.length <= 100 && ['all', 'video', 'music', 'youtube', 'seerr', 'lidarr'].includes(a.scope ?? 'all'),
+  'browse-search': (a) => !!a && typeof a.q === 'string' && a.q.length <= 100 && ['all', 'video', 'music', 'youtube', 'seerr', 'lidarr'].includes(a.scope ?? 'all') &&
+    (a.kind == null || MUSIC_KINDS.slice(0, 4).includes(a.kind)),
   'browse-detail': (a) => isBrowseRef(a) && a.type !== 'lidarr',
   'browse-act': (a) => isBrowseRef(a) && BROWSE_ACTIONS[a.type].includes(a.action) && isSeasons(a.seasons) && (a.index == null || isInt(a.index, 0, 5000)),
   // W2b: Musik am Mobilgerät, Film-Zweitbildschirm, Musik-Wecker, Jam-Gastgeber
-  'music-home': (a) => a == null,
+  'music-home': (a) => a == null || (only(a, ['refresh']) && typeof a.refresh === 'boolean'),
+  'music-list': (a) => only(a, ['kind', 'sort', 'offset']) && MUSIC_KINDS.includes(a.kind) && (a.sort == null || ['newest', 'az', 'frequent', 'recent', 'starred'].includes(a.sort)) &&
+    (a.offset == null || isInt(a.offset, 0, 200000)),
+  'music-pin': (a) => only(a, ['id', 'on']) && MUSIC_REF.test(a.id ?? '') && typeof a.on === 'boolean',
   film: (a) => a == null,
   'film-act': isFilmAct,
   alarms: (a) => a == null,

@@ -44,6 +44,8 @@ class Pointer {
   click(button = 'left') {
     if (!this.usable()) return false;
     const p = this.place();
+    // Zwei Finger = Zurück (macht die Oberfläche). Kein echter Rechtsklick: der öffnet dort das Menü zur Kachel.
+    if (button === 'right') { this.o.send('pointer', { ...p, show: true, click: button }); return true; }
     const wc = this.o.wc();
     wc.sendInputEvent({ type: 'mouseMove', ...p });
     wc.sendInputEvent({ type: 'mouseDown', ...p, button, clickCount: 1 });

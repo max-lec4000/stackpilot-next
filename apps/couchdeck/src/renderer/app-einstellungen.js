@@ -7,6 +7,23 @@
 
 // ---------- Tastenbelegung (Übersicht) ----------
 
+// Funktionen der Daumentasten (Werte wie in src/main/mouse.js): Wert, Name, Wirkung in der Oberfläche, Wirkung im Video
+const MOUSE_FUNCTIONS = [
+  ['back', 'Zurück', 'Zurück', 'Schließt Infos oder Menü · sonst zweimal: beenden'],
+  ['info', 'Infos', 'Infos zur Kachel unter dem Zeiger · nochmal: Kanal bzw. Detailseite', 'Infos zum Video · nochmal: Kanal bzw. Detailseite'],
+  ['menu', 'Menü', 'Menü zur Kachel, sonst Hauptmenü', 'Player-Menü auf / zu'],
+  ['pause', 'Pause / Weiter', 'Pause / Weiter', 'Pause / Weiter'],
+  ['pip', 'Bild-in-Bild', 'Kleines Video zurück ins Vollbild', 'Video klein, daneben die Oberfläche'],
+  ['seek-back', 'Zurückspulen', 'Zurückspulen', 'Zurückspulen'],
+  ['seek-forward', 'Vorspulen', 'Vorspulen', 'Vorspulen'],
+];
+/** Belegung einer Daumentaste samt „vertauscht“ als Zeile aus MOUSE_FUNCTIONS. */
+function mouseFunction(button) {
+  const m = S.settings?.mouse || {};
+  const key = m.swap ? { back: 'forward', forward: 'back' }[button] : button;
+  return MOUSE_FUNCTIONS.find(([v]) => v === m[key]) || MOUSE_FUNCTIONS[button === 'back' ? 0 : 1];
+}
+
 function controlsScreen() {
   const node = h('div', { class: 'screen' });
   const UI = [
@@ -17,16 +34,25 @@ function controlsScreen() {
   ];
   const PLAY = [
     ['A (kurz)', 'Pause · Intro/Werbung überspringen'], ['B', 'Leiste zeigen · nochmal B: beenden'],
-    ['Kreuz ← →', 'Leiser / lauter'], ['Kreuz ↓', 'Audioausgang wählen'], ['Stick ← →', '10 s zurück / 30 s vor'], ['A halten + spulen', 'Schnell: 2 min zurück / 5 min vor']
+    ['Kreuz ← →', 'Leiser / lauter'], ['Kreuz ↓', 'Audioausgang wählen'], ['Stick ← →', '10 s zurück / 30 s vor'], ['A halten + spulen', 'Schnell: 2 min zurück / 5 min vor'],
     ['LT / RT', '10 s zurück / 30 s vor'], ['LB / RB', 'Vorherige / nächste Folge'], ['X / Y', 'Untertitel / Tonspur wechseln'],
     ['☰ Start', 'Player-Menü (Nachtmodus, Ton-Versatz, Schlaf-Timer, Kapitel …)'], ['Xbox-Taste', 'Leiste zeigen · nochmal: beenden'],
   ];
+  const thumbs = [['Daumen hinten', mouseFunction('back')], ['Daumen vorn', mouseFunction('forward')]];
+  const MOUSE_UI = [['Linksklick', 'Auswählen'], ...thumbs.map(([k, f]) => [k, f[2]]),
+    ['Rechtsklick', 'Auf einer Kachel: Menü dazu · sonst: Hauptmenü'], ['Rad drücken', 'Kleines Video zurück ins Vollbild'], ['Rad', 'Blättern']];
+  const MOUSE_PLAY = [['Linksklick', 'Pause / Weiter · Knöpfe der Leiste'], ...thumbs.map(([k, f]) => [k, f[3]]),
+    ['Rechtsklick', 'Player-Menü auf / zu'], ['Rad drücken', 'Bild-in-Bild: Video klein, daneben die Oberfläche'], ['Rad', 'Lautstärke · über der Zeitleiste: spulen · in Menü und Infos: blättern']];
   const table = (rows) => h('div', { class: 'ctl-table' }, rows.map(([k, v]) => h('div', { class: 'ctl-row' }, h('span', { class: 'ctl-key' }, k), h('span', {}, v))));
   node.append(h('div', { class: 'scroll' }, h('h1', { class: 'screen-title' }, 'Tastenbelegung'),
     h('div', { class: 'ctl-cols' },
-      h('div', {}, h('h3', {}, 'In der Oberfläche'), table(UI)),
-      h('div', {}, h('h3', {}, 'Während der Wiedergabe'), table(PLAY))),
-    h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', 'data-autofocus': true, oncdselect: () => push(controllerTestScreen()) }, '🎮 Controller testen'))));
+      h('div', {}, h('h3', {}, '🎮 In der Oberfläche'), table(UI)),
+      h('div', {}, h('h3', {}, '🎮 Während der Wiedergabe'), table(PLAY))),
+    h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', 'data-autofocus': true, oncdselect: () => push(controllerTestScreen()) }, '🎮 Controller testen')),
+    h('div', { class: 'ctl-cols' },
+      h('div', {}, h('h3', {}, '🖱 In der Oberfläche'), table(MOUSE_UI)),
+      h('div', {}, h('h3', {}, '🖱 Während der Wiedergabe'), table(MOUSE_PLAY))),
+    h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: () => push(settingsScreen()) }, '⚙ Daumentasten belegen'))));
   return { node };
 }
 
@@ -228,6 +254,10 @@ function settingsScreen() {
     settingRow({ label: 'Tastenhinweise unten rechts', section: 'ui', key: 'hints', values: onOff }),
     settingRow({ label: 'Nach neuer Couchdeck-Version schauen', section: 'ui', key: 'updateCheck', values: onOff }),
     settingRow({ label: 'Bildschirmschoner nach', section: 'ui', key: 'screensaverMin', values: [[0, 'Aus'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min']] }),
+    h('h3', {}, 'Maus'),
+    settingRow({ label: 'Daumentaste hinten', section: 'mouse', key: 'back', values: MOUSE_FUNCTIONS }),
+    settingRow({ label: 'Daumentaste vorn', section: 'mouse', key: 'forward', values: MOUSE_FUNCTIONS }),
+    settingRow({ label: 'Daumentasten vertauscht (hinten ↔ vorn)', section: 'mouse', key: 'swap', values: [[false, 'Nein'], [true, 'Ja']] }),
     h('h3', {}, 'Controller'),
     h('button', { class: 'setting focusable', oncdselect: () => push(controllerTestScreen()) },
       h('span', {}, '🎮 Controller testen'), h('span', { class: 'val' }, 'zeigt jede Taste an')),

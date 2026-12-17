@@ -445,6 +445,7 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
   border: 0; background: var(--panel); padding: 0.8rem 1.6rem; border-radius: 0.6rem;
   font-size: 1.15rem; font-weight: 700; display: inline-flex; gap: 0.6rem; align-items: center; transition: all 0.18s ease;
 }
+.action[hidden] { display: none; }
 .action.primary { background: linear-gradient(in oklch 135deg, var(--accent), var(--accent-2)); color: var(--on-accent); }
 .action.danger { background: rgba(255, 107, 107, 0.16); color: #ffb4b4; }
 .tabs { display: flex; gap: 0.6rem; padding: 1.4rem 3.2rem 0.6rem; overflow-x: auto; }
@@ -583,6 +584,13 @@ img.logo { max-height: 7.5rem; max-width: 34rem; object-fit: contain; object-pos
   font-size: 1.05rem; line-height: 1.5; color: #c9cfdb; margin: 0.8rem 0 0;
   display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
 }
+.infopop.yt { width: min(62rem, calc(100% - 4rem)); max-height: 82vh; }
+.ip-more { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1.2rem; margin-top: 0.7rem; font-size: 1.05rem; }
+.ip-more:empty { display: none; }
+.ip-more span { color: var(--muted); }
+.ip-more b { font-weight: 500; }
+.ip-body p.long { display: block; overflow-y: auto; min-height: 5rem; max-height: 15rem; white-space: pre-line; overflow-wrap: anywhere; padding-right: 0.6rem; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.35) transparent; }
+.ip-body p.long[hidden] { display: none; }
 .ip-body .actions { margin-top: auto; padding-top: 1rem; }
 
 /* Meldungen */
@@ -770,7 +778,7 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 #mini.pip .mini-eq { display: none; }
 #mini.pip .mini-btns { justify-content: center; }
 
-.np-row { display: grid; grid-template-columns: 3rem 1fr; grid-template-rows: auto auto; column-gap: 0.8rem; text-align: left; }
+.np-row { display: grid; grid-template-columns: 3rem 1fr; grid-template-rows: auto auto; column-gap: 0.8rem; row-gap: 0.1rem; text-align: left; }
 .np-row .np-thumb { grid-row: 1 / span 2; width: 3rem; height: 3rem; border-radius: 0.4rem; background: var(--panel) center / cover no-repeat; }
 .np-row-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-row-sub { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -817,6 +825,13 @@ body.pip #toasts { right: calc(var(--pip-col) + 3.2rem); }
 /* ---------- Musik über Navidrome (music-nd.js) ---------- */
 .nd-card .mix-img { background-size: cover; background-position: center; }
 .nd-card.channel .mix-img { border-radius: 50%; }
+.nd-card .title { height: 1.4em; line-height: 1.4; } /* ★ stammt aus einer anderen Schrift und schöbe die Zeile sonst nach unten */
+.nd-group { margin: 1rem 3.2rem 0.2rem; font-size: 1.4rem; font-weight: 700; }
+.nd-tracks { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.8rem 3.2rem 2rem; }
+.nd-results .grid { grid-template-columns: repeat(auto-fill, 9.5rem); padding: 0.4rem 1rem 0.6rem 0; }
+.nd-results .card { width: 9.5rem; }
+.nd-results .list-head { margin: 0.8rem 0 0.3rem; font-size: 1.2rem; }
+.nd-card.tips-new .mix-img { background: var(--panel); }
 .np-line { margin: 0 0 0.7rem; color: rgba(235, 238, 248, 0.45); transition: color 0.3s ease, transform 0.3s ease; transform-origin: left center; }
 .np-line.now { color: #fff; transform: scale(1.04); font-weight: 600; }
 .np-line.plain { color: rgba(235, 238, 248, 0.85); font-size: 1.3rem; }

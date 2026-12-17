@@ -35,6 +35,20 @@ test('restUrl: Prüfsumme statt Passwort, ID-Parameter ohne Präfix (auch Listen
   assert.equal(u.searchParams.get('t'), crypto.createHash('md5').update('geheim' + salt).digest('hex'));
 });
 
+test('setPlaylistTracks: auch lange Playlists werden ganz ersetzt, obwohl Navidrome nach jedem Löschen neu nummeriert', async () => {
+  let list = Array.from({ length: 443 }, (_, i) => `alt${i}`);
+  const nd = new Navidrome({ url: 'http://nd', user: 'max', password: 'x' });
+  nd.api = async (method, p, body) => {
+    if (method === 'GET') return list.map((mediaFileId, i) => ({ id: String(i + 1), mediaFileId }));
+    if (method === 'DELETE') { const pos = new Set(new URLSearchParams(p.split('?')[1]).getAll('id').map(Number)); list = list.filter((_, i) => !pos.has(i + 1)); }
+    if (method === 'POST') list.push(...body.ids);
+    return null;
+  };
+  const neu = Array.from({ length: 450 }, (_, i) => `n${i}`);
+  await nd.setPlaylistTracks('nd-p', neu.map(wrap));
+  assert.deepEqual(list, neu);
+});
+
 test('sub: falsches Passwort → verständlicher Fehler mit Code', async () => {
   const nd = new Navidrome({ url: 'http://nd', user: 'max', password: 'x',
     fetchImpl: async () => reply({ 'subsonic-response': { status: 'failed', error: { code: 40, message: 'Wrong username or password' } } }) });

@@ -572,6 +572,7 @@ function showInfo(card) {
     extra = SEERR_STATUS[sr.status] || 'Noch nicht vorhanden';
   }
   const poster = it ? posterUrl(it, 360) : sr.poster;
+  const open = () => { closeOverlay(); (card.infoCard || card).dispatchEvent(new CustomEvent('cdselect')); };
   const box = h('div', { class: 'infopop' },
     h('div', { class: 'ip-poster', style: poster ? { backgroundImage: `url("${poster}")` } : {} }),
     h('div', { class: 'ip-body' },
@@ -581,15 +582,14 @@ function showInfo(card) {
       extra ? h('div', { class: 'ip-extra' }, extra) : null,
       h('p', {}, overview || 'Keine Beschreibung vorhanden.'),
       h('div', { class: 'actions' },
-        h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => {
-          closeOverlay(); (card.infoCard || card).dispatchEvent(new CustomEvent('cdselect'));
-        } }, 'Öffnen'),
+        h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: open }, 'Öffnen'),
         h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen'),
         it?.CanDelete ? h('button', { class: 'action danger focusable', oncdselect: () => confirmDelete(it) }, '🗑 Löschen') : null)));
   showOverlay(box, {
     centered: true,
     onAction: (a) => {
       if (a === 'west' || a === 'back' || a === 'menu' || a === 'home') { closeOverlay(); return true; }
+      if (a === 'info') { if (it) { closeOverlay(); openItem(it); } else open(); return true; } // Daumentaste nochmal: Detailseite
       return false;
     },
     hints: () => [['A', 'a', 'Öffnen'], ['X', 'x', 'Schließen'], ['B', 'b', 'Schließen']],

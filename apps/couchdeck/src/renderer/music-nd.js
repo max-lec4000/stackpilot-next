@@ -4,7 +4,7 @@
    Klassisches Skript nach app.js: nutzt dessen Helfer (h, call, push, keyboard …) im gemeinsamen Bereich. */
 /* global cd, S, h, append, call, push, pop, toast, focusFirst, focusables, sectionHead, showOverlay, closeOverlay,
    confirmDialog, keyboard, fmtDur, queueable, queueAction, queueHints, nowPlayingScreen, jamChip, openMenu,
-   albumScreen, trackListScreen, switchSection, focused */
+   albumScreen, trackListScreen, switchSection, focused, setFocus, queueDialog, jamScreen */
 
 const isNdId = (id) => typeof id === 'string' && id.startsWith('nd-');
 /** Cover über den Hauptprozess (Zugangsdaten bleiben dort). */
@@ -28,28 +28,65 @@ cd.on('sleep', (s) => { for (const fn of sleepWatchers) fn(s); });
 function reloadMusicHome() { if (S.section === 'music') switchSection('music', { reset: true }); }
 
 /** Kachel mit Navidrome-Cover (oder Symbol auf Farbverlauf, falls es keins gibt). */
-function ndCard({ title, sub, cover, icon = '♪', onSelect, cls = '' }) {
+function ndCard({ title, sub, why, cover, icon = '♪', onSelect, cls = '' }) {
   const url = cover ? ndCover(cover, 300) : '';
   const node = h('button', { class: `card mix-card nd-card focusable ${cls}`, tabindex: -1 },
     h('div', { class: 'img mix-img', style: url ? { backgroundImage: `url("${url}")` } : {} }, url ? null : h('span', { class: 'mix-icon' }, icon)),
-    h('div', { class: 'title' }, title || ''), sub ? h('div', { class: 'sub' }, sub) : null);
+    h('div', { class: 'title' }, title || ''), sub ? h('div', { class: 'sub' }, sub) : null, why ? h('div', { class: 'why' }, why) : null);
   node.addEventListener('cdselect', onSelect);
   return node;
 }
 const ndSection = (title, cards) => (cards.length ? h('section', { class: 'row' }, h('h2', {}, title), h('div', { class: 'row-items' }, cards)) : null);
-const albumCard = (a) => ndCard({ title: a.title, sub: [a.artist, a.year].filter(Boolean).join(' · '), cover: a.cover, onSelect: () => push(albumScreen(ndAlbumStub(a))) });
-const artistCard = (a) => ndCard({ title: a.title, sub: a.albumCount ? `${a.albumCount} Alben` : 'Künstler', cover: a.cover, icon: '👤', cls: 'channel', onSelect: () => push(ndArtistScreen(a)) });
-const playlistCard = (p, icon = '☰', sub = null) => ndCard({ title: p.title, sub: sub || `${p.songCount} Titel`, cover: p.cover, icon,
-  onSelect: () => push(trackListScreen({ title: p.title, sub: sub || 'Playlist', kind: 'playlist', id: p.id, nd: true })) });
+const albumCard = (a) => {
+  const c = ndCard({ title: a.title, sub: [a.artist, a.year].filter(Boolean).join(' · '), why: a.why, cover: a.cover, onSelect: () => push(albumScreen(ndAlbumStub(a))) });
+  c.musicMenu = { title: a.title, play: () => call('music:play', { albumId: a.id }), ids: async () => (await call('nd:album', a.id)).tracks.map((t) => t.id) };
+  return c;
+};
+const artistCard = (a) => ndCard({ title: a.title, sub: a.albumCount ? `${a.albumCount} ${a.albumCount === 1 ? 'Album' : 'Alben'}` : 'Künstler', cover: a.cover, icon: '👤', cls: 'channel', onSelect: () => push(ndArtistScreen(a)) });
+const playlistCard = (p, icon = '☰', sub = null) => {
+  const c = ndCard({ title: p.title, sub: sub || (p.songCount ? `${p.songCount} Titel` : 'Playlist'), why: p.why, cover: p.cover, icon,
+    onSelect: () => push(trackListScreen({ title: p.title, sub: sub || 'Playlist', kind: 'playlist', id: p.id, nd: true })) });
+  const ids = async () => (await call('nd:list-tracks', { kind: 'playlist', id: p.id })).map((t) => t.id);
+  c.musicMenu = { title: p.title, playlist: p.id, ids, play: async () => ndPlayIds(await ids(), { from: { kind: 'playlist', id: p.id } }) };
+  return c;
+};
+const genreCard = (g) => ndCard({ title: g.title || g.name, sub: g.songCount ? `${g.songCount} Titel` : 'Genre', icon: '♫',
+  onSelect: () => push(trackListScreen({ title: g.title || g.name, sub: 'Genre · zufällige Auswahl', kind: 'genre', id: g.id || g.name, nd: true })) });
+/** Kachel passend zur Art des Eintrags (Navidrome liefert Genres ohne kind). */
+const ndAnyCard = (x) => (x.kind === 'playlist' ? playlistCard(x) : x.kind === 'album' ? albumCard(x) : x.kind === 'artist' ? artistCard(x) : genreCard(x));
+
+/** Playlist bei den Lieblings-Playlists der Startseite ein-/austragen. */
+async function ndTogglePin(id, title) {
+  const r = await call('nd:pin', { id });
+  toast(r.pinned ? `★ „${title}“ ist bei den Lieblings-Playlists` : `„${title}“ von den Lieblings-Playlists entfernt`);
+  for (const sc of [...(S.stacks?.music || []), ...S.stack]) sc.onPins?.();
+  return r.pinned;
+}
+
+const musicHints = () => [['A', 'a', 'Auswählen'], ['X', 'x', 'Mehr'], ['B', 'b', 'Zurück']];
+
+/** Menü zu einer Musikkachel (Rechtsklick, X, Daumen vorn). */
+async function musicCardMenu(card) {
+  const m = card.musicMenu;
+  const pins = m.playlist ? await cd.call('nd:pinned').catch(() => []) : [];
+  const run = (fn) => async () => { closeOverlay(); try { await fn(); } catch { /* call zeigt den Fehler */ } };
+  const b = (label, fn, first) => h('button', { class: `action${first ? ' primary' : ''} focusable`, 'data-autofocus': first || null, oncdselect: fn }, label);
+  showOverlay(h('div', { class: 'dialog queue-dialog' }, h('h2', {}, m.title), h('div', { class: 'actions vertical' },
+    b('▶ Abspielen', run(m.play), true),
+    b('Öffnen', run(() => card.dispatchEvent(new CustomEvent('cdselect')))),
+    m.playlist ? b(pins.includes(m.playlist) ? '★ Aus den Lieblings-Playlists entfernen' : '☆ Zu den Lieblings-Playlists', run(() => ndTogglePin(m.playlist, m.title))) : null,
+    b('＋ In die Warteschlange …', async () => { closeOverlay(); try { queueDialog({ ids: await m.ids(), title: m.title }); } catch { /* call zeigt den Fehler */ } }),
+    b('Schließen', closeOverlay))), { centered: true });
+}
 
 async function ndRadio(seed) {
   toast('Radio wird zusammengestellt …');
   try { await call('nd:radio', seed || {}); if (!S.stack.at(-1)?.nowPlaying) push(nowPlayingScreen()); } catch { /* call zeigt den Fehler */ }
 }
 
-async function ndPlayIds(ids, { index = 0, shuffle = false } = {}) {
+async function ndPlayIds(ids, { index = 0, shuffle = false, from = null } = {}) {
   if (!ids.length) return;
-  try { await call('music:play-ids', { ids, index, shuffle }); } catch { /* call zeigt den Fehler */ }
+  try { await call('music:play-ids', { ids, index, shuffle, from }); } catch { /* call zeigt den Fehler */ }
 }
 
 // ---------- Startseite ----------
@@ -58,41 +95,152 @@ async function ndPlayIds(ids, { index = 0, shuffle = false } = {}) {
 async function ndMusicHome(screen, content, head) {
   const st = S.nd = await cd.call('nd:status').catch(() => S.nd);
   if (!st?.enabled) return false;
-  head.querySelector('.sh-sub').textContent = `Navidrome · es hört: ${st.active?.name || '–'}`;
+  head.querySelector('.sh-sub').textContent = `Es hört: ${st.active?.name || '–'}`;
   const chip = (label, fn, cls = '') => h('button', { class: `chip focusable ${cls}`, oncdselect: fn }, label);
-  const nav = h('div', { class: 'navrow' }, chip('☰ Menü', openMenu),
-    chip(`👤 ${st.active?.name || 'Profil'}`, ndWhoListens, 'accent'),
-    chip('∞ Radio aus aller Musik', () => ndRadio(null)),
-    chip('🔎 Suchen', () => push(ndSearchScreen())),
-    chip('♥ Lieblingssongs', () => push(trackListScreen({ title: 'Deine Lieblingssongs', sub: 'Mit Herz markiert', kind: 'starred', nd: true }))),
-    chip('📅 Rückblick', () => push(rueckblickScreen())),
-    jamChip(),
-    chip('⚙ Musik-Einstellungen', () => push(ndSettingsScreen())));
-  if (S.player?.music?.active || (S.player?.active && S.player.audio)) {
-    nav.insertBefore(chip('♪ Läuft gerade', () => push(nowPlayingScreen())), nav.children[2]);
-  }
+  const nav = h('div', { class: 'navrow' },
+    chip('🔎 Suchen', () => push(ndSearchScreen()), 'accent'),
+    ...Object.entries(ND_CATEGORIES).map(([key, c]) => chip(`${c.icon} ${c.name}`, () => push(ndCategoryScreen(key)))),
+    S.player?.music?.active || (S.player?.active && S.player.audio) ? chip('♪ Läuft gerade', () => push(nowPlayingScreen())) : null,
+    S.jam?.active ? jamChip() : null,
+    chip('⋯ Mehr', ndMoreMenu));
   content.replaceChildren(nav, h('div', { class: 'spinner' }));
+  const host = h('div', {});
   let home;
-  try { home = await call('nd:home'); } catch { content.replaceChildren(nav); focusFirst(screen); return true; }
-  const shared = home.playlists.filter((p) => /^couchdeck:share/.test(p.comment));
-  const own = home.playlists.filter((p) => !/^couchdeck:share/.test(p.comment));
-  const noMixes = !home.daily.length && !home.smart.length;
-  fill(content, nav,
-    noMixes ? ndSection('Deine Mixe', [ndCard({ title: 'Mixe erstellen', sub: st.mixesRunning ? 'wird gerade erstellt …' : 'Tagesmixe und Smart-Playlists', icon: '✨',
-      onSelect: async () => { toast('Mixe werden erstellt – das dauert einen Moment …'); try { await call('nd:mixes-run'); toast('Mixe fertig'); reloadMusicHome(); } catch { /* call zeigt den Fehler */ } } })]) : null,
-    ndSection('Deine Tagesmixe', home.daily.map((p) => playlistCard(p, '☀', `Tagesmix · ${p.songCount} Titel`))),
-    ndSection('Für dich', home.smart.map((p) => playlistCard(p, '✨', 'Wird laufend aktualisiert'))),
-    ndSection('Zuletzt gehört', home.recent.map(albumCard)),
-    ndSection('Neu in der Bibliothek', home.newest.map(albumCard)),
-    ndSection('Meistgehört', home.frequent.map(albumCard)),
-    ndSection('♥ Lieblingsalben', home.starred.albums.map(albumCard)),
-    ndSection('♥ Lieblingskünstler', home.starred.artists.map(artistCard)),
-    ndSection('Mit dir geteilt', shared.map((p) => playlistCard(p, '🤝'))),
-    ndSection('Deine Playlists', own.map((p) => playlistCard(p))),
-    ndSection('Genres', home.genres.map((g) => ndCard({ title: g.name, sub: `${g.songCount} Titel`, icon: '♫',
-      onSelect: () => push(trackListScreen({ title: g.name, sub: 'Genre · zufällige Auswahl', kind: 'genre', id: g.name, nd: true })) }))));
+
+  async function load({ refresh = false } = {}) {
+    home = await call('nd:home', { refresh });
+    draw();
+  }
+  function draw() {
+    const noMixes = !home.daily.length && !home.smart.length;
+    const tips = ndSection('Für dich', home.tips.map(ndAnyCard));
+    tips?.querySelector('.row-items').append(ndCard({ title: 'Andere Vorschläge', sub: 'Neu mischen', icon: '↻', cls: 'tips-new', onSelect: async () => {
+      try { await load({ refresh: true }); } catch { return; /* call zeigt den Fehler */ }
+      const first = host.querySelector('.tips .card');
+      if (first && S.stack.at(-1) === screen) setFocus(first);
+    } }));
+    tips?.classList.add('tips');
+    fill(host,
+      noMixes ? ndSection('Deine Mixe', [ndCard({ title: 'Mixe erstellen', sub: st.mixesRunning ? 'wird gerade erstellt …' : 'Tagesmixe und Smart-Playlists', icon: '✨',
+        onSelect: async () => { toast('Mixe werden erstellt – das dauert einen Moment …'); try { await call('nd:mixes-run'); toast('Mixe fertig'); reloadMusicHome(); } catch { /* call zeigt den Fehler */ } } })]) : null,
+      ndSection('Tagesmixe', home.daily.map((p) => playlistCard(p, '☀'))),
+      ndSection('Lieblings-Playlists', [...home.favorites.map((p) => playlistCard(p)),
+        ndCard({ title: home.favorites.length ? 'Weitere aussuchen' : 'Lieblinge aussuchen', sub: home.favorites.length ? 'Alle Playlists' : 'Playlist öffnen, dann ☆', icon: '☆', onSelect: () => push(ndCategoryScreen('playlists')) })]),
+      ndSection('Zuletzt gespielt', home.recent.map(ndAnyCard)),
+      tips);
+  }
+  try { await load(); } catch { content.replaceChildren(nav); focusFirst(screen); return true; }
+  fill(content, nav, host);
   focusFirst(screen);
+  // Zurück auf der Startseite: Lieblinge und „Zuletzt gespielt“ nachziehen, ohne die Markierung zu verlieren
+  let stale = false;
+  screen.onPins = () => { stale = true; if (S.stack.at(-1) === screen) screen.onShow(); };
+  screen.onShow = async () => {
+    const old = JSON.stringify([home.favorites, home.recent]);
+    const next = await cd.call('nd:home', {}).catch(() => null);
+    if (!next || (!stale && JSON.stringify([next.favorites, next.recent]) === old)) return;
+    stale = false;
+    const title = node2title(focused, host);
+    home = next; draw();
+    if (S.stack.at(-1) !== screen || S.overlay) return;
+    const again = title && [...host.querySelectorAll('.card')].find((c) => node2title(c, host) === title);
+    if (again) setFocus(again, { scroll: false }); else if (!focused?.isConnected) focusFirst(screen);
+  };
   return true;
+}
+/** Kachel wiederfinden: Reihe + Titel. */
+const node2title = (n, host) => (n && host.contains(n) ? `${n.closest('.row')?.querySelector('h2')?.textContent}|${n.querySelector('.title')?.textContent}` : null);
+
+/** Alles, was man seltener braucht. */
+function ndMoreMenu() {
+  const b = (label, fn, first) => h('button', { class: `action${first ? ' primary' : ''} focusable`, 'data-autofocus': first || null, oncdselect: () => { closeOverlay(); fn(); } }, label);
+  showOverlay(h('div', { class: 'dialog queue-dialog' }, h('h2', {}, 'Mehr Musik'), h('div', { class: 'actions vertical' },
+    b('∞ Radio aus aller Musik', () => ndRadio(null), true),
+    b('♥ Lieblingssongs', () => push(trackListScreen({ title: 'Deine Lieblingssongs', sub: 'Mit Herz markiert', kind: 'starred', nd: true }))),
+    b(S.jam?.active ? '🎉 Musik-Jam läuft' : '🎉 Musik-Jam', () => push(jamScreen())),
+    b('📅 Rückblick', () => push(rueckblickScreen())),
+    b(`👤 Wer hört? (${S.nd?.active?.name || '–'})`, ndWhoListens),
+    b('⚙ Musik-Einstellungen', () => push(ndSettingsScreen())),
+    b('☰ Menü', openMenu),
+    b('Schließen', () => {}))), { centered: true });
+}
+
+// ---------- Kategorien ----------
+
+const ND_CATEGORIES = {
+  playlists: { name: 'Playlists', icon: '☰' },
+  albums: { name: 'Alben', icon: '💿', sorts: [['newest', 'Neu'], ['az', 'A–Z'], ['frequent', 'Meistgehört'], ['recent', 'Zuletzt gehört'], ['starred', '♥ Lieblinge']] },
+  artists: { name: 'Künstler', icon: '👤', sorts: [['az', 'A–Z'], ['starred', '♥ Lieblinge']] },
+  tracks: { name: 'Titel', icon: '♪', sorts: [['frequent', 'Meistgehört'], ['az', 'A–Z'], ['starred', '♥ Lieblinge']] },
+  genres: { name: 'Genres', icon: '♫' },
+};
+
+/** Alle Einträge einer Kategorie, seitenweise nachgeladen. */
+function ndCategoryScreen(key) {
+  const cat = ND_CATEGORIES[key];
+  const body = h('div', {}); const tabs = h('div', { class: 'tabs' });
+  const scroll = h('div', { class: 'scroll' }, sectionHead(cat.icon, cat.name, 'Musik'), tabs, body);
+  const node = h('div', { class: 'screen' }, scroll);
+  let sort = cat.sorts?.[0][0] || null; let offset = 0; let more = false; let busy = false; let seq = 0; let list = null; let pins = new Set();
+  let tracks = [];
+
+  function drawTabs() {
+    fill(tabs, key === 'genres' ? null : h('button', { class: 'tab focusable', oncdselect: () => push(ndSearchScreen(key)) }, `🔎 ${cat.name} suchen`),
+      (cat.sorts || []).map(([k, label]) => h('button', { class: `tab focusable${k === sort ? ' active' : ''}`, 'data-sort': k, oncdselect: () => {
+        if (k === sort) return;
+        sort = k; for (const t of tabs.querySelectorAll('[data-sort]')) t.classList.toggle('active', t.dataset.sort === k); reset();
+      } }, label)));
+  }
+  const card = (x) => {
+    if (key === 'tracks') {
+      const i = tracks.push(x) - 1; // A spielt ab hier die geladene Liste, X bietet die Warteschlange
+      return ndTrackRow(x, () => ndPlayIds(tracks.map((t) => t.id).slice(0, 2000), { index: i }));
+    }
+    const c = ndAnyCard(x);
+    if (x.kind === 'playlist' && pins.has(x.id)) c.querySelector('.title').prepend('★ ');
+    return c;
+  };
+  async function next() {
+    if (busy) return;
+    busy = true; const my = seq;
+    try {
+      const r = await call('nd:list', { kind: key, sort, offset });
+      if (my !== seq) return;
+      const first = !offset;
+      if (r.groups) {
+        fill(body, r.groups.map((g) => [h('h2', { class: 'nd-group' }, g.title), h('div', { class: 'grid' }, g.items.map(card))]));
+        if (!r.groups.length) body.append(h('div', { class: 'empty' }, 'Noch keine Playlists.'));
+      } else {
+        if (first) { list = h('div', { class: key === 'tracks' ? 'nd-tracks' : 'grid' }); fill(body, list); }
+        list.append(...r.items.map(card));
+        if (first && !r.items.length) fill(body, h('div', { class: 'empty' }, sort === 'starred' ? 'Noch nichts mit ♥ markiert.' : 'Keine Einträge.'));
+        offset += r.items.length; more = r.more;
+      }
+      if (first && S.stack.at(-1) === screen && !S.overlay && !(focused?.isConnected && node.contains(focused))) focusFirst(screen);
+    } catch (e) { if (my === seq && !offset) fill(body, h('div', { class: 'empty' }, e.message)); more = false; } finally { if (my === seq) busy = false; }
+    fillUp();
+  }
+  /** Nachladen, solange das Ende in Sicht ist (Controller, Mausrad und Zeiger). */
+  function fillUp() { if (more && !busy && scroll.scrollTop + scroll.clientHeight * 2 > scroll.scrollHeight) next(); }
+  function reset() { seq += 1; busy = false; offset = 0; more = false; tracks = []; fill(body, h('div', { class: 'spinner' })); next(); }
+  scroll.addEventListener('scroll', fillUp, { passive: true });
+  const loadPins = async () => { if (key === 'playlists') pins = new Set(await cd.call('nd:pinned').catch(() => [])); };
+  let dirty = false;
+  const screen = {
+    node,
+    async render() { drawTabs(); fill(body, h('div', { class: 'spinner' })); await loadPins(); reset(); },
+    onPins: () => { dirty = key === 'playlists'; if (S.stack.at(-1) === screen) screen.onShow(); },
+    async onShow() { // Sterne nach „☆“ auf der Playlist-Seite nachziehen
+      if (!dirty) return;
+      dirty = false; await loadPins();
+      for (const c of body.querySelectorAll('.card')) {
+        const t = c.querySelector('.title'); const id = c.musicMenu?.playlist;
+        if (id) t.textContent = (pins.has(id) ? '★ ' : '') + c.musicMenu.title;
+      }
+    },
+    onAction: queueAction, hints: key === 'tracks' ? queueHints : musicHints,
+  };
+  return screen;
 }
 
 // ---------- Profile ----------
@@ -203,8 +351,9 @@ function ndTrackDialog(t) {
       h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
 }
 
-function trackButton(t) {
-  const b = h('button', { class: 'list-item focusable np-row', oncdselect: () => ndTrackDialog(t) },
+const trackButton = (t) => ndTrackRow(t, () => ndTrackDialog(t));
+function ndTrackRow(t, onSelect) {
+  const b = h('button', { class: 'list-item focusable np-row', oncdselect: onSelect },
     h('span', { class: 'np-thumb', style: t.cover ? { backgroundImage: `url("${ndCover(t.cover, 90)}")` } : {} }),
     h('span', { class: 'np-row-title' }, `${t.starred ? '♥ ' : ''}${t.title}`), h('span', { class: 'np-row-sub' }, [t.artist, t.album, t.duration && fmtDur(t.duration)].filter(Boolean).join(' · ')));
   return queueable(b, () => ({ ids: [t.id], title: t.title }));
@@ -247,30 +396,40 @@ function ndArtistScreen(a) {
         h('div', {}, r.tracks.map(trackButton)));
       if (S.stack.at(-1) === screen) focusFirst(screen);
     },
-    onAction: queueAction, hints: queueHints,
+    onAction: queueAction, hints: musicHints,
   };
   return screen;
 }
 
-function ndSearchScreen() {
-  const results = h('div', { class: 'search-results' });
-  let seq = 0; let timer;
+/** Musik suchen; kind = nur diese Kategorie (aus „Alben suchen“ usw.), umschaltbar über die Reiter. */
+function ndSearchScreen(kind = null) {
+  const results = h('div', { class: 'nd-results' });
+  const tabs = h('div', { class: 'tabs' });
+  let seq = 0; let timer; let last = '';
+  const SCOPES = [[null, 'Alles'], ['playlists', 'Playlists'], ['albums', 'Alben'], ['artists', 'Künstler'], ['tracks', 'Titel']];
+  for (const [k, label] of SCOPES) {
+    tabs.append(h('button', { class: `tab focusable${k === kind ? ' active' : ''}`, oncdselect: (e) => {
+      kind = k; for (const t of tabs.children) t.classList.toggle('active', t === e.currentTarget); search(last, ++seq);
+    } }, label));
+  }
   async function search(term, version) {
-    if (term.trim().length < 2) { results.replaceChildren(h('p', { class: 'muted' }, 'Titel, Album oder Künstler eingeben …')); return; }
+    last = term;
+    if (term.trim().length < 2) { fill(results, h('p', { class: 'muted' }, kind ? `${ND_CATEGORIES[kind].name} suchen …` : 'Playlist, Album, Künstler oder Titel eingeben …')); return; }
     try {
-      const r = await cd.call('nd:search', term.trim());
+      const r = await cd.call('nd:find', { term: term.trim(), kind });
       if (version !== seq) return;
-      const btn = (label, fn) => h('button', { class: 'list-item focusable', oncdselect: fn }, label);
-      results.replaceChildren(
-        ...r.artists.map((x) => btn(`👤 ${x.title}`, () => push(ndArtistScreen(x)))),
-        ...r.albums.map((x) => btn(`💿 ${x.title}${x.artist ? ' · ' + x.artist : ''}`, () => push(albumScreen(ndAlbumStub(x))))),
-        ...r.tracks.map(trackButton));
+      const cards = (title, list, card) => (list.length ? [h('h2', { class: 'list-head' }, title), h('div', { class: 'grid' }, list.slice(0, kind ? 60 : 8).map(card))] : null);
+      fill(results,
+        cards('Playlists', r.playlists, (x) => playlistCard(x)),
+        cards('Alben', r.albums, albumCard),
+        cards('Künstler', r.artists, artistCard),
+        r.tracks.length ? [h('h2', { class: 'list-head' }, 'Titel'), r.tracks.map(trackButton)] : null);
       if (!results.childElementCount) results.textContent = 'Keine Treffer.';
     } catch (e) { if (version === seq) results.textContent = e.message; }
   }
   const kb = keyboard((value) => { clearTimeout(timer); const version = ++seq; timer = setTimeout(() => search(value, version), 300); });
-  const node = h('div', { class: 'screen' }, h('div', { class: 'scroll' }, sectionHead('🔎', 'Musik suchen', 'Navidrome'),
-    h('div', { class: 'search-layout' }, kb.node, results)));
+  const node = h('div', { class: 'screen' }, h('div', { class: 'scroll' }, sectionHead('🔎', 'Musik suchen', 'Playlists, Alben, Künstler und Titel'),
+    h('div', { class: 'search-layout' }, kb.node, h('div', { class: 'search-results' }, tabs, results))));
   return { node, keyboard: kb, render: () => search('', ++seq), destroy() { clearTimeout(timer); seq++; },
     onAction(a) {
       if (queueAction(a)) return true;

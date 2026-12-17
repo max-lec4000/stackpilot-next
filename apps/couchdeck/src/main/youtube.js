@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const { RouteProxy } = require('./youtube-route');
 const { ytStreams } = require('./youtube-tracks');
+const { ytMeta } = require('./video-info');
 
 const BIN = process.env.COUCHDECK_YTDLP || '/opt/couchdeck/bin/yt-dlp';
 // Von der YouTube-Anmeldung in Couchdeck geschrieben (siehe youtube-login.js)
@@ -282,7 +283,9 @@ class YouTube {
     const attempt = async (route, extra) => {
       const out = await run([...(await this.baseArgs(route)), ...extra, '-f', this.formatString(), '-J', url], 40000);
       // samt allen Tonspuren und Auflösungen zum Umschalten im Player; Originalton hat Vorrang
-      return { at: Date.now(), ...ytStreams(JSON.parse(out)) };
+      const d = JSON.parse(out);
+      // Infos (Kanal, Datum, Beschreibung …) stehen in derselben Antwort – keine eigene Abfrage nötig
+      return { at: Date.now(), ...ytStreams(d), info: ytMeta(d) };
     };
     // Stream-Adressen gelten nur für die Internetadresse, über die sie abgefragt wurden:
     // mpv und die Segmentlisten laden deshalb über denselben Weg (route/proxy).
@@ -301,6 +304,24 @@ class YouTube {
     // Zwischenspeicher klein halten
     if (this.resolved.size > 60) { for (const k of [...this.resolved.keys()].slice(0, 20)) this.resolved.delete(k); }
     return p;
+  }
+
+  /** Schon geladene Infos zu einem Video (siehe video-info.js) oder null. */
+  infoOf(id) {
+    for (const [k, v] of this.resolved || []) if (k.startsWith(`${id}@`) && v.info) return v.info;
+    return null;
+  }
+
+  /**
+   * Infos zu einer Kachel: Bekanntes sofort, sonst über prefetch() und dessen Sparregeln – der Abruf bereitet
+   * zugleich den schnellen Start vor. null, wenn gerade nichts abgefragt werden soll.
+   */
+  async details(entry) {
+    const known = this.infoOf(entry?.id);
+    if (known || entry?.kind !== 'video') return known;
+    this.prefetch(entry);
+    const p = this.inflight?.get(`${entry.id}@${this.settings.maxHeight}`);
+    return p ? (await p.catch(() => null))?.info || null : null;
   }
 
   /** Zwischengespeicherte Adressen eines Videos verwerfen (z. B. nachdem der Stream hing). */

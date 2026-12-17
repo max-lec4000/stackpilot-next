@@ -26,7 +26,7 @@ test('Zeiger beginnt in der Mitte, bewegt sich relativ und bleibt im Bild', () =
   assert.deepEqual(events.at(-1), { type: 'mouseMove', x: 0, y: 0 });
 });
 
-test('Klick und Rechtsklick als echte Mausereignisse, Mausrad an der Zeigerstelle (über die Oberfläche)', () => {
+test('Klick als echtes Mausereignis, zwei Finger = Zurück über die Oberfläche, Mausrad an der Zeigerstelle (über die Oberfläche)', () => {
   const { p, events, sent } = setup();
   p.move(10, 10);
   events.length = 0;
@@ -35,7 +35,8 @@ test('Klick und Rechtsklick als echte Mausereignisse, Mausrad an der Zeigerstell
   assert.equal(sent.at(-1)[1].click, 'left');
   events.length = 0;
   p.click('right');
-  assert.equal(events[1].button, 'right');
+  assert.equal(events.length, 0, 'kein echter Rechtsklick');
+  assert.deepEqual(sent.at(-1), ['pointer', { x: 970, y: 550, show: true, click: 'right' }]);
   const n = events.length;
   p.wheel(0, -30);
   assert.equal(events.length, n, 'Mausrad nicht über sendInputEvent');

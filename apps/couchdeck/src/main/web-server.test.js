@@ -309,6 +309,13 @@ test('Stöbern: Freigabeliste und Rechte (Musik + Schicken darf nur Musik-Befehl
   const MB = '11111111-1111-1111-1111-111111111111';
   assert.equal(COMMANDS['browse-search']({ q: 'abc', scope: 'music' }), true);
   assert.equal(COMMANDS['browse-search']({ q: 'abc', scope: 'alles' }), false);
+  assert.equal(COMMANDS['browse-search']({ q: 'abc', scope: 'music', kind: 'playlists' }), true);
+  assert.equal(COMMANDS['browse-search']({ q: 'abc', scope: 'music', kind: 'genres' }), false);
+  assert.equal(COMMANDS['music-home'](undefined), true); assert.equal(COMMANDS['music-home']({ refresh: true }), true); assert.equal(COMMANDS['music-home']({ x: 1 }), false);
+  assert.equal(COMMANDS['music-list']({ kind: 'albums', sort: 'az', offset: 60 }), true);
+  for (const bad of [{}, { kind: 'x' }, { kind: 'albums', sort: 'x' }, { kind: 'albums', offset: -1 }, { kind: 'albums', mehr: 1 }]) assert.equal(COMMANDS['music-list'](bad), false);
+  assert.equal(COMMANDS['music-pin']({ id: 'nd-p1', on: true }), true);
+  for (const bad of [{ id: '../x', on: true }, { id: 'nd-p1' }, {}]) assert.equal(COMMANDS['music-pin'](bad), false);
   assert.equal(COMMANDS['browse-search']({ q: 'x'.repeat(101) }), false);
   assert.equal(COMMANDS['browse-detail']({ type: 'jf', id: JF }), true);
   assert.equal(COMMANDS['browse-detail']({ type: 'jf', id: '../x' }), false);
@@ -400,6 +407,8 @@ test('W2b: Freigabeliste für Musik, Film, Wecker, Jam; Vorschaubilder nur mit W
     assert.equal((await request(port, 'GET', '/trick?w=abc&i=0')).status, 400);
     cfg.mode = 'send';
     assert.equal(await st({ name: 'music-home' }), 403);
+    assert.equal(await st({ name: 'music-list', arg: { kind: 'albums' } }), 403);
+    assert.equal(await st({ name: 'music-pin', arg: { id: 'nd-p1', on: true } }), 403);
     assert.equal(await st({ name: 'alarms' }), 403);
     assert.equal(await st({ name: 'jam-stop' }), 403);
     assert.equal((await request(port, 'GET', '/trick?w=320&i=0')).status, 403);

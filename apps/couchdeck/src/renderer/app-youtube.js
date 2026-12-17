@@ -26,9 +26,10 @@ function fmtAgo(ts) {
   const d = (Date.now() / 1000 - ts) / 86400;
   if (d < 1) return 'heute';
   if (d < 2) return 'gestern';
-  if (d < 30) return `vor ${Math.floor(d)} Tagen`;
-  if (d < 365) return `vor ${Math.floor(d / 30)} Monaten`;
-  return `vor ${Math.floor(d / 365)} Jahren`;
+  const n = (v, one, many) => `vor ${v} ${v === 1 ? one : many}`;
+  if (d < 30) return n(Math.floor(d), 'Tag', 'Tagen');
+  if (d < 365) return n(Math.floor(d / 30), 'Monat', 'Monaten');
+  return n(Math.floor(d / 365), 'Jahr', 'Jahren');
 }
 
 /** Karte für ein YouTube-Video, einen Kanal oder eine Playlist. list = Kontext für Autoplay. */
@@ -257,6 +258,7 @@ function ytHomeScreen() {
     const nav = h('div', { class: 'navrow' },
       h('button', { class: 'chip focusable', oncdselect: () => push(ytSearchScreen()) }, h('span', { class: 'ci' }, '🔍'), 'Suchen'),
       h('button', { class: 'chip focusable', oncdselect: () => push(ytDiscoverScreen()) }, h('span', { class: 'ci' }, '🧭'), 'Entdecken'),
+      st.available ? h('button', { class: 'chip focusable', oncdselect: () => loadDiscover(true) }, h('span', { class: 'ci' }, '↻'), 'Neue Vorschläge') : null,
       h('button', { class: 'chip focusable', oncdselect: () => push(ytWatchLaterScreen()) }, h('span', { class: 'ci' }, '🕒'), 'Später ansehen'),
       h('button', { class: 'chip focusable', oncdselect: openMenu }, h('span', { class: 'ci' }, '☰'), 'Menü'));
     if (!st.available) { content.textContent = ''; content.append(nav, ytMissing()); focusFirst(screen); return; }
@@ -284,14 +286,17 @@ function ytHomeScreen() {
     };
     refocus();
     // Entdecken-Vorschau nur aus dem Zwischenspeicher (füllt sich beim ersten Öffnen von „Entdecken“)
-    cd.call('yt:discover', { peek: true }).then((d) => {
+    // „Neue Vorschläge“ (newMix) mischt sie neu und stellt die eben gezeigten zurück
+    const loadDiscover = (newMix = false) => cd.call('yt:discover', { peek: true, newMix }).then((d) => {
       const items = (d.items || []).slice(0, 14);
-      if (!items.length) return;
+      if (!items.length) { if (newMix) toast('Vorschläge werden gesucht – gleich nochmal versuchen'); return; }
       const r = ytRow('🧭 Entdecken', items);
       r.querySelector('.row-items').append(h('button', { class: 'card wide more-card focusable', tabindex: -1, oncdselect: () => push(ytDiscoverScreen()) },
         h('div', { class: 'img' }, h('div', { class: 'fallback' }, 'Mehr entdecken ›')), h('div', { class: 'title' }, 'Entdecken'), h('div', { class: 'sub' }, 'Filter, neue Mischung')));
       discoverHost.textContent = ''; discoverHost.append(r); refocus();
-    }).catch(() => {});
+      if (newMix) { const first = r.querySelector('.focusable'); if (first) setFocus(first); toast('Neue Vorschläge geladen'); }
+    }).catch((e) => { if (newMix) toast(e.message, 'error'); });
+    loadDiscover();
     if (chans.length) {
       try {
         const feed = cleanFeed(await cd.call('yt:feed'));
@@ -395,6 +400,7 @@ function ytCollectionScreen(entry, loader, { playlist = false } = {}) {
 
   const screen = {
     node,
+    channelId: playlist ? null : entry.id,
     async render() {
       const st = await call('yt:status');
       drawFav((st.favorites || []).some((f) => f.id === entry.id));
@@ -419,41 +425,77 @@ function ytCollectionScreen(entry, loader, { playlist = false } = {}) {
 const ytChannelScreen = (e) => ytCollectionScreen({ ...e, kind: 'channel' }, (x) => cd.call('yt:channel', x));
 const ytPlaylistScreen = (e) => ytCollectionScreen({ ...e, kind: 'playlist' }, (x) => cd.call('yt:playlist', x), { playlist: true });
 
+/** Kanal eines Videos zum Öffnen oder Merken (null, wenn er unbekannt ist). */
+const ytChannelOf = (e) => (e.channelId || e.channelUrl ? { kind: 'channel', id: e.channelId, url: e.channelUrl, title: e.channel, thumb: null } : null);
+
+/** Kanalseite im Bereich YouTube öffnen – nicht doppelt, wenn sie schon offen ist. */
+function openChannel(chan) {
+  switchSection('yt');
+  if (!S.stack.at(-1)?.channelId || S.stack.at(-1).channelId !== chan.id) push(ytChannelScreen(chan));
+}
+
+async function ytToggleLater(e) {
+  const r = await call('yt:toggleWatchLater', e);
+  toast(r.watchLater ? `„${e.title}“ auf „Später ansehen“` : 'Von „Später ansehen“ entfernt');
+  S.stack.at(-1)?.onShow?.();
+}
+
+async function ytToggleFavorite(e) {
+  const r = await call('yt:toggleFavorite', e);
+  const what = e.kind === 'channel' ? `Kanal „${e.title}“` : `„${e.title}“`;
+  toast(r.favorite ? `${what} gemerkt` : `${what} entfernt`);
+}
+
 function showYtInfo(card) {
   const e = card.ytItem;
-  const chan = e.channelId || e.channelUrl ? { kind: 'channel', id: e.channelId, url: e.channelUrl, title: e.channel, thumb: null } : null;
-  const box = h('div', { class: 'infopop' },
+  const video = e.kind === 'video';
+  let chan = ytChannelOf(e);
+  const visit = () => { if (chan) { closeOverlay(); openChannel(chan); } };
+  const meta = h('div', { class: 'meta' }, [e.channel, fmtDur(e.duration), fmtViews(e.views), fmtAgo(e.timestamp)].filter(Boolean).map((m) => h('span', {}, m)));
+  const more = h('div', { class: 'ip-more' });
+  const text = h('p', { class: 'long' });
+  text.hidden = true;
+  const chanBtns = video ? [
+    h('button', { class: 'action focusable', oncdselect: visit }, 'Kanal besuchen'),
+    h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); ytToggleFavorite(chan); } }, '★ Kanal merken'),
+  ] : [];
+  for (const b of chanBtns) b.hidden = !chan;
+  const box = h('div', { class: 'infopop yt' },
     h('div', { class: 'ip-poster yt', style: e.thumb ? { backgroundImage: `url("${e.thumb}")` } : {} }),
     h('div', { class: 'ip-body' },
-      h('h2', {}, e.title),
-      h('div', { class: 'meta' }, [e.channel, fmtDur(e.duration), fmtViews(e.views), fmtAgo(e.timestamp)].filter(Boolean).map((m) => h('span', {}, m))),
+      h('h2', {}, e.title), meta, more, text,
       h('div', { class: 'actions' },
         h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => { closeOverlay(); (card.infoCard || card).dispatchEvent(new CustomEvent('cdselect')); } },
-          e.kind === 'video' ? '▶ Abspielen' : 'Öffnen'),
-        e.kind === 'video' ? h('button', { class: 'action focusable', oncdselect: () => showYouTubeLink(e.id) }, 'Auf Mobilgerät ansehen') : null,
-        e.kind === 'video' ? h('button', { class: 'action focusable wl-btn', oncdselect: async () => {
-          const r = await call('yt:toggleWatchLater', e); closeOverlay();
-          toast(r.watchLater ? `„${e.title}“ auf „Später ansehen“` : 'Von „Später ansehen“ entfernt');
-          S.stack.at(-1)?.onShow?.();
-        } }, '🕒 Später ansehen') : null,
-        chan && e.kind === 'video' ? h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); push(ytChannelScreen(chan)); } }, 'Kanal öffnen') : null,
-        chan && e.kind === 'video' ? h('button', { class: 'action focusable', oncdselect: async () => {
-          const r = await call('yt:toggleFavorite', chan); closeOverlay();
-          toast(r.favorite ? `Kanal „${chan.title}“ gemerkt` : `Kanal „${chan.title}“ entfernt`);
-        } }, '★ Kanal merken') : null,
-        e.kind !== 'video' ? h('button', { class: 'action focusable', oncdselect: async () => {
-          const r = await call('yt:toggleFavorite', e); closeOverlay();
-          toast(r.favorite ? `„${e.title}“ gemerkt` : `„${e.title}“ entfernt`);
-        } }, '★ Merken / entfernen') : null,
+          video ? '▶ Abspielen' : 'Öffnen'),
+        ...chanBtns,
+        video ? h('button', { class: 'action focusable wl-btn', oncdselect: () => { closeOverlay(); ytToggleLater(e); } }, '🕒 Später ansehen') : null,
+        video ? h('button', { class: 'action focusable', oncdselect: () => showYouTubeLink(e.id) }, 'Auf Mobilgerät ansehen') : null,
+        video ? null : h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); ytToggleFavorite(e); } }, '★ Merken / entfernen'),
         ...(e.discovery ? discoveryButtons(e) : []),
         h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen'))));
   showOverlay(box, {
     centered: true,
-    onAction: (a) => ((a === 'west' || a === 'back') ? (closeOverlay(), true) : false),
+    onAction: (a) => {
+      if (a === 'west' || a === 'back') { closeOverlay(); return true; }
+      if (a === 'info') { if (video) visit(); else { closeOverlay(); card.dispatchEvent(new CustomEvent('cdselect')); } return true; } // Daumentaste nochmal: Kanal
+      if (a === 'lt' || a === 'rt') { text.scrollBy({ top: a === 'rt' ? 160 : -160, behavior: 'smooth' }); return true; }
+      return false;
+    },
     hints: () => [['A', 'a', 'Auswählen'], ['X', 'x', 'Schließen']],
   });
+  if (!video) return;
   // Beschriftung passend zum Listenstatus
-  if (e.kind === 'video') cd.call('yt:isWatchLater', e.id).then((on) => { const b = box.querySelector('.wl-btn'); if (b && on) b.textContent = '🕒 Von „Später ansehen“ entfernen'; }).catch(() => {});
+  cd.call('yt:isWatchLater', e.id).then((on) => { const b = box.querySelector('.wl-btn'); if (b && on) b.textContent = '🕒 Von „Später ansehen“ entfernen'; }).catch(() => {});
+  // Genaues Datum, Abonnenten, Likes, Beschreibung: aus dem Vorbereiten des Videos (mit dessen Sparregeln) –
+  // gibt es gerade nichts, bleibt es bei den bekannten Angaben
+  cd.call('yt:details', e).then((d) => {
+    if (!d || !box.isConnected) return;
+    if (d.channel) { chan = d.channel; for (const b of chanBtns) b.hidden = false; }
+    meta.textContent = '';
+    for (const m of [d.channel?.title || e.channel, d.subscribers]) if (m) meta.append(h('span', {}, m));
+    for (const [k, v] of d.facts) more.append(h('span', {}, k), h('b', {}, v));
+    if (d.description) { text.textContent = d.description; text.hidden = false; }
+  }).catch(() => {});
 }
 
 // ---------- Entdecken (YouTube) ----------
@@ -496,7 +538,7 @@ function ytDiscoverScreen() {
   const info = h('p', { class: 'discover-info' });
   let filter = 'all'; let seq = 0;
   const actions = h('div', { class: 'navrow' },
-    h('button', { class: 'chip focusable', oncdselect: () => load({ newMix: true }) }, h('span', { class: 'ci' }, '✨'), 'Neue Entdeckungen'),
+    h('button', { class: 'chip focusable', oncdselect: () => load({ newMix: true }) }, h('span', { class: 'ci' }, '↻'), 'Neue Vorschläge'),
     h('button', { class: 'chip focusable', oncdselect: openHiddenChannels }, h('span', { class: 'ci' }, '⊘'), 'Ausgeblendete Kanäle'),
     h('button', { class: 'chip focusable', oncdselect: () => confirmDialog('Rückmeldungen zurücksetzen?',
       'Alle „Mehr/Weniger davon“, ausgeblendeten Videos und Kanäle werden vergessen. Der Feed startet wieder neutral.', 'Zurücksetzen', async () => {
@@ -530,7 +572,7 @@ function ytDiscoverScreen() {
     grid.textContent = '';
     for (const e of d.items) grid.append(ytCard(e, d.items));
     if (!d.items.length) grid.append(h('div', { class: 'empty' }, d.status.refreshing ? 'Neue Funde werden gesucht – gleich nochmal öffnen.'
-      : filter === 'all' ? 'Noch keine Funde. Später erneut öffnen (die Quellen werden sparsam abgefragt).' : 'In diesem Filter gerade nichts – anderen Filter wählen oder „Neue Entdeckungen“.'));
+      : filter === 'all' ? 'Noch keine Funde. Später erneut öffnen (die Quellen werden sparsam abgefragt).' : 'In diesem Filter gerade nichts – anderen Filter wählen oder „Neue Vorschläge“.'));
     const again = keepId && [...grid.querySelectorAll('.focusable')].find((n) => n.ytItem?.id === keepId);
     if (again) setFocus(again, { scroll: false }); else if (!keepFocus || !node.contains(focused)) focusFirst(screen);
   }

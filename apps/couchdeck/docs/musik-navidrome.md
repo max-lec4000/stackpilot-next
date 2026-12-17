@@ -17,8 +17,15 @@ Jellyfin; Filme und Serien laufen immer über Jellyfin.
 
 ## Was es gibt
 
-- **Startseite:** Tagesmixe, „Für dich“ (Smart-Playlists), zuletzt gehört, neu, meistgehört, Lieblingsalben und
-  -künstler, „Mit dir geteilt“, eigene Playlists, Genres. Außerdem Suche, Lieblingssongs, Radio und Rückblick.
+- **Startseite:** nur Tagesmixe, Lieblings-Playlists, zuletzt gespielt und „Für dich“ (zehn gemischte Vorschläge, je Tag
+  gleich; „Andere Vorschläge“ mischt neu). „⋯ Mehr“: Radio, Lieblingssongs, Jam, Rückblick, Profil, Einstellungen.
+- **Kategorien:** Playlists, Alben, Künstler, Titel, Genres – vollständig, seitenweise nachgeladen, mit Sortierung.
+- **Lieblings-Playlists** („☆“ auf der Playlist-Seite oder im Kachelmenü) und in Couchdeck gestartete Playlists, Alben und
+  Genres merkt sich Couchdeck je Profil in `musik-start.json` (600); Navidrome kennt beides nicht (`music-start.js`).
+- **Suche:** Playlists, Alben, Künstler, Titel, über Reiter eingrenzbar. Navidromes `search3` liefert keine Playlists,
+  deshalb filtert Couchdeck deren Namen selbst (alle Wörter, ohne Akzente und Großschreibung).
+- **Keine doppelten Playlists:** Ein Navidrome-Admin sieht auch die Vorlagen seiner freigegebenen Kopien; gezeigt wird nur
+  die Kopie.
 - **Smart-Playlists je Profil** (Navidrome rechnet sie selbst laufend nach): Deine Lieblinge, Meistgehört, Lange
   nicht gehört, Noch nie gehört, Neu in der Bibliothek, Jahrzehnte (nur, wenn es Musik dazu gibt) und die größten
   Genres. Couchdeck legt sie über Navidromes eigene Schnittstelle als Playlists des jeweiligen Nutzers an und
@@ -48,6 +55,7 @@ Navidrome importiert `.m3u`-Dateien als private Playlists des ersten Admins. And
 **⚙ Musik-Einstellungen → Playlists freigeben** (nur mit einem Admin-Profil) wählt man je Nutzer ganze Ordner
 (z. B. `Spotify-Export`) oder einzelne Playlists. Jede Person bekommt dann eine **eigene Kopie** (Kommentar
 `couchdeck:share:<Quelle>`), die jeden Morgen mit der Quelle abgeglichen wird. Abgewählte Kopien werden entfernt.
+Beim Abgleich löscht Couchdeck in Blöcken von hinten, weil Navidrome die übrigen Titel nach jedem Löschen neu nummeriert.
 
 ## Hintergrunddienst
 

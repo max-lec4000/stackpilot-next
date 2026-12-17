@@ -29,7 +29,9 @@ function setup({ screen = true } = {}) {
     nextUp: async () => ({ Items: [items[EP], items[MOVIE]] }),
     get: async (p, q) => { log.push(['get', p, q]); return p === '/Shows/NextUp' ? { Items: [items[EP]] } : null; },
   };
+  const pins = new Set();
   const source = {
+    find: async (q, { kind }) => { log.push(['find', q, kind]); return { ...(await source.search()), playlists: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens', songCount: 3 }] }; },
     search: async () => ({ artists: [{ kind: 'artist', id: 'nd-ar1', title: 'Band', cover: 'ar-1' }], albums: [{ kind: 'album', id: 'nd-al1', title: 'Platte', artist: 'Band', year: 1999, cover: 'al-1' }], tracks: [{ kind: 'track', id: 'nd-t1', title: 'Lied', artist: 'Band', album: 'Platte', albumId: 'nd-al1', cover: 'al-1', duration: 200.4 }] }),
     album: async () => ({ tracks: [{ kind: 'track', id: 'nd-t1', title: 'Lied', cover: 'al-1' }, { kind: 'track', id: 'nd-t2', title: 'Zwei', cover: 'al-1' }] }),
     artist: async () => ({ albums: [{ kind: 'album', id: 'nd-al1', title: 'Platte', cover: 'al-1' }], tracks: [{ kind: 'track', id: 'nd-t1', title: 'Lied' }] }),
@@ -55,7 +57,8 @@ function setup({ screen = true } = {}) {
   const allowed = new Set();
   const opened = [];
   const watchlist = new Watchlist({ file: path.join(dir, 'merkliste.json') });
-  const b = new Browse({ jf, yt, seerr, lidarr, watchlist, handlers, music: () => ({ source, kind: 'nd' }), screen: () => screen,
+  const start = { isPinned: (id) => pins.has(id), pin: (id, on) => { if (on) pins.add(id); else pins.delete(id); return { pinned: on }; } };
+  const b = new Browse({ jf, yt, seerr, lidarr, watchlist, handlers, start, music: () => ({ source, kind: 'nd' }), screen: () => screen,
     openOnTv: (p) => opened.push(p), pendingFile: path.join(dir, 'auftrag.json'), allow: (r) => allowed.add(r), notify: () => {} });
   return { b, log, allowed, opened, watchlist, dir, wl };
 }
@@ -189,8 +192,11 @@ test('Seerr anfragen (Staffeln) und Lidarr wünschen mit Gerätenamen', async ()
 test('Musik am Mobilgerät (Navidrome): Tagesmixe, Playlists, Mixe, Genres; Abspielen, Mischen, Radio', async () => {
   const { b, log } = setup();
   const src = b.d.music().source;
+  let fresh = null;
+  b.d.start.home = async (o) => { fresh = o.refresh; return { favorites: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens', songCount: 3 }], recent: [{ kind: 'genre', id: 'Rock', title: 'Rock' }, { kind: 'album', id: 'nd-al1', title: 'Platte', artist: 'Band' }],
+    tips: [{ kind: 'album', id: 'nd-al2', title: 'Neu', artist: 'B', why: 'Überraschung' }], daily: [{ kind: 'playlist', id: 'nd-d1', title: 'Tagesmix 1', songCount: 25, cover: 'pl-d1' }], smart: [], playlists: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens', songCount: 3, cover: 'pl-p1' }], genres: [{ name: 'Hip Hop', songCount: 40 }] }; };
   Object.assign(src, {
-    home: async () => ({ daily: [{ kind: 'playlist', id: 'nd-d1', title: 'Tagesmix 1', songCount: 25, cover: 'pl-d1' }], smart: [], playlists: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens', songCount: 3, cover: 'pl-p1' }], genres: [{ name: 'Hip Hop', songCount: 40 }] }),
+    list: async (a) => { log.push(['list', a]); return a.kind === 'playlists' ? { groups: [{ title: 'Deine Playlists', items: [{ kind: 'playlist', id: 'nd-p1', title: 'Morgens' }] }], more: false } : { items: [{ name: 'Hip Hop', songCount: 40 }], more: true }; },
     playlist: async () => ({ tracks: [{ kind: 'track', id: 'nd-t1', title: 'Lied', cover: 'al-1' }, { kind: 'track', id: 'nd-t2', title: 'Zwei', cover: 'al-1' }] }),
     genreTracks: async (g) => { log.push(['genre', g]); return [{ id: 'nd-g1' }, { id: 'nd-g2' }]; },
     starredTracks: async () => [{ id: 'nd-s1' }],
@@ -202,20 +208,34 @@ test('Musik am Mobilgerät (Navidrome): Tagesmixe, Playlists, Mixe, Genres; Absp
   assert.equal(h.playlists[0].kind, 'playlist');
   assert.deepEqual(h.genres[0], { type: 'mix', kind: 'genre', id: 'Hip Hop', title: 'Hip Hop', sub: '40 Titel', image: null });
   assert.deepEqual(h.mixes.map((m) => m.kind), ['starred', 'all']);
+  assert.deepEqual(h.recent.map((x) => [x.type, x.kind]), [['mix', 'genre'], ['music', 'album']]);
+  assert.equal(h.tips[0].why, 'Überraschung'); assert.equal(h.favorites[0].pinned, false); assert.equal(fresh, false);
+  await b.musicHome(MUSIC, { refresh: true }); assert.equal(fresh, true);
   await assert.rejects(b.musicHome(new Set(['send'])), /Nicht freigegeben/);
+  // Kategorien und Lieblings-Playlists
+  assert.equal((await b.musicPin({ id: 'nd-p1', on: true }, MUSIC)).pinned, true);
+  assert.equal((await b.musicList({ kind: 'playlists' }, MUSIC)).groups[0].items[0].pinned, true);
+  const g = await b.musicList({ kind: 'genres' }, MUSIC);
+  assert.deepEqual([g.items[0].id, g.more], ['Hip Hop', true]);
+  await assert.rejects(b.musicList({ kind: 'albums' }, new Set(['send'])), /Nicht freigegeben/);
+  await assert.rejects(b.musicPin({ id: 'nd-p1', on: true }, new Set(['send'])), /Nicht freigegeben/);
+  const f = (await b.search({ q: 'morgens', scope: 'music' }, MUSIC)).music;
+  assert.deepEqual([f.playlists[0].title, f.albums.length], ['Morgens', 1]);
+  const fp = (await b.search({ q: 'morgens', scope: 'music', kind: 'playlists' }, MUSIC)).music;
+  assert.deepEqual([fp.playlists.length, fp.albums.length, fp.tracks.length], [1, 0, 0]);
   const d = await b.detail({ type: 'music', kind: 'playlist', id: 'nd-p1' }, MUSIC);
   assert.deepEqual(d.tracks.map((t) => t.id), ['nd-t1', 'nd-t2']);
   const who = { name: 'iPad', rights: MUSIC };
   await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'play' }, who);
-  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 0 }]);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 0, from: { kind: 'playlist', id: 'nd-p1' } }]);
   await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'play', index: 1 }, who);
-  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 1 }]);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], index: 1, from: { kind: 'playlist', id: 'nd-p1' } }]);
   await b.act({ type: 'mix', kind: 'radio', id: 'radio', action: 'play' }, who);
   assert.deepEqual(log.at(-1), ['nd:radio', {}]);
   await b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'shuffle' }, who);
-  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], shuffle: true }]);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-t1', 'nd-t2'], shuffle: true, from: { kind: 'playlist', id: 'nd-p1' } }]);
   await b.act({ type: 'mix', kind: 'genre', id: 'Hip Hop', action: 'play' }, who);
-  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-g1', 'nd-g2'], shuffle: true }]);
+  assert.deepEqual(log.at(-1), ['music:play-ids', { ids: ['nd-g1', 'nd-g2'], shuffle: true, from: { kind: 'genre', id: 'Hip Hop' } }]);
   await b.act({ type: 'music', kind: 'album', id: 'nd-al1', action: 'radio' }, who);
   assert.deepEqual(log.at(-1), ['nd:radio', { kind: 'album', id: 'nd-al1' }]);
   await assert.rejects(b.act({ type: 'music', kind: 'playlist', id: 'nd-p1', action: 'radio' }, who), /Titel, Album oder Künstler/);
@@ -239,6 +259,9 @@ test('Musik am Mobilgerät (Jellyfin): Stimmungen und Playlists, kein Radio', as
   assert.deepEqual(h.playlists.map((p) => p.id), [PL]);
   assert.equal(h.playlists[0].image, 'jf:' + PL);
   assert.equal(h.mixes[0].kind, 'mood');
+  b.d.music = () => ({ source: { search: async () => ({ albums: [], artists: [], tracks: [] }) }, kind: 'jf' });
+  assert.deepEqual((await b.search({ q: 'list', scope: 'music' }, ALL)).music.playlists.map((p) => p.id), [PL]);
+  await assert.rejects(b.musicList({ kind: 'albums' }, ALL), /Navidrome/);
   await b.act({ type: 'mix', kind: 'mood', id: 'party', action: 'play' }, { name: 'x', rights: ALL });
   assert.deepEqual(log.at(-2), ['mix', { kind: 'mood', id: 'party' }]);
   await assert.rejects(b.act({ type: 'music', kind: 'album', id: 'nd-al1', action: 'radio' }, { name: 'x', rights: ALL }), /Navidrome/);

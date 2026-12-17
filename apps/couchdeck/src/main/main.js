@@ -12,6 +12,8 @@ const { YouTube } = require('./youtube');
 const { Discovery } = require('./discovery');
 const { CastReceiver } = require('./cast');
 const { Pip } = require('./pip');
+const mouse = require('./mouse');
+const { channelOf, ytDetails, ytPanel, filmPanel } = require('./video-info');
 const { guestAddresses } = require('./jam-server');
 const { youtubeShare } = require('./youtube-share');
 const { YouTubeLogin } = require('./youtube-login');
@@ -33,6 +35,7 @@ const { MusicMixes } = require('./music-mixes');
 const { Playback } = require('./playback');
 const { MusicProfiles } = require('./music-profiles');
 const { NavidromeMusic } = require('./music-nd');
+const { MusicStart } = require('./music-start');
 const { isNd } = require('./navidrome');
 const musicMixer = require('./music-mixer');
 const rueckblick = require('./rueckblick');
@@ -85,6 +88,7 @@ let win = null;
 // Ohne Navidrome-Profil läuft Musik wie bisher über Jellyfin.
 const profiles = new MusicProfiles({ config, log: (...a) => log(...a) });
 const ndMusic = new NavidromeMusic(profiles, { log: (...a) => log(...a) });
+const musicStart = new MusicStart({ file: path.join(config.DIR, 'musik-start.json'), profiles, music: ndMusic, log: (...a) => log(...a) });
 musicPlayer.navidrome = () => profiles.client();
 musicPlayer.trackMeta = (id) => ndMusic.tracks([id]).then((r) => r[0]);
 // Radio: mit Profil ab Startpunkt über Navidrome, sonst zufällig aus Jellyfin (null = nicht zuständig)
@@ -299,7 +303,7 @@ function handlePlayerInput(action) {
       // Schutz vor versehentlichem Beenden: erst Leiste + Hinweis, zweites Drücken beendet
       const now = Date.now();
       if (now - lastStopPress < 3000) { lastStopPress = 0; player.stop(); }
-      else { lastStopPress = now; player.osc('show'); player.osd('Nochmal B zum Beenden', 2500); }
+      else { lastStopPress = now; player.osc('show'); player.osd('Nochmal zum Beenden', 2500); }
       break;
     }
     case 'left': case 'voldown': volumeStep(-5); break;
@@ -322,8 +326,96 @@ function handlePlayerInput(action) {
   }
 }
 
+// ---------- Maus über dem Player und Infos zum Video ----------
+
+/** Maustaste über dem Player-Fenster (deploy/mpv-input.conf). Ein einzelner Klick beendet nie ein Video. */
+function playerMouse(button) {
+  const p = config.get().player;
+  const action = mouse.playerAction(button, { pip: pip.active }, config.get().mouse);
+  if (pip.active && action !== 'pip-exit') pip.focusUi();
+  switch (action) {
+    case 'back': player.osc('input', 'back'); break; // schließt Infos/Menü, sonst wie B (mit Rückfrage)
+    case 'info': player.osc('info-key'); break;
+    case 'menu': player.osc('toggle-menu'); break;
+    case 'pause': player.pauseToggle(); break;
+    case 'pip-enter': togglePip(true); break;
+    case 'pip-exit': togglePip(false); break;
+    case 'seek-back': player.seekRelative(-p.seekBack); break;
+    case 'seek-forward': player.seekRelative(p.seekForward); break;
+    case 'ui-back': case 'ui-menu': send('mouse', { fn: action.slice(3) }); break;
+    case 'ui-info': { // Infos zum kleinen Video zeigt die Oberfläche
+      const c = player.current;
+      send('mouse', { fn: 'info', ...(c?.yt ? { yt: ytEntry(c) } : { item: c?.item }) });
+      break;
+    }
+    default: break;
+  }
+}
+
+const ytInfoOf = (c) => c.direct?.info || yt.infoOf(c.entry.id);
+
+/** Laufendes YouTube-Video als Kachel-Eintrag; Lücken (z. B. vom Mobilgerät gestreamt) füllen die geladenen Infos. */
+function ytEntry(c) {
+  const { yt: _yt, startAt: _at, ...e } = c.entry;
+  const i = ytInfoOf(c) || {};
+  return {
+    ...e, kind: 'video', title: i.title || e.title, channel: i.channel || e.channel,
+    channelId: e.channelId || i.channelId || null, channelUrl: e.channelUrl || i.channelUrl || null,
+    duration: e.duration || i.duration || null, views: e.views || i.views || null, timestamp: e.timestamp || i.date || null,
+    thumb: e.thumb || `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg`,
+  };
+}
+
+function videoPanel() {
+  const c = player.current;
+  if (!player.active || !c || audioOnly()) return null;
+  if (!c.yt) return c.item && c.info ? filmPanel(c.item, { remaining: (player.state.duration || 0) - (player.state.pos || 0) }) : null;
+  const info = ytInfoOf(c);
+  const chan = channelOf(c.entry, info);
+  const t = player.ytInfo();
+  const on = (list) => list?.find((x) => x.on)?.label;
+  return ytPanel({
+    entry: c.entry, info, pip: pip.available, now: { quality: on(t?.quality), audio: on(t?.audio) },
+    state: { favorite: !!chan && yt.isFavorite(chan.id), later: yt.isWatchLater(c.entry.id) },
+  });
+}
+
+/** Info-Tafel der Bedienleiste öffnen ('open') oder nach einer Änderung neu füllen ('update'). */
+function publishInfo(how) {
+  const p = videoPanel();
+  if (p) player.osc('info', JSON.stringify(p), how);
+  else if (how === 'open' && player.active) player.osd('Zu diesem Video gibt es keine Infos');
+}
+
+/** Seite in der Oberfläche öffnen, das Video läuft klein weiter (ohne sway: endet, die Stelle ist gemerkt). */
+async function openBesideVideo(what) {
+  if (!pip.available) await player.stop();
+  send('open', what);
+  if (pip.available) await togglePip(true);
+}
+
+/** Knöpfe der Info-Tafel. */
+async function infoAct(key) {
+  const c = player.current;
+  if (!c) return;
+  if (!c.yt) { if (key === 'visit') await openBesideVideo({ item: c.item }); return; }
+  const chan = channelOf(c.entry, ytInfoOf(c));
+  if (key === 'visit' && chan) await openBesideVideo({ channel: chan });
+  else if (key === 'phone' && pip.available) await openBesideVideo({ link: c.entry.id });
+  else if (key === 'favorite' && chan) {
+    player.osd(yt.toggleFavorite(chan).favorite ? `Kanal „${chan.title}“ gemerkt` : `Kanal „${chan.title}“ entfernt`);
+    publishInfo('update');
+  } else if (key === 'later') {
+    player.osd(yt.toggleWatchLater(ytEntry(c)).watchLater ? 'Auf „Später ansehen“' : 'Von „Später ansehen“ entfernt');
+    publishInfo('update');
+  }
+}
+
 player.on('mpv-key', (k, args = []) => {
   if (k === 'pad') handlePlayerInput(args[0]);
+  else if (k === 'mouse') playerMouse(args[0]);
+  else if (k === 'info-open') publishInfo('open');
+  else if (k === 'info-act') infoAct(args[0]).catch((e) => log('Infos zum Video:', e.message));
   else if (k === 'pip') togglePip(true);
   else if (k === 'pip-exit') togglePip(false);
   else if (k === 'seek-rel') player.seekRelative(Number(args[0]) || 0);
@@ -634,7 +726,7 @@ const handlers = {
     pads: pads.connectedNames(),
     // Als App auf dem NAS (Container): kein Ein/Aus des Servers, kein Bluetooth vom Host
     container: CONTAINER,
-    settings: { player: config.get().player, audio: config.get().audio, ui: config.get().ui, music: config.get().music,
+    settings: { player: config.get().player, audio: config.get().audio, ui: config.get().ui, music: config.get().music, mouse: config.get().mouse,
       youtube: { maxHeight: yt.settings.maxHeight, sponsorAuto: yt.settings.sponsorAuto } },
   }),
   'jf:publicInfo': () => jf.publicInfo(),
@@ -673,7 +765,7 @@ const handlers = {
   },
   'music:album': ({ albumId, forJam }) => (forJam ? jam.source : isNd(albumId) ? ndMusic : music).album(albumId),
   'music:play': async ({ albumId, trackId }) => {
-    const { tracks } = await (isNd(albumId) ? ndMusic : music).album(albumId);
+    const { tracks, album } = await (isNd(albumId) ? ndMusic : music).album(albumId);
     if (jam.active || jam.opening) throw new Error('Bitte den Titel im Jam auswählen.');
     if (!tracks.length) throw new Error('Dieses Album enthält keine verfügbaren Titel.');
     const shuffle = musicPlayer.musicMode().shuffle;
@@ -682,16 +774,20 @@ const handlers = {
     if (index < 0) throw new Error('Der gewählte Titel ist nicht mehr verfügbar.');
     await musicPlayer.playResolved(tracks.map(t => t.id), index, { startTicks: 0 });
     if (shuffle) musicPlayer.setShuffle(true);
+    if (isNd(albumId)) musicStart.played({ ...album, kind: 'album', id: albumId });
   },
   // Mixe: Stimmungen, Genres, Playlists, Zufallsmix aus aller Musik
   'music:mixes': () => mixes.overview(),
   'music:mix-tracks': (a) => mixes.tracks(a || {}),
-  'music:play-ids': async ({ ids, index = 0, shuffle = false } = {}) => {
+  // from: woraus gespielt wird ({ kind: 'playlist'|'genre', id }) – für „Zuletzt gespielt“
+  'music:play-ids': async ({ ids, index = 0, shuffle = false, from = null } = {}) => {
     if (jam.active || jam.opening) throw new Error('Bitte die Musik im Jam auswählen.');
     if (!validIds(ids)) throw new Error('Keine abspielbaren Titel.');
     const start = shuffle ? Math.floor(Math.random() * ids.length) : Math.max(0, Math.min(ids.length - 1, Number(index) || 0));
     await musicPlayer.playResolved(ids, start, { startTicks: 0 });
     if (shuffle !== musicPlayer.musicMode().shuffle || shuffle) musicPlayer.setShuffle(!!shuffle);
+    if (from?.kind === 'playlist' && isNd(from.id)) musicStart.played({ kind: 'playlist', id: from.id });
+    else if (from?.kind === 'genre' && profiles.enabled && from.id) musicStart.played({ kind: 'genre', id: String(from.id).slice(0, 80), title: String(from.id).slice(0, 80) });
   },
   'music:random-all': async () => {
     if (jam.active || jam.opening) throw new Error('Bitte die Musik im Jam auswählen.');
@@ -731,7 +827,11 @@ const handlers = {
     if (typeof lyricsOnline === 'boolean') config.update({ music: { lyricsOnline } });
     return ndStatus();
   },
-  'nd:home': () => ndMusic.home(),
+  'nd:home': ({ refresh } = {}) => musicStart.home({ refresh: refresh === true }),
+  'nd:list': ({ kind, sort = null, offset = 0 } = {}) => ndMusic.list({ kind: String(kind), sort, offset: Math.max(0, Number(offset) || 0) }),
+  'nd:find': ({ term, kind = null } = {}) => ndMusic.find(term, { kind }),
+  'nd:pin': ({ id, on } = {}) => musicStart.pin(ndId(id), typeof on === 'boolean' ? on : undefined),
+  'nd:pinned': () => musicStart.mine.pins,
   'nd:album': (id) => ndMusic.album(ndId(id)),
   'nd:artist': (id) => ndMusic.artist(ndId(id)),
   'nd:artists': () => ndMusic.artists(),
@@ -872,6 +972,8 @@ const handlers = {
   'yt:setting': ({ key, value }) => { yt.saveSettings({ [key]: value }); return yt.settings; },
   'yt:play': ({ entries, startIndex }) => player.playYouTube(entries, startIndex),
   'yt:share': (id) => youtubeShare(id),
+  'yt:details': async (entry) => ytDetails(entry, await yt.details(entry)),
+  'mouse:fn': (button) => mouse.functionOf(button, config.get().mouse),
   'yt:prefetch': (entry) => { yt.prefetch(entry); },
   'yt:login-status': async () => ({ ...(await ytLogin.status()), signedIn: yt.signedIn, open: ytLogin.isOpen }),
   'yt:login-open': (opts) => ytLogin.open({ autoFinish: !!opts?.autoFinish }),
@@ -1182,6 +1284,7 @@ webHost = new WebHost({
 });
 const browse = new Browse({
   jf, yt, seerr, lidarr, watchlist, handlers, mixes,
+  start: musicStart,
   music: () => (profiles.enabled ? { source: ndMusic, kind: 'nd' } : { source: music, kind: 'jf' }),
   screen: () => !headless && !!win && !win.isDestroyed(),
   openOnTv: (payload) => { send('web-open', payload); return null; },

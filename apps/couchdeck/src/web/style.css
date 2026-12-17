@@ -377,6 +377,12 @@ main { padding: 0 32px 40px; }
 .track-list { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 .music-top { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 1.2rem; }
 .music-top .pill { font-size: 1.05rem; padding: 0.8rem 1.3rem; }
+.music-sort { margin-top: -0.4rem; }
+.music-sort .chip { font-size: 0.85rem; padding: 0.4rem 0.8rem; box-shadow: none; }
+.sec-head { display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.6rem; }
+.sec-head h3 { margin: 0; }
+.sec-head .pill { font-size: 0.85rem; padding: 0.35rem 0.8rem; }
+.ptile > span.why { color: var(--accent); }
 .ptile.mix .tile-pic.none { font-size: 2.6rem; color: var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--tile)); }
 .x-card { width: min(46rem, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
 .x-title { font-size: 1.3rem; }

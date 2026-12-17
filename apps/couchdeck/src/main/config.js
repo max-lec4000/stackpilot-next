@@ -130,6 +130,8 @@ const DEFAULTS = {
     playlists: [], // [{ url: 'https://www.youtube.com/playlist?list=…', title: 'Museum …', category: 'culture' }]
     languages: ['de', 'en'],
   },
+  // Maus: Funktion der beiden Daumentasten (siehe mouse.js); swap = vertauscht verbaut
+  mouse: { back: 'back', forward: 'info', swap: false },
   ui: {
     screensaverMin: 5, // Bildschirmschoner nach X Minuten ohne Eingabe (0 = aus)
     hints: false, // Tastenhinweise unten rechts (A/B/X/Y …)

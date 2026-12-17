@@ -371,7 +371,7 @@ function detailScreen(stub, { seasonId } = {}) {
   const node = h('div', { class: 'screen' });
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'spinner' }));
   node.append(scroll);
-  const screen = { node, render: load, refresh: load };
+  const screen = { node, itemId: stub.Id, render: load, refresh: load };
   let item = null;
 
   async function load() {

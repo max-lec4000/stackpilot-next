@@ -291,6 +291,7 @@ function queueable(node, payload) {
 }
 function queueAction(a) {
   if (a === 'west' && focused?.queuePayload && !S.overlay) { queueDialog(focused.queuePayload()); return true; }
+  if (a === 'west' && focused?.musicMenu && !S.overlay) { musicCardMenu(focused); return true; }
   return false;
 }
 const queueHints = () => [['A', 'a', 'Abspielen'], ['X', 'x', 'Warteschlange'], ['B', 'b', 'Zurück']];
@@ -300,11 +301,18 @@ function trackListScreen({ title, sub, kind, id, nd = false }) {
   const node = h('div', { class: 'screen' });
   const list = h('div', {}, h('div', { class: 'spinner' }));
   let tracks = [];
-  const playAt = (index, shuffle = false) => call('music:play-ids', { ids: tracks.map((t) => t.Id), index, shuffle }).catch(() => {});
+  const from = nd && ['playlist', 'genre'].includes(kind) ? { kind, id } : null; // für „Zuletzt gespielt“
+  const playAt = (index, shuffle = false) => call('music:play-ids', { ids: tracks.map((t) => t.Id), index, shuffle, from }).catch(() => {});
   const actions = h('div', { class: 'actions' },
     h('button', { class: 'action primary focusable', oncdselect: () => playAt(0) }, '▶ Abspielen'),
     h('button', { class: 'action focusable', oncdselect: () => playAt(0, true) }, '⤮ Gemischt abspielen'),
     h('button', { class: 'action focusable', oncdselect: () => tracks.length && queueDialog({ ids: tracks.map((t) => t.Id), title: `${title} (${tracks.length} Titel)` }) }, '＋ Alle in die Warteschlange'));
+  if (nd && kind === 'playlist') {
+    const star = h('button', { class: 'action focusable', data: { key: 'pin' }, oncdselect: async () => { try { mark(await ndTogglePin(id, title)); } catch { /* call zeigt den Fehler */ } } }, '☆ Lieblings-Playlist');
+    const mark = (on) => { star.textContent = `${on ? '★' : '☆'} Lieblings-Playlist`; };
+    cd.call('nd:pinned').then((l) => mark(l.includes(id))).catch(() => {});
+    actions.append(star);
+  }
   node.append(h('div', { class: 'scroll' }, sectionHead(kind === 'playlist' ? '☰' : '♫', title, sub || ''), actions, list));
   const screen = {
     node,

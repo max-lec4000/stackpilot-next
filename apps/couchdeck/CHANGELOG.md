@@ -2,6 +2,43 @@
 
 Neueste Version oben. Bis 0.23.0 standen diese Einträge im gemeinsamen `CHANGELOG.md` des Repositorys.
 
+## Musik aufgeräumt, Suche nach Alben und Playlists (Couchdeck 0.27.0)
+
+Gilt für Musik über Navidrome, am Fernseher und in der Weboberfläche.
+
+- **Musik-Startseite zeigt nur noch das Wichtigste:** Tagesmixe, Lieblings-Playlists, zuletzt gespielt und ein paar
+  gemischte Vorschläge mit kurzer Begründung („Länger nicht gehört“, „Neu in der Bibliothek“ …). „Andere Vorschläge“ mischt neu.
+- **Lieblings-Playlists:** eine Playlist öffnen und „☆ Lieblings-Playlist“ wählen (am Fernseher auch im Kachelmenü: X,
+  Rechtsklick oder Daumen vorn). Gilt je Profil und überall gleich.
+- **Alles Übrige in Kategorien:** Playlists, Alben, Künstler, Titel und Genres, vollständig und sortierbar.
+- **Suche findet jetzt auch Playlists** und lässt sich auf Playlists, Alben, Künstler oder Titel eingrenzen.
+- Radio, Lieblingssongs, Jam, Rückblick, Profilwechsel und Musik-Einstellungen liegen am Fernseher unter „⋯ Mehr“.
+- „Zuletzt gespielt“ kennt auch Playlists und Genres, die in Couchdeck gestartet wurden.
+- **Behoben:** Navidrome-Admins sahen freigegebene Playlists doppelt (Vorlage und eigene Kopie). In der Weboberfläche
+  fehlten Playlists ab der 60.
+- **Behoben:** Freigegebene Playlists mit mehr als 200 Titeln wurden beim Abgleich nicht ganz geleert und enthielten danach
+  Titel doppelt. Der nächste tägliche Abgleich stellt sie von selbst richtig.
+
+## Maussteuerung neu, Infos zum laufenden Video (Couchdeck 0.26.0)
+
+- **Daumentasten der Maus:** hinten = eine Ebene zurück, vorn = Infos, überall gleich. Beide lassen sich unter
+  Einstellungen → Maus belegen (Zurück, Infos, Menü, Pause, Bild-in-Bild, Zurück-/Vorspulen) und tauschen.
+- **Kein einzelner Klick beendet mehr ein Video.** Bisher taten das Rechtsklick und Daumen hinten sofort, auch beim kleinen
+  Bild-in-Bild-Video. Daumen hinten schließt jetzt zuerst Infos oder Menü; sonst kommt „Nochmal zum Beenden“.
+- **Rechtsklick = Menü:** auf einer Kachel, was man damit tun kann, sonst das Hauptmenü; im Video das Player-Menü.
+  Bisher war der Rechtsklick „Zurück“.
+- **Rad drücken** schaltet Bild-in-Bild um. Das Rad blättert auch im Player-Menü und spult über der Zeitleiste.
+- **Infos zum laufenden Video** (Daumen vorn, Knopf „i“ in der Leiste, Player-Menü oder Taste I): Kanal mit Abonnenten,
+  Datum, Aufrufe, Likes, Länge, Bild und Ton, Beschreibung. Das Video läuft weiter, YouTube wird dafür nicht extra gefragt.
+- **Kanal besuchen** (in den Infos, oder Daumen vorn ein zweites Mal): Das Video läuft klein weiter, daneben öffnet sich die
+  Kanalseite. Außerdem: Kanal merken, Später ansehen, Auf Mobilgerät ansehen (QR-Code).
+- **Filme und Serien** haben dieselben Infos (Jahr, Laufzeit, Ende, Handlung) und öffnen ihre Detailseite neben dem Video.
+- Infos zu YouTube-Kacheln zeigen zusätzlich genaues Datum, Abonnenten, Likes und Beschreibung, wenn YouTube gerade antwortet.
+- **Neue Vorschläge:** Knopf auf der YouTube-Startseite, der die Reihe „Entdecken“ sofort neu mischt; eben Gezeigtes kommt
+  nach hinten. In „Entdecken“ heißt der Knopf jetzt genauso (bisher „Neue Entdeckungen“).
+- Tastatur: `i` zeigt die Infos, die technischen Angaben liegen jetzt auf `I` (Umschalt).
+- Die Seite „Tastenbelegung“ zeigt auch die Maus. Sie ließ sich wegen eines Tippfehlers im Code zuletzt nicht öffnen.
+
 ## YouTube: Tonspur und Qualität im Player wählen (Couchdeck 0.25.0)
 
 - **Tonspur wählen:** Hat ein YouTube-Video mehrere Tonspuren, stehen sie im Player-Menü (Original zuerst, dann Deutsch und

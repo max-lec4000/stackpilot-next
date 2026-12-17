@@ -285,7 +285,9 @@ class WebHost extends EventEmitter {
       case 'browse-search': return this.d.browse.search(arg, device.rights);
       case 'browse-detail': return this.d.browse.detail(arg, device.rights);
       case 'browse-act': return this.d.browse.act(arg, device);
-      case 'music-home': return this.d.browse.musicHome(device.rights);
+      case 'music-home': return this.d.browse.musicHome(device.rights, arg || {});
+      case 'music-list': return this.d.browse.musicList(arg, device.rights);
+      case 'music-pin': return this.d.browse.musicPin(arg, device.rights);
       case 'film': return this.d.film();
       case 'film-act': {
         const r = await this.d.filmAct(arg);

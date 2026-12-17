@@ -65,7 +65,54 @@ test('allowedTracks: fehlender Titel bricht ab, außer lenient', async () => {
 
 test('ohne Profil: verständlicher Fehler', async () => {
   const music = new NavidromeMusic({ client: () => null });
-  await assert.rejects(music.home(), /Kein Musik-Profil/);
+  await assert.rejects(music.playlists(), /Kein Musik-Profil/);
+});
+
+// ---------- Playlists, Suche, Kategorien ----------
+
+function listNd() {
+  const p = (id, title, comment = '') => ({ kind: 'playlist', id: `nd-${id}`, title, comment, owner: 'x' });
+  const calls = [];
+  return {
+    calls,
+    playlists: async () => [p('q1', 'Café Abend'), p('k1', 'Café Abend', 'couchdeck:share:q1'), p('k2', 'Sport 10'), p('k3', 'Sport 9'), p('d1', 'Tagesmix 1', 'couchdeck:daily:1'), p('s1', 'Rock Mix', 'couchdeck:smart:rock')],
+    search: async (q, n) => { calls.push(n); return { albums: [{ kind: 'album', id: 'nd-a' }], artists: [], tracks: [track('1', 'A')] }; },
+    albumList: async (type, o) => { calls.push([type, o.offset]); return Array.from({ length: o.size }, (_, i) => ({ kind: 'album', id: `nd-${type}${o.offset + i}` })); },
+    artists: async () => { calls.push('artists'); return Array.from({ length: 70 }, (_, i) => ({ kind: 'artist', id: `nd-k${i}`, albumCount: i ? 1 : 0 })); },
+    starred: async () => ({ albums: [], artists: [], tracks: [track('h', 'A')] }),
+  };
+}
+
+test('Playlists: Vorlage einer eigenen Kopie fällt weg, Mixe getrennt, Zahlen richtig sortiert', async () => {
+  const music = new NavidromeMusic({ client: () => listNd() });
+  const r = await music.playlists();
+  assert.deepEqual(r.own.map((p) => p.id), ['nd-k1', 'nd-k3', 'nd-k2']);
+  assert.deepEqual([r.daily.length, r.smart.length], [1, 1]);
+});
+
+test('Suche: Playlists ohne Akzente und Großschreibung, einzelne Kategorien', async () => {
+  const nd = listNd(); const music = new NavidromeMusic({ client: () => nd });
+  const r = await music.find('abend CAFE');
+  assert.deepEqual(r.playlists.map((p) => p.id), ['nd-k1']);
+  assert.equal(r.albums.length, 1); assert.equal(r.tracks.length, 1);
+  nd.calls.length = 0;
+  assert.deepEqual((await music.find('sport', { kind: 'playlists' })).playlists.map((p) => p.title), ['Sport 9', 'Sport 10']);
+  assert.equal(nd.calls.length, 0, 'Navidrome für Playlists nicht gefragt');
+  const a = await music.find('cafe', { kind: 'albums' });
+  assert.deepEqual([a.playlists.length, nd.calls[0].albums, nd.calls[0].songs], [0, 60, 0]);
+  assert.deepEqual((await music.find('x')).albums, []);
+});
+
+test('Kategorien: seitenweise, Künstler nur mit Alben und nur einmal geholt', async () => {
+  const nd = listNd(); const music = new NavidromeMusic({ client: () => nd });
+  assert.deepEqual((await music.list({ kind: 'playlists' })).groups.map((g) => [g.title, g.items.length]), [['Deine Playlists', 3], ['Automatische Mixe', 2]]);
+  const a = await music.list({ kind: 'albums', sort: 'az', offset: 60 });
+  assert.deepEqual([a.items[0].id, a.more], ['nd-alphabeticalByName60', true]);
+  const k1 = await music.list({ kind: 'artists' }); const k2 = await music.list({ kind: 'artists', offset: 60 });
+  assert.deepEqual([k1.items.length, k1.more, k2.items.length, k2.more], [60, true, 9, false]);
+  assert.equal(nd.calls.filter((c) => c === 'artists').length, 1);
+  assert.equal((await music.list({ kind: 'tracks', sort: 'starred' })).items.length, 1);
+  await assert.rejects(music.list({ kind: 'quatsch' }), /Unbekannte Liste/);
 });
 
 // ---------- Mixe ----------

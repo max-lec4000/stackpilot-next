@@ -538,6 +538,7 @@ class Player extends EventEmitter {
     await this.ensureMpv();
     this.osc('series', ''); // Serienangaben im Menü nur bei Jellyfin-Folgen (werden unten neu gesetzt)
     this.osc('yt', ''); // Tonspuren/Qualität nur bei YouTube
+    this.osc('info', ''); // Tafel des vorigen Videos
     // startAt: Startstelle (z. B. vom Mobilgerät übernommen, das gerade bei 3:20 war)
     if (id && typeof id === 'object' && id.yt) return this.playYtCurrent(id, id.startAt != null ? { start: id.startAt } : {});
     if (typeof id === 'string' && id.startsWith('nd-')) return this.playNdCurrent(id, opts, gen);

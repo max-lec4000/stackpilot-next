@@ -46,7 +46,7 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
 
 - **Fernbedienung:** Die große Fläche ist ein **Touchpad wie am Laptop**: der Finger bewegt einen **Zeiger am
   Fernseher** (relativ, schnelle Bewegungen tragen weiter), **tippen = klicken**, **zwei Finger = scrollen**
-  (Mausrad), **mit zwei Fingern tippen = Zurück** (Rechtsklick). Daneben Steuerkreuz mit OK und die Tasten Zurück,
+  (Mausrad), **mit zwei Fingern tippen = Zurück**. Daneben Steuerkreuz mit OK und die Tasten Zurück,
   Start, Menü, Bereich wechseln, Tippen. Liegt am Fernseher ein Video im Vollbild, gibt es keinen Zeiger: dann gilt
   wischen = Richtung, tippen = OK (Hinweis im Touchpad). Mit Tastatur gehen auch Pfeiltasten, Enter und Esc.
 - **Tippen statt Bildschirmtastatur:** Ist am Fernseher eine Suche oder ein Textfeld offen, öffnet sich am
@@ -61,6 +61,9 @@ Die Oberfläche ist fürs iPad im Wohnzimmer gemacht: große Kacheln, auch aus d
   **Meine Musikwünsche**. Ein Eintrag öffnet ein Blatt mit Bild, Handlung und Knöpfen:
   - Filme/Folgen: **Fortsetzen (m:ss)**, **Von vorn**, **Am TV öffnen** (Detailseite am Fernseher),
     **📌 Später am TV** / Gemerkt. Serien: nächste Folge aus „Als Nächstes“.
+  - Bereich **Musik** (Navidrome): Übersicht mit Tagesmixen, Lieblings-Playlists, zuletzt gespielt und Vorschlägen; die
+    Leiste **Playlists · Alben · Künstler · Titel · Genres** zeigt alles und grenzt bei einer Suche die Treffer ein.
+    **☆ Lieblings-Playlist** im Blatt einer Playlist gilt auch am Fernseher.
   - Musik: Album/Titel **abspielen**, **Als Nächstes**, **Zur Warteschlange** (＋ je Titel); Künstler zeigen ihre Alben.
   - YouTube (nur auf „Suchen“, wegen der Bot-Sperre sparsam): abspielen, „Später ansehen“ (YouTube-Merkliste).
   - **Nicht in der Mediathek – anfragen (Seerr):** Film oder fehlende Staffeln anfragen (im Namen des Seerr-Benutzers
@@ -152,7 +155,7 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
 - **Zeiger** (`src/main/pointer.js`): `POST /api/pointer` mit genau einer Angabe `{move:[dx,dy]}`,
   `{wheel:[dx,dy]}` (ganze Zahlen bis ±2000) oder `{click:'left'|'right'}`, Recht `remote`, eigene Grenze
   4000 je Minute und Gerät (zählt nicht gegen die 600 Befehle). Couchdeck schickt daraus **echte Mausereignisse** an
-  sein Fenster (`webContents.sendInputEvent`: Bewegung, Hover, Klick, Rechtsklick = Zurück, Mausrad); die Oberfläche
+  sein Fenster (`webContents.sendInputEvent`: Bewegung, Hover, Klick; Mausrad und `right` = Zurück macht die Oberfläche selbst); die Oberfläche
   zeichnet den Zeiger (`#vcursor`, nach 6 s Ruhe oder bei Controller-Eingaben weg). Liegt ein Video im Vollbild über
   der Oberfläche (mpv, nicht Bild-in-Bild), meldet der Zustand `pointer: false`; ein Klick wird dann zu OK bzw.
   Zurück. Das iPad schickt höchstens alle 25 ms eine Bewegung (gesammelt, eine Anfrage zugleich).
@@ -192,8 +195,10 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
   Trickplay: Couchdeck liest `/Items/{id}?fields=Trickplay` einmal je Video und wählt die Breite nahe 320 px;
   `GET /trick?w=<breite>&i=<kachel>` (Recht `player`) holt die Kachel nur für das laufende Video über Couchdeck –
   Jellyfin-Zugangsdaten bleiben im Hauptprozess. Die Seite schneidet das Einzelbild per `background-position` aus.
-- **Musik-Startseite:** Befehl `music-home` (Recht `browse` oder `music`): Navidrome mit Tagesmixen, smarten
-  Playlists, Playlists, Mixen (Lieblinge, alles) und Genres; Jellyfin mit Playlists, Stimmungsmixen und Genres.
+- **Musik-Startseite:** Befehl `music-home` (Recht `browse` oder `music`): Navidrome mit `daily`, `favorites`,
+  `recent`, `tips` (`{refresh: true}` mischt neu); `smart`, `playlists`, `mixes` und `genres` braucht der Wecker.
+  `music-list` (`kind`, `sort`, `offset`) blättert durch eine Kategorie, `music-pin` (`id`, `on`) setzt den Stern,
+  `browse-search` nimmt `kind` (Playlists, Alben, Künstler, Titel); Jellyfin mit Playlists, Stimmungsmixen und Genres.
   Neue Verweis-Art `mix` (Arten `mood`, `genre`, `starred`, `all`, `radio`) und Musikaktionen `shuffle` und
   `radio` (nur Navidrome, nicht für Playlists); `browse-act` nimmt für Playlists einen Startindex.
 - **Wecker:** `alarms.js` prüft alle 15 s; je Wecker höchstens einmal am Tag (`last`). Lauterwerden in Schritten
@@ -222,7 +227,7 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
     1. Einschalten; der Merker wird geprüft. Mit „Nur Schicken“ ist die Fernbedienung ohne Koppeln gesperrt.
     2. Am TV koppeln (QR-Code und Code) mit einem falschen und dem richtigen Code.
     3. Die Fernbedienung bewegt den Fokus; der Zeiger fährt relativ auf ein Element (Hover), Klick trifft es,
-       Mausrad (Richtung), Rechtsklick = Zurück.
+       Mausrad (Richtung), zwei Finger = Zurück.
     4. Text erscheint im Suchfeld.
     5. Musik live: Cover, Warteschlange ohne Rohdaten, SSE, Pause und Lautstärke.
     6. Gerät entfernen und Ausschalten.

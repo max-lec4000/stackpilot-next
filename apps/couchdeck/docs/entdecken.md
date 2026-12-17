@@ -12,7 +12,7 @@ Grundlage: `DISCOVERY_FEED_CODEX.md` (Phase A).
 - Jede Karte sagt, woher sie kommt („Hacker News · 420 Punkte“, „Kuratiert · The Kid Should See This“,
   „Neues Thema: Mykologie“, „Wenig beachtet · …“).
 - **Y** auf einer Karte (oder X → Info): 👍 Mehr davon · 👎 Weniger davon · ✕ Nicht interessiert · ⊘ Kanal ausblenden.
-- **✨ Neue Entdeckungen** mischt neu (zuletzt Gezeigtes wird zurückgestellt), **↺ Zurücksetzen** vergisst alle
+- **↻ Neue Vorschläge** (auch auf der YouTube-Startseite) mischt neu (zuletzt Gezeigtes wird zurückgestellt), **↺ Zurücksetzen** vergisst alle
   Rückmeldungen, **⊘ Ausgeblendete Kanäle** zeigt sie wieder.
 
 ## Quellen

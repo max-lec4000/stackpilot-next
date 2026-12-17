@@ -921,12 +921,12 @@
 
   // ---------- Stöbern (W2) ----------
 
-  const BR = { scope: 'all', q: '', seq: 0, home: null, stack: [], focus: null };
+  const BR = { scope: 'all', q: '', mcat: null, msort: {}, seq: 0, home: null, stack: [], focus: null };
   const imgSrc = (x, s = 300) => (!x ? null : /^https:\/\//.test(x) ? x : coverUrl(x, s));
   const SEERR_LABEL = { 2: 'Angefragt', 3: 'In Bearbeitung', 4: 'Teilweise da', 5: 'In der Mediathek' };
   const REQ_LABEL = { 1: 'wartet auf Freigabe', 2: 'freigegeben', 3: 'abgelehnt', 4: 'fehlgeschlagen', 5: 'erledigt' };
   const WISH_LABEL = { have: 'Schon da', partial: 'Teilweise da', 'partial-off': 'Teilweise da', missing: 'Wird gesucht', searching: 'Wird gesucht', off: 'In Lidarr, nicht gesucht', loading: 'Lädt herunter', gone: 'Nicht mehr in Lidarr' };
-  const PLACEHOLDER = { all: 'Filme, Serien, Musik …', video: 'Film oder Serie', music: 'Album, Künstler, Titel', youtube: 'Auf YouTube suchen', lidarr: 'Album oder Künstler (MusicBrainz)' };
+  const PLACEHOLDER = { all: 'Filme, Serien, Musik …', video: 'Film oder Serie', music: 'Playlist, Album, Künstler, Titel', youtube: 'Auf YouTube suchen', lidarr: 'Album oder Künstler (MusicBrainz)' };
   const canBrowse = () => S.rights?.has('browse');
 
   function img(src, cls, fallback) {
@@ -943,7 +943,8 @@
     if (badge) box.append(el('span', 'tile-badge', badge));
     if (it.progress > 0 && it.progress < 1) { const p = el('div', 'tile-prog'); const f = el('div'); f.style.width = Math.round(it.progress * 100) + '%'; p.append(f); box.append(p); }
     if (it.duration && it.type === 'yt') box.append(el('span', 'tile-dur', fmt(it.duration)));
-    b.append(box, el('b', null, it.title || '–'), el('span', null, it.sub || ''));
+    b.append(box, el('b', null, (it.pinned ? '★ ' : '') + (it.title || '–')), el('span', null, it.sub || ''));
+    if (it.why) b.append(el('span', 'why', it.why));
     b.addEventListener('click', () => openBrSheet(it, { push }));
     return b;
   }
@@ -980,9 +981,9 @@
       c.hidden = !canBrowse() && sc !== 'music';
       c.toggleAttribute('aria-pressed', sc === BR.scope);
     }
-    $('br-q').placeholder = PLACEHOLDER[BR.scope];
+    if (BR.scope === 'music') musicPlaceholder(); else $('br-q').placeholder = PLACEHOLDER[BR.scope];
     if (BR.q) return runSearch();
-    if (BR.scope === 'music') return loadMusicHome();
+    if (BR.scope === 'music') return BR.mcat ? loadMusicList() : loadMusicHome();
     const body = $('br-body');
     const my = ++BR.seq;
     if (!body.childElementCount) body.append(el('div', 'spinner'));
@@ -1012,33 +1013,117 @@
     }
   }
 
-  /** Musik ohne Suche: Radio, Jam, Wecker, Tagesmixe, Mixe, Playlists, Genres. */
-  async function loadMusicHome() {
+  // Musik: Startseite mit dem Wichtigsten, alles Weitere in Kategorien. Dieselbe Leiste grenzt bei einer Suche die Treffer ein.
+  const MCAT = {
+    playlists: { name: 'Playlists' },
+    albums: { name: 'Alben', sorts: [['newest', 'Neu'], ['az', 'A–Z'], ['frequent', 'Meistgehört'], ['recent', 'Zuletzt gehört'], ['starred', '♥ Lieblinge']] },
+    artists: { name: 'Künstler', sorts: [['az', 'A–Z'], ['starred', '♥ Lieblinge']] },
+    tracks: { name: 'Titel', sorts: [['frequent', 'Meistgehört'], ['az', 'A–Z'], ['starred', '♥ Lieblinge']] },
+    genres: { name: 'Genres' },
+  };
+  const hasCats = () => BR.music?.source !== 'jf';
+
+  function musicNav() {
+    const nav = el('div', 'chips music-nav');
+    const add = (key, label) => {
+      const b = el('button', 'chip', label);
+      b.toggleAttribute('aria-pressed', BR.mcat === key);
+      b.addEventListener('click', () => setMusicCat(key));
+      nav.append(b);
+    };
+    add(null, BR.q ? 'Alles' : 'Übersicht');
+    for (const [k, c] of Object.entries(MCAT)) if (!(BR.q && k === 'genres')) add(k, c.name);
+    return nav;
+  }
+  function musicPlaceholder() { $('br-q').placeholder = BR.mcat && BR.mcat !== 'genres' ? `${MCAT[BR.mcat].name} suchen` : PLACEHOLDER.music; }
+  function setMusicCat(key) {
+    BR.mcat = key; musicPlaceholder();
+    $('br-body').textContent = '';
+    if (BR.q) runSearch(); else loadBrowse();
+  }
+
+  /** Musik-Startseite: Tagesmixe, Lieblings-Playlists, zuletzt gespielt, ein paar Vorschläge. */
+  async function loadMusicHome({ refresh = false } = {}) {
     const body = $('br-body');
     const my = ++BR.seq;
     if (!body.childElementCount) body.append(el('div', 'spinner'));
     let h;
-    try { h = await cmd('music-home'); } catch { body.textContent = ''; return; }
+    try { h = await cmd('music-home', refresh ? { refresh: true } : undefined); } catch { if (my === BR.seq && !refresh) body.textContent = ''; return; }
     if (my !== BR.seq) return;
     BR.music = h;
     body.textContent = '';
-    const top = el('div', 'music-top');
-    if (h.radio) top.append(button('📻 Radio', () => act({ type: 'mix', kind: 'radio', id: 'radio' }, 'play'), 'pill primary-pill'));
+    const jf = h.source === 'jf';
+    const extra = el('div', 'music-top');
+    if (h.radio) extra.append(button('📻 Radio', () => act({ type: 'mix', kind: 'radio', id: 'radio' }, 'play')));
     if (S.rights.has('player')) {
       const jam = S.state?.jam;
-      top.append(button(jam?.active ? `👥 Musik-Jam läuft · ${jam.guests} ${jam.guests === 1 ? 'Gast' : 'Gäste'}` : '👥 Musik-Jam', openJam, 'pill' + (jam?.active ? ' on' : '')));
+      extra.append(button(jam?.active ? `👥 Musik-Jam läuft · ${jam.guests} ${jam.guests === 1 ? 'Gast' : 'Gäste'}` : '👥 Musik-Jam', openJam, 'pill' + (jam?.active ? ' on' : '')));
       const al = S.state?.alarm;
-      top.append(button(al ? `⏰ Wecker · ${al.label}` : '⏰ Wecker', openAlarms, 'pill' + (al ? ' on' : '')));
+      extra.append(button(al ? `⏰ Wecker · ${al.label}` : '⏰ Wecker', openAlarms, 'pill' + (al ? ' on' : '')));
     }
-    body.append(top);
-    const parts = [
+    const fav = section('Lieblings-Playlists', h.favorites);
+    const tips = section('Für dich', h.tips);
+    if (tips) {
+      const again = button('↻ Andere', () => { again.disabled = true; loadMusicHome({ refresh: true }).finally(() => { again.disabled = false; }); }, 'pill subtle');
+      const hd = el('div', 'sec-head'); const t = tips.querySelector('h3'); t.replaceWith(hd); hd.append(t, again);
+    }
+    const parts = (jf ? [
+      section('Mixe', h.mixes), section('Playlists', h.playlists), section('Genres', h.genres),
+    ] : [
       section('Tagesmixe', h.daily),
-      section('Mixe', [...(h.smart || []), ...(h.mixes || [])]),
-      section('Playlists', h.playlists),
-      section('Genres', h.genres),
-    ].filter(Boolean);
-    if (!parts.length) parts.push(hint('Oben nach Alben, Künstlern oder Titeln suchen.'));
-    body.append(...parts);
+      fav || pinHint(),
+      section('Zuletzt gespielt', h.recent),
+      tips,
+    ]).filter(Boolean);
+    if (jf && !parts.length) parts.push(hint('Oben nach Alben, Künstlern oder Titeln suchen.'));
+    if (!jf) body.append(musicNav());
+    body.append(...parts, extra);
+  }
+  function pinHint() {
+    const s = el('section', 'br-sec');
+    s.append(el('h3', null, 'Lieblings-Playlists'), hint('Öffne eine Playlist und tippe auf „☆ Lieblings-Playlist“, dann steht sie hier und am Fernseher.'), button('Playlists ansehen', () => setMusicCat('playlists')));
+    return s;
+  }
+
+  /** Eine Kategorie, seitenweise nachgeladen. */
+  async function loadMusicList() {
+    const body = $('br-body');
+    const my = ++BR.seq;
+    const kind = BR.mcat; const cat = MCAT[kind];
+    const sort = cat.sorts ? BR.msort[kind] || cat.sorts[0][0] : null;
+    body.textContent = '';
+    body.append(musicNav());
+    if (cat.sorts) {
+      const row = el('div', 'chips music-sort');
+      for (const [k, label] of cat.sorts) {
+        const b = el('button', 'chip', label);
+        b.toggleAttribute('aria-pressed', k === sort);
+        b.addEventListener('click', () => { BR.msort[kind] = k; loadMusicList(); });
+        row.append(b);
+      }
+      body.append(row);
+    }
+    const host = el('div'); const spin = el('div', 'spinner');
+    body.append(host, spin);
+    const more = button('Mehr anzeigen', () => next(), 'pill');
+    let offset = 0; let box = null; let busy = false;
+    const watch = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) next(); }, { rootMargin: '600px' });
+    async function next() {
+      if (busy) return;
+      busy = true;
+      let r;
+      try { r = await cmd('music-list', { kind, ...(sort ? { sort } : {}), offset }); } catch { busy = false; spin.remove(); if (offset) body.append(more); return; }
+      if (my !== BR.seq) { watch.disconnect(); return; }
+      spin.remove();
+      if (r.groups) host.append(...r.groups.map((g) => section(g.title, g.items, { grid: true })).filter(Boolean));
+      else if (kind === 'tracks') { box ||= host.appendChild(el('ul', 'queue br-tracks')); for (const t of r.items) box.append(trackRow(t)); }
+      else { box ||= host.appendChild(el('div', 'br-row grid')); for (const it of r.items) box.append(tile(it)); }
+      offset += r.items?.length || 0;
+      if (!host.querySelector('.ptile, .qrow')) host.append(hint(sort === 'starred' ? 'Noch nichts mit ♥ markiert.' : 'Hier ist noch nichts.'));
+      busy = false;
+      if (r.more) { body.append(more); watch.unobserve(more); watch.observe(more); } else { watch.disconnect(); more.remove(); }
+    }
+    next();
   }
 
   async function runSearch() {
@@ -1047,14 +1132,17 @@
     const my = ++BR.seq;
     body.textContent = ''; body.append(el('div', 'spinner'));
     let r;
-    try { r = await cmd('browse-search', { q, scope: BR.scope }); } catch { body.textContent = ''; return; }
+    const only = BR.scope === 'music' && BR.mcat && BR.mcat !== 'genres' && hasCats() ? BR.mcat : null;
+    try { r = await cmd('browse-search', { q, scope: BR.scope, ...(only ? { kind: only } : {}) }); } catch { body.textContent = ''; return; }
     if (my !== BR.seq) return;
     body.textContent = '';
+    if (BR.scope === 'music' && hasCats()) body.append(musicNav());
     const m = r.music || {};
     const parts = [
       section('Filme & Serien', r.video, { grid: true }),
-      section('Künstler', m.artists),
+      section('Playlists', m.playlists, { grid: !!only }),
       section('Alben', m.albums, { grid: true }),
+      section('Künstler', m.artists, { grid: !!only }),
       section('Titel', m.tracks, { tracks: true }),
       section('Nicht in der Mediathek – anfragen (Seerr)', r.seerr, { grid: true }),
       section('YouTube', r.youtube, { grid: true }),
@@ -1071,7 +1159,7 @@
   }
 
   function setScope(sc, search = false) {
-    BR.scope = sc;
+    BR.scope = sc; BR.mcat = null;
     for (const c of document.querySelectorAll('#br-scopes .chip')) c.toggleAttribute('aria-pressed', c.dataset.scope === sc);
     $('br-q').placeholder = PLACEHOLDER[sc];
     // YouTube und Lidarr nur auf ausdrücklichen Wunsch (Taste „Suchen“), die übrigen gleich
@@ -1085,7 +1173,7 @@
   $('br-q').addEventListener('input', () => {
     clearTimeout(brTimer);
     const v = $('br-q').value.trim();
-    if (!v) { BR.q = ''; loadBrowse(); return; }
+    if (!v) { if (BR.q) { BR.q = ''; loadBrowse(); } return; }
     if (['youtube', 'lidarr'].includes(BR.scope) || v.length < 2) return;
     brTimer = setTimeout(() => { BR.q = v; runSearch(); }, 450);
   });
@@ -1112,7 +1200,11 @@
     $('br-sheet').hidden = false;
     renderBrSheet(it);
   }
-  function closeBrSheet() { $('br-sheet').hidden = true; BR.stack = []; BR.current = null; if (S.tab === 'home') loadHome(); }
+  function closeBrSheet() {
+    $('br-sheet').hidden = true; BR.stack = []; BR.current = null;
+    if (BR.dirty) { BR.dirty = false; if (S.tab === 'browse' && BR.scope === 'music' && !BR.q) loadBrowse(); } // Sterne und Startseite nachziehen
+    if (S.tab === 'home') loadHome();
+  }
   $('br-close').addEventListener('click', closeBrSheet);
   $('br-back').addEventListener('click', () => { const prev = BR.stack.pop(); if (prev) { BR.current = prev; $('br-back').hidden = !BR.stack.length; renderBrSheet(prev); } });
   $('br-sheet').addEventListener('click', (ev) => { if (ev.target === $('br-sheet')) closeBrSheet(); });
@@ -1178,6 +1270,15 @@
       } else {
         actions.append(button('▶ Abspielen', () => act(x, 'play'), 'pill primary-pill'));
         if (x.kind === 'playlist' || x.kind === 'album') actions.append(button('⤮ Gemischt', () => act(x, 'shuffle')));
+        if (typeof x.pinned === 'boolean') {
+          const star = () => `${x.pinned ? '★' : '☆'} Lieblings-Playlist`;
+          const pb = button(star(), async () => {
+            let r; try { r = await cmd('music-pin', { id: x.id, on: !x.pinned }); } catch { return; }
+            x.pinned = r.pinned; it.pinned = r.pinned; pb.textContent = star(); if (r.note) toast(r.note);
+            BR.dirty = true;
+          });
+          actions.append(pb);
+        }
         actions.append(button('Als Nächstes', () => act(x, 'next')), button('Zur Warteschlange', () => act(x, 'queue')), ...radio());
         if ((x.kind === 'album' || x.kind === 'playlist') && x.tracks?.length) {
           const ul = el('ul', 'queue br-tracks');
@@ -1211,7 +1312,7 @@
   }
   function closeX() {
     $('x-sheet').hidden = true; S.x = null;
-    if (S.tab === 'browse' && BR.scope === 'music' && !BR.q) loadMusicHome();
+    if (S.tab === 'browse' && BR.scope === 'music' && !BR.q && !BR.mcat) loadMusicHome();
   }
   $('x-close').addEventListener('click', closeX);
   $('x-sheet').addEventListener('click', (ev) => { if (ev.target === $('x-sheet')) closeX(); });

@@ -152,6 +152,57 @@ async function openBluetooth() {
   refresh();
 }
 
+// ---------- Infos und Menü zur Kachel ----------
+
+/** Info-Fenster zu einer Kachel öffnen; false, wenn es dazu keine Infos gibt. */
+function infoFor(card) {
+  if (card?.musicMenu) { musicCardMenu(card); return true; }
+  if (card?.lazyInfo) {
+    card.lazyInfo().then((info) => { if (!S.overlay) showInfo({ ...info, infoCard: card }); })
+      .catch((e) => toast('Infos konnten nicht geladen werden: ' + e.message, 'error'));
+    return true;
+  }
+  if (card?.ytItem) { showYtInfo(card); return true; }
+  if (card?.item || card?.seerrItem) { showInfo(card); return true; }
+  return false;
+}
+
+/** Rechtsklick auf eine Kachel: was man damit tun kann. false, wenn es keine Kachel ist. */
+function cardMenu(card) {
+  if (card?.musicMenu) { musicCardMenu(card); return true; }
+  const e = card?.ytItem; const it = card?.item;
+  if (!e && !it && !card?.seerrItem && !card?.lazyInfo) return false;
+  const open = () => card.dispatchEvent(new CustomEvent('cdselect'));
+  const list = [];
+  if (e) {
+    const chan = ytChannelOf(e);
+    list.push([e.kind === 'video' ? '▶ Abspielen' : 'Öffnen', open]);
+    if (e.kind === 'video') {
+      if (chan) list.push(['Kanal besuchen', () => openChannel(chan)]);
+      list.push(['🕒 Später ansehen', () => ytToggleLater(e)], ['Auf Mobilgerät ansehen', () => showYouTubeLink(e.id)]);
+    } else list.push(['★ Merken / entfernen', () => ytToggleFavorite(e)]);
+  } else {
+    const played = it?.UserData?.Played;
+    if (it && it.Type !== 'Audio' && PLAYABLE.has(it.Type)) list.push(['▶ Abspielen', () => play([it.Id])], ['Detailseite öffnen', () => openItem(it)]);
+    else list.push(['Öffnen', open]);
+    if (it?.Type === 'MusicAlbum') list.push(['＋ Zur Warteschlange …', () => queueDialog({ ids: [it.Id], title: it.Name })]);
+    if (it && ['Movie', 'Episode', 'Series', 'Season'].includes(it.Type)) {
+      list.push([played ? '○ Als ungesehen markieren' : '✓ Als gesehen markieren', async () => {
+        await call('jf:setPlayed', { id: it.Id, played: !played }); S.stack.at(-1)?.refresh?.();
+      }]);
+    }
+  }
+  list.push(['Infos', () => infoFor(card)]);
+  const title = e?.title || it?.SeriesName || it?.Name || card.seerrItem?.title || '';
+  showOverlay(h('div', { class: 'dialog queue-dialog' }, title ? h('h2', {}, title) : null,
+    h('div', { class: 'actions vertical' }, list.map(([label, fn], i) => h('button', {
+      class: `action${i ? '' : ' primary'} focusable`, 'data-autofocus': i ? undefined : true, oncdselect: () => { closeOverlay(); fn(); },
+    }, label)), h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Schließen'))), {
+    centered: true, hints: () => [['A', 'a', 'Auswählen'], ['B', 'b', 'Zurück']],
+  });
+  return true;
+}
+
 // ---------- Eingabe ----------
 
 function handleAction(a, { fromMouse = false } = {}) {
@@ -165,14 +216,7 @@ function handleAction(a, { fromMouse = false } = {}) {
   if (!S.overlay && S.stack.at(-1)?.onAction?.(a)) return;
   if (a === 'north' && !S.overlay && S.auth.loggedIn) { openSectionSearch(); return; } // Y: Suche im aktuellen Bereich
   if (a === 'view' && !S.overlay && S.auth.loggedIn) { enterBar(); return; } // View: Bereichsleiste
-  if (a === 'west' && !S.overlay && focused?.lazyInfo) {
-    const card = focused;
-    card.lazyInfo().then((info) => { if (!S.overlay) showInfo({ ...info, infoCard: card }); })
-      .catch((e) => toast('Infos konnten nicht geladen werden: ' + e.message, 'error'));
-    return;
-  }
-  if (a === 'west' && !S.overlay && focused?.ytItem) { showYtInfo(focused); return; }
-  if (a === 'west' && !S.overlay && focused && (focused.item || focused.seerrItem)) { showInfo(focused); return; }
+  if (a === 'west' && !S.overlay && infoFor(focused)) return;
   if ((a === 'left' || a === 'right') && focused?.onAdjust && activeRoot().contains(focused)) {
     focused.onAdjust(a === 'right' ? 1 : -1);
     return;
@@ -200,7 +244,58 @@ function handleAction(a, { fromMouse = false } = {}) {
   }
 }
 
-cd.on('input', handleAction);
+cd.on('input', (a) => handleAction(a));
+
+// ---------- Maus ----------
+// Welche Daumentaste was tut, steht in src/main/mouse.js (Einstellungen → Maus). Tasten wirken auf die Kachel unter dem
+// Zeiger, nicht auf die markierte. yt/item: Maustaste über dem kleinen Video – dann geht es um dieses Video.
+
+function mouseAct(fn, { target = null, yt = null, item = null } = {}) {
+  if (noteActivity()) return;
+  const el = target?.closest?.('.focusable');
+  const card = el && activeRoot().contains(el) ? el : null;
+  switch (fn) {
+    case 'back': handleAction('back', { fromMouse: true }); break;
+    case 'info':
+      if (S.overlay) S.overlay.onAction?.('info'); // nochmal: Kanal bzw. Detailseite
+      else if (yt) showYtInfo(ytCard(yt));
+      else if (item) showInfo(cardFor(item, { onSelect: openItem }));
+      else if (card) { setFocus(card, { scroll: false }); infoFor(card); }
+      break;
+    case 'menu':
+      if (!S.overlay && card) { setFocus(card, { scroll: false }); if (cardMenu(card)) break; }
+      handleAction('menu', { fromMouse: true });
+      break;
+    case 'pause': if (S.player?.active) cd.call('player:control', 'toggle').catch(() => {}); break;
+    case 'pip': if (S.pip?.active) cd.call('pip:exit').catch(() => {}); break;
+    case 'seek-back': case 'seek-forward':
+      if (S.player?.active) cd.call('player:seek', { by: fn === 'seek-back' ? -(S.settings?.player?.seekBack || 10) : S.settings?.player?.seekForward || 30 }).catch(() => {});
+      break;
+    default: break;
+  }
+}
+cd.on('mouse', ({ fn, yt, item }) => mouseAct(fn, { yt, item }));
+
+const MOUSE_BUTTONS = { 1: 'middle', 3: 'back', 4: 'forward' };
+document.addEventListener('mousedown', (e) => { if (MOUSE_BUTTONS[e.button]) e.preventDefault(); });
+document.addEventListener('mouseup', (e) => {
+  const b = MOUSE_BUTTONS[e.button];
+  if (!b) return;
+  e.preventDefault();
+  const { target } = e;
+  cd.call('mouse:fn', b).then((fn) => mouseAct(fn, { target })).catch(() => {});
+});
+
+/** Seite neben dem kleinen Video öffnen (Info-Tafel im Player): Kanal, Film/Serie oder QR-Code. */
+cd.on('open', ({ channel, item, link }) => {
+  if (!S.auth.loggedIn) return;
+  stopSaver();
+  if (S.overlay) closeOverlay();
+  if (bar.active) leaveBar();
+  if (channel) openChannel(channel);
+  else if (item) { switchSection('kino'); if (S.stack.at(-1)?.itemId !== item.Id) openItem(item); }
+  else if (link) showYouTubeLink(link);
+});
 
 const KEYMAP = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
@@ -231,7 +326,7 @@ document.addEventListener('keydown', (e) => {
   if (a) { e.preventDefault(); handleAction(a); }
 });
 // Maus (z. B. beim Entwickeln) funktioniert ebenfalls
-document.addEventListener('contextmenu', (e) => { e.preventDefault(); handleAction('back', { fromMouse: true }); });
+document.addEventListener('contextmenu', (e) => { e.preventDefault(); mouseAct('menu', { target: e.target }); });
 document.addEventListener('mousemove', () => { document.body.classList.add('mouse'); noteActivity(); });
 document.getElementById('overlay').addEventListener('click', (e) => {
   if (e.target.id === 'overlay') closeOverlay();
@@ -290,6 +385,7 @@ function hideVCursor() { clearTimeout(vcursorTimer); vcursor.hidden = true; }
 cd.on('pointer', (p) => {
   vcursor.style.transform = `translate(${p.x}px, ${p.y}px)`;
   vcursor.hidden = false;
+  if (p.click === 'right') { document.body.classList.add('mouse'); handleAction('back', { fromMouse: true }); } // zwei Finger = Zurück
   if (p.click) { vcursor.classList.remove('click'); void vcursor.offsetWidth; vcursor.classList.add('click'); }
   clearTimeout(vcursorTimer);
   vcursorTimer = setTimeout(() => { vcursor.hidden = true; }, 6000);

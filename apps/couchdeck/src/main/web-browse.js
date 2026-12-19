@@ -130,6 +130,28 @@ class Browse {
     };
   }
 
+  /**
+   * Mixe fürs Couchdeck-Display (ESP32, wenig Speicher): nur Tagesmixe und Genre-Mixe, knapp beschrieben.
+   * Jeder Eintrag trägt, was browse-act zum Abspielen braucht. Ohne Navidrome-Profil: die größten Genres aus Jellyfin.
+   */
+  async displayMixes(rights) {
+    if (!(rights.has('music') || rights.has('browse'))) throw new BrowseError('Nicht freigegeben.');
+    const { source, kind } = this.d.music();
+    if (kind === 'nd') {
+      const { daily, smart } = await source.playlists();
+      const genre = (p) => /^couchdeck:smart:genre-/.test(p.comment || '');
+      const item = (p, group, name) => ({ type: 'music', kind: 'playlist', id: p.id, name: str(name).slice(0, 40), group });
+      return {
+        mixes: [
+          ...daily.slice(0, 10).map((p) => item(p, 'daily', p.title.replace(/^Tagesmix \d+\s*[·:-]\s*/, '') || p.title)),
+          ...smart.filter(genre).slice(0, 20).map((p) => item(p, 'genre', p.title)),
+        ].filter((m) => REF_ID.test(m.id)),
+      };
+    }
+    const o = await this.d.mixes.overview();
+    return { mixes: (o.genres || []).slice(0, 12).map((g) => ({ type: 'mix', kind: 'genre', id: str(g.name).slice(0, 80), name: str(g.name).slice(0, 40), group: 'genre' })) };
+  }
+
   /** Eine Musik-Kategorie (nur mit Navidrome-Profil): { items, more } bzw. bei Playlists { groups }. */
   async musicList(a, rights) {
     if (!(rights.has('music') || rights.has('browse'))) throw new BrowseError('Nicht freigegeben.');

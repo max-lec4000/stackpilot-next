@@ -315,6 +315,9 @@ test('Stöbern: Freigabeliste und Rechte (Musik + Schicken darf nur Musik-Befehl
   assert.equal(COMMANDS['music-list']({ kind: 'albums', sort: 'az', offset: 60 }), true);
   for (const bad of [{}, { kind: 'x' }, { kind: 'albums', sort: 'x' }, { kind: 'albums', offset: -1 }, { kind: 'albums', mehr: 1 }]) assert.equal(COMMANDS['music-list'](bad), false);
   assert.equal(COMMANDS['music-pin']({ id: 'nd-p1', on: true }), true);
+  assert.equal(COMMANDS['display-mixes'](undefined), true); assert.equal(COMMANDS['display-mixes']({ x: 1 }), false);
+  assert.equal(COMMANDS.like(undefined), true); assert.equal(COMMANDS.like({ on: true }), true);
+  for (const bad of [{ on: 'ja' }, { id: 'nd-x' }]) assert.equal(COMMANDS.like(bad), false);
   for (const bad of [{ id: '../x', on: true }, { id: 'nd-p1' }, {}]) assert.equal(COMMANDS['music-pin'](bad), false);
   assert.equal(COMMANDS['browse-search']({ q: 'x'.repeat(101) }), false);
   assert.equal(COMMANDS['browse-detail']({ type: 'jf', id: JF }), true);

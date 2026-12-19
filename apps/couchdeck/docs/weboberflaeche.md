@@ -198,7 +198,10 @@ src/web/deko-*.svg       Verzierung je Farbwelt (Wand + Kachelflächen als <symb
 - **Musik-Startseite:** Befehl `music-home` (Recht `browse` oder `music`): Navidrome mit `daily`, `favorites`,
   `recent`, `tips` (`{refresh: true}` mischt neu); `smart`, `playlists`, `mixes` und `genres` braucht der Wecker.
   `music-list` (`kind`, `sort`, `offset`) blättert durch eine Kategorie, `music-pin` (`id`, `on`) setzt den Stern,
-  `browse-search` nimmt `kind` (Playlists, Alben, Künstler, Titel); Jellyfin mit Playlists, Stimmungsmixen und Genres.
+  `browse-search` nimmt `kind` (Playlists, Alben, Künstler, Titel);
+  fürs Couchdeck-Display: `display-mixes` (Tagesmixe und Genre-Mixe, je `{ type, kind, id, name, group }`, direkt für
+  `browse-act`) und `like` (Recht `player`, Herz für den laufenden Navidrome-Titel; `state.now.liked` aus dem
+  Zwischenspeicher, `null` wenn unbekannt); Jellyfin mit Playlists, Stimmungsmixen und Genres.
   Neue Verweis-Art `mix` (Arten `mood`, `genre`, `starred`, `all`, `radio`) und Musikaktionen `shuffle` und
   `radio` (nur Navidrome, nicht für Playlists); `browse-act` nimmt für Playlists einen Startindex.
 - **Wecker:** `alarms.js` prüft alle 15 s; je Wecker höchstens einmal am Tag (`last`). Lauterwerden in Schritten

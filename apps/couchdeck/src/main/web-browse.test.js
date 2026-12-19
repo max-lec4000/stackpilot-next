@@ -212,6 +212,13 @@ test('Musik am Mobilgerät (Navidrome): Tagesmixe, Playlists, Mixe, Genres; Absp
   assert.equal(h.tips[0].why, 'Überraschung'); assert.equal(h.favorites[0].pinned, false); assert.equal(fresh, false);
   await b.musicHome(MUSIC, { refresh: true }); assert.equal(fresh, true);
   await assert.rejects(b.musicHome(new Set(['send'])), /Nicht freigegeben/);
+  // Couchdeck-Display: nur Tagesmixe (Genre aus dem Namen) und Genre-Mixe, keine Jahrzehnte
+  src.playlists = async () => ({ daily: [{ id: 'nd-d1', title: 'Tagesmix 2 · Rock' }], own: [],
+    smart: [{ id: 'nd-s1', title: '80er', comment: 'couchdeck:smart:jahre-1980' }, { id: 'nd-s2', title: 'Hip Hop', comment: 'couchdeck:smart:genre-hip-hop' }] });
+  assert.deepEqual((await b.displayMixes(MUSIC)).mixes, [
+    { type: 'music', kind: 'playlist', id: 'nd-d1', name: 'Rock', group: 'daily' },
+    { type: 'music', kind: 'playlist', id: 'nd-s2', name: 'Hip Hop', group: 'genre' }]);
+  await assert.rejects(b.displayMixes(new Set(['send'])), /Nicht freigegeben/);
   // Kategorien und Lieblings-Playlists
   assert.equal((await b.musicPin({ id: 'nd-p1', on: true }, MUSIC)).pinned, true);
   assert.equal((await b.musicList({ kind: 'playlists' }, MUSIC)).groups[0].items[0].pinned, true);

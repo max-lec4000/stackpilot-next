@@ -954,7 +954,20 @@ async function screenshot(port, file) {
     reader.cancel().catch(() => {});
     assert.equal((await post('/api/cmd', { name: 'control', arg: { cmd: 'toggle' } }, cookie)).status, 200);
     await until(async () => (await get('/api/state')).body.state.now?.paused, 5000, 'Pause übers iPad');
+    // Lautstärke: Anzeige im Menü folgt Web-App, Mausrad und Stummschalten; die Web-App erfährt Änderungen am TV
+    await evaluate(9333, 'openMenu().then(() => true)');
+    const shown = () => evaluate(9333, "document.querySelector('#overlay .setting.volume .val')?.textContent || ''");
+    await until(async () => /%|stumm/.test(await shown()), 5000, 'Lautstärke im Menü');
     assert.equal((await post('/api/cmd', { name: 'volume', arg: 30 }, cookie)).status, 200);
+    await until(async () => (await shown()) === '30 %', 4000, 'Menü zeigt 30 % nach der Web-App');
+    await evaluate(9333, "document.querySelector('#overlay .setting.volume').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })) || true");
+    await until(async () => (await shown()) === '35 %', 4000, 'Menü zeigt 35 % nach dem Mausrad');
+    await until(async () => (await get('/api/state')).body.state.volume?.volume === 35, 4000, 'Web-App erfährt das Mausrad');
+    assert.equal((await post('/api/cmd', { name: 'mute' }, cookie)).status, 200);
+    await until(async () => (await shown()) === 'stumm', 4000, 'Menü zeigt stumm nach der Web-App');
+    await evaluate(9333, "cd.call('sys:toggleMute').then(() => true)");
+    await until(async () => (await get('/api/state')).body.state.volume?.mute === false, 4000, 'Web-App erfährt Stumm aus');
+    await evaluate(9333, 'closeOverlay() || true');
     assert.equal((await post('/api/cmd', { name: 'sys:power', arg: 'reboot' }, cookie)).status, 400, 'nur freigegebene Befehle');
     const stat = await post('/api/cmd', { name: 'status' }, cookie);
     assert.equal(stat.status, 200);

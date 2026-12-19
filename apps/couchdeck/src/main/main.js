@@ -924,9 +924,10 @@ const handlers = {
     if (s) config.update({ audio: { preferredSink: s.description } });
   },
   'sys:volume': () => system.getVolume(),
-  'sys:changeVolume': (d) => system.changeVolume(Number(d)),
+  // Jede Änderung melden: Regler am TV, Player-Leiste und Web-App zeigen sonst den alten Wert (Mausrad, Trigger, Stumm)
+  'sys:changeVolume': async (d) => { const r = await system.changeVolume(Number(d)); publishVolume(r); return r; },
   'sys:setVolume': async (v) => { const r = await system.setVolume(Number(v)); publishVolume(r); return r; },
-  'sys:toggleMute': () => system.toggleMute(),
+  'sys:toggleMute': async () => { const r = await system.toggleMute(); publishVolume(r); return r; },
   'bt:devices': () => system.btDevices(),
   'bt:scan': () => system.btScan(30),
   'bt:connect': (mac) => system.btConnect(mac),
@@ -1260,6 +1261,7 @@ alarms.startTimer();
 
 webHost = new WebHost({
   playback, musicPlayer, system, handlers, queueView, lyricsFor, mediaStorage, headless,
+  likedOf: (id) => { const t = ndMusic.meta.get(id); return t ? !!t.starred : null; },
   filmBrief, film: filmInfo, filmAct, trickTile, alarms, jam,
   version: () => updates.state(),
   jfItem: (id) => jf.item(id),

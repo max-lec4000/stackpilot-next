@@ -2,6 +2,20 @@
 
 Neueste Version oben. Bis 0.23.0 standen diese Einträge im gemeinsamen `CHANGELOG.md` des Repositorys.
 
+## Für das Couchdeck-Display (Couchdeck 0.28.0)
+
+- Neu: kleines Steuer-Display neben dem Sofa („Cheap Yellow Display“, ESP32), siehe `apps/couchdeck-display`.
+  Couchdeck liefert dafür eine knappe Liste der Tagesmixe und Genre-Mixe und kann das laufende Lied per Herz
+  markieren (nur Musik über Navidrome). Die Weboberfläche zeigt sonst nichts Neues.
+- Enthält die Lautstärke-Korrektur aus 0.27.1.
+
+## Lautstärke-Anzeige folgt sofort (Couchdeck 0.27.1)
+
+- Mausrad, Touchpad der Web-App (zwei Finger), Controller-Trigger und Stummschalten melden die neue Lautstärke jetzt
+  überall: Regler am Fernseher, Player-Leiste und Web-App. Bisher blieb dort der alte Wert stehen, bis man am Bildschirm
+  klickte.
+- Stummschalten aus der Web-App zeigt der Fernseher jetzt ebenfalls an.
+
 ## Musik aufgeräumt, Suche nach Alben und Playlists (Couchdeck 0.27.0)
 
 Gilt für Musik über Navidrome, am Fernseher und in der Weboberfläche.

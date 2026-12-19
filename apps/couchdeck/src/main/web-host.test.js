@@ -34,7 +34,7 @@ test('Zustand: gekürzt, Cover als Verweis, keine Zugangsdaten', () => {
   const d = deps();
   const host = new WebHost(d);
   const st = host.state();
-  assert.deepEqual(st.now, { front: 'music', music: true, title: 'Lied', artist: 'Band', paused: false, pos: 12.3, duration: 200, source: 'navidrome', itemId: 'nd-abc', cover: 'nd:al-7' });
+  assert.deepEqual(st.now, { front: 'music', music: true, title: 'Lied', artist: 'Band', paused: false, pos: 12.3, duration: 200, source: 'navidrome', itemId: 'nd-abc', cover: 'nd:al-7', liked: null });
   assert.deepEqual(st.queue, { active: true, index: 1, queued: 1, count: 4, shuffle: false, repeat: 'all' });
   assert.equal(st.text.open, false);
   assert.equal(host.coverAllowed('nd:al-7'), true, 'Cover des Laufenden darf geladen werden');
@@ -91,8 +91,9 @@ test('Befehle gehen an die Couchdeck-Handler; Warteschlange und Status gekürzt'
   const info = await host.command('info', undefined, dev);
   assert.deepEqual(info.lyrics.lines, [{ at: 1.5, text: 'Hallo' }, { at: null, text: 'Welt' }]);
 
-  const mute = await host.command('mute', undefined, dev);
-  assert.equal(mute.mute, true);
+  await host.command('mute', undefined, dev);
+  assert.deepEqual(d.calls.at(-1), ['sys:toggleMute', undefined], 'über den Handler, damit auch der Fernseher es erfährt');
+  host.touch('volume', { volume: 40, mute: true }); // so meldet main.js jede Änderung
   assert.deepEqual(host.state().volume, { volume: 40, mute: true });
   await assert.rejects(host.command('sys:power', 'reboot', dev));
 });
@@ -207,4 +208,24 @@ test('W2b: Film-Kurzangaben im Zustand, Wecker und Jam als Befehle', async () =>
   assert.equal(pick.tracks[0].cover, 'jf:' + 'b'.repeat(32));
   await host.command('jam-start', { fromPlayer: true }, who);
   assert.ok(d.calls.some((c) => c[0] === 'jam:from-player'));
+});
+
+test('Couchdeck-Display: Herz für den laufenden Navidrome-Titel, sonst Fehler', async () => {
+  const d = deps({ likedOf: (id) => id === 'nd-abc' });
+  const starred = { v: false };
+  d.handlers = new Proxy({}, { get: (_, name) => async (arg) => {
+    d.calls.push([name, arg]);
+    if (name === 'nd:starred') return { starred: starred.v };
+    if (name === 'nd:star') { starred.v = arg.on; return { starred: arg.on }; }
+    return null;
+  } });
+  const host = new WebHost(d);
+  assert.equal(host.state().now.liked, true, 'aus dem Zwischenspeicher');
+  const dev = { id: 'x', name: 'Display', rights: new Set(['player']) };
+  assert.deepEqual(await host.command('like', undefined, dev), { liked: true });
+  assert.deepEqual(d.calls.at(-1), ['nd:star', { id: 'nd-abc', on: true }]);
+  assert.deepEqual(await host.command('like', { on: false }, dev), { liked: false });
+  const film = new WebHost(deps({ playback: { publicState: () => ({ active: true, audio: false, source: 'jellyfin', itemId: 'f'.repeat(32), title: 'Film' }) } }));
+  await assert.rejects(film.command('like', undefined, dev), /nur bei Musik über Navidrome/);
+  assert.equal(film.state().now.liked, undefined, 'bei Video kein Herz');
 });

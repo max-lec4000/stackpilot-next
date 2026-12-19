@@ -82,7 +82,7 @@ const OPEN_MODES = {
 // Recht je Befehl (Liste = eines davon genügt); sonst 'player'. Stöbern: „music“ darf nur Musik (prüft web-browse.js).
 const COMMAND_RIGHT = { status: 'status', theme: 'status', 'sent-show': 'send', 'sent-remove': 'manage',
   'browse-home': ['browse', 'music'], 'browse-search': ['browse', 'music'], 'browse-detail': ['browse', 'music'], 'browse-act': ['browse', 'music'],
-  'music-home': ['browse', 'music'], 'music-list': ['browse', 'music'], 'music-pin': ['browse', 'music'] };
+  'music-home': ['browse', 'music'], 'music-list': ['browse', 'music'], 'music-pin': ['browse', 'music'], 'display-mixes': ['browse', 'music'] };
 const MUSIC_KINDS = ['playlists', 'albums', 'artists', 'tracks', 'genres'];
 const hasRight = (who, name) => [].concat(COMMAND_RIGHT[name] || 'player').some((r) => who.rights.has(r));
 
@@ -139,6 +139,8 @@ const COMMANDS = {
   'music-home': (a) => a == null || (only(a, ['refresh']) && typeof a.refresh === 'boolean'),
   'music-list': (a) => only(a, ['kind', 'sort', 'offset']) && MUSIC_KINDS.includes(a.kind) && (a.sort == null || ['newest', 'az', 'frequent', 'recent', 'starred'].includes(a.sort)) &&
     (a.offset == null || isInt(a.offset, 0, 200000)),
+  'display-mixes': (a) => a == null,
+  like: (a) => a == null || (only(a, ['on']) && typeof a.on === 'boolean'),
   'music-pin': (a) => only(a, ['id', 'on']) && MUSIC_REF.test(a.id ?? '') && typeof a.on === 'boolean',
   film: (a) => a == null,
   'film-act': isFilmAct,

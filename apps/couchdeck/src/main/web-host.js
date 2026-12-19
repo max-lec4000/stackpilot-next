@@ -104,6 +104,7 @@ class WebHost extends EventEmitter {
         itemId: ps.itemId && REF_ID.test(ps.itemId) ? ps.itemId : null,
         cover,
       };
+      if (now.music && /^nd-/.test(now.itemId || '')) now.liked = this.d.likedOf?.(now.itemId) ?? null; // aus dem Zwischenspeicher, ohne Abfrage
       if (!now.music) Object.assign(now, this.d.filmBrief?.() || {}); // Intro überspringen, nächste Folge, Schlaf-Timer
     }
     const jam = this.d.jam;
@@ -261,7 +262,7 @@ class WebHost extends EventEmitter {
       case 'shuffle': await h['player:shuffle'](arg); return null;
       case 'repeat': await h['player:repeat'](arg); return null;
       case 'volume': return h['sys:setVolume'](arg);
-      case 'mute': { const v = await this.d.system.toggleMute(); this.touch('volume', v); return v; }
+      case 'mute': return h['sys:toggleMute']();
       case 'info': return this.info();
       case 'theme': this.d.setTheme(arg); this.emit('state'); return null;
       case 'status': {
@@ -288,6 +289,16 @@ class WebHost extends EventEmitter {
       case 'music-home': return this.d.browse.musicHome(device.rights, arg || {});
       case 'music-list': return this.d.browse.musicList(arg, device.rights);
       case 'music-pin': return this.d.browse.musicPin(arg, device.rights);
+      case 'display-mixes': return this.d.browse.displayMixes(device.rights);
+      case 'like': {
+        // Herz für den laufenden Titel (nur Navidrome; dort gehören Herzen dem Musik-Profil)
+        const ps = this.d.playback.publicState();
+        if (!ps.active || !ps.audio || !/^nd-/.test(ps.itemId || '')) throw new Error('Ein Herz gibt es nur bei Musik über Navidrome.');
+        const on = typeof arg?.on === 'boolean' ? arg.on : !(await h['nd:starred'](ps.itemId)).starred;
+        await h['nd:star']({ id: ps.itemId, on });
+        this.emit('state');
+        return { liked: on };
+      }
       case 'film': return this.d.film();
       case 'film-act': {
         const r = await this.d.filmAct(arg);

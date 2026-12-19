@@ -97,6 +97,9 @@ const DEFAULTS = {
     // Ton-Versatz (Sekunden) je Ausgang, z. B. für AirPlay-Lippensynchronität
     delays: {},
   },
+  kino: {
+    titleLang: 'original', // Titelsprache: 'original' (Englisch/Deutsch im Original) | 'de' | 'en' – siehe titles.js
+  },
   player: {
     autoplayNext: true,
     upNextSeconds: 10, // Countdown bis zur nächsten Folge

@@ -70,7 +70,7 @@ async function openWebDialog() {
               expiry = setTimeout(async () => { st = await cd.call('web:status').catch(() => st); draw(); }, Math.max(1000, pairing.expires - Date.now() + 500));
               draw();
             } catch { /* Meldung kam als Toast */ }
-          } }, h('span', {}, '＋ Gerät koppeln'), h('span', { class: 'val' }, st.open === 'all' ? 'nicht nötig' : 'für alle Rechte')));
+          } }, h('span', {}, '+ Gerät koppeln'), h('span', { class: 'val' }, st.open === 'all' ? 'nicht nötig' : 'für alle Rechte')));
       }
       box.append(h('h3', {}, st.devices.length ? 'Gekoppelte Geräte' : 'Noch keine Geräte gekoppelt'));
       for (const d of st.devices) {

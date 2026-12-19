@@ -25,7 +25,8 @@ function seerrCard(it, onSelect) {
       it.poster ? null : h('div', { class: 'fallback' }, it.title),
       label ? h('div', { class: `badge${it.status === 5 ? ' done' : ''} wide-badge` }, label) : null),
     h('div', { class: 'title' }, it.title),
-    h('div', { class: 'sub' }, it.role ? `${it.role}${it.year ? ' · ' + it.year : ''}` : [it.year, it.mediaType === 'tv' ? 'Serie' : 'Film'].filter(Boolean).join(' · ')));
+    h('div', { class: 'sub' }, it.role ? `${it.role}${it.year ? ' · ' + it.year : ''}`
+      : [it.year, it.mediaType === 'tv' ? 'Serie' : 'Film', it.rating >= 1 ? `★ ${it.rating.toFixed(1).replace('.', ',')}` : null].filter(Boolean).join(' · ')));
   node.seerrItem = it;
   node.addEventListener('cdselect', () => (onSelect || ((x) => push(seerrDetailScreen(x))))(it));
   return node;
@@ -56,7 +57,7 @@ function seerrScreen() {
     const q = st.quota;
     const fmtQ = (x, label) => (x && x.limit ? `${label}: ${x.remaining ?? '–'} von ${x.limit} frei` : null);
     info.textContent = [st.user?.name, fmtQ(q?.movie, 'Filme'), fmtQ(q?.tv, 'Staffeln')].filter(Boolean).join(' · ');
-    const views = [['Trends', trendingView], ['Suche', searchView], ['Meine Anfragen', mineView]];
+    const views = [['Entdecken', discoverView], ['Suche', searchView], ['Meine Anfragen', mineView]];
     views.forEach(([name, fn], i) => tabs.append(h('button', {
       class: `tab focusable${i === 0 ? ' active' : ''}`, 'data-autofocus': i === 0 ? true : null,
       oncdselect: (e) => {
@@ -65,35 +66,106 @@ function seerrScreen() {
         show(fn);
       },
     }, name)));
-    show(trendingView);
+    show(discoverView);
     focusFirst(screen);
   }
 
   function show(fn) {
+    current?.destroy?.();
     body.textContent = '';
     screen.keyboard = null;
     current = fn();
     body.append(current.node);
   }
 
-  function trendingView() {
+  /**
+   * Entdecken: eine ruhige Zeile mit eingeklappten Gruppen – Art, Sortierung, Genre, Zeitraum. Ein Druck klappt nur diese
+   * Gruppe auf (die anderen bleiben zu), die Wahl klappt sie wieder zu; B schließt sie ohne Änderung. Genre und Zeitraum
+   * erscheinen nur, wo Seerr sie anwenden kann. Die Wahl bleibt gemerkt. Lädt beim Blättern weiter (Controller und Maus).
+   */
+  const DISC = Object.assign({ type: 'all', sort: 'trends', genre: null, genreName: null, decade: null },
+    (() => { try { return JSON.parse(localStorage.getItem('cd-entdecken') || '{}'); } catch { return {}; } })());
+  function discoverView() {
     const grid = h('div', { class: 'grid' });
-    let page = 0; let total = 1; let loading = false;
+    const bar = h('div', { class: 'tabs disc-bar' });
+    const node = h('div', {}, bar, grid);
+    const GROUPS = {
+      type: { options: [['all', 'Filme & Serien'], ['movie', 'Filme'], ['tv', 'Serien']] },
+      sort: { options: [['trends', 'Trends'], ['popular', 'Beliebt'], ['top', 'Bestbewertet'], ['upcoming', 'Demnächst']] },
+      genre: { options: null, label: () => DISC.genreName || 'Alle Genres' },
+      decade: { options: [[null, 'Alle Jahre'], ['2020', '2020er'], ['2010', '2010er'], ['2000', '2000er'], ['1990', '90er'], ['1980', '80er'], ['old', 'Älter']] },
+    };
+    let open = null; // aufgeklappte Gruppe
+    let page = 0; let total = 1; let loading = false; let seq = 0;
+
+    const visible = () => ['type', 'sort', ...(DISC.sort !== 'trends' && DISC.type !== 'all' ? ['genre'] : []),
+      ...(DISC.sort !== 'trends' && DISC.sort !== 'upcoming' ? ['decade'] : [])];
+    const current = (g) => (g === 'genre' ? GROUPS.genre.label() : (GROUPS[g].options.find(([k]) => k === DISC[g]) || GROUPS[g].options[0])[1]);
+
+    function drawBar(focusGroup = null) {
+      const parts = [];
+      for (const g of visible()) {
+        if (g === open) {
+          for (const [k, l] of GROUPS[g].options) {
+            const on = (g === 'genre' ? DISC.genre : DISC[g]) === k;
+            parts.push(h('button', { class: `tab focusable disc-opt${on ? ' active' : ''}`, 'data-group': g, 'data-on': on ? '1' : null,
+              oncdselect: () => choose(g, k, l) }, l));
+          }
+        } else {
+          const changed = g === 'genre' ? !!DISC.genre : g === 'decade' ? !!DISC.decade : false;
+          parts.push(h('button', { class: `tab focusable disc-pill${changed ? ' active' : ''}`, 'data-group': g, oncdselect: () => toggle(g) }, current(g), h('span', { class: 'disc-caret' }, ' ▾')));
+        }
+      }
+      fill(bar, parts);
+      const target = focusGroup && (bar.querySelector(`[data-group="${focusGroup}"][data-on]`) || bar.querySelector(`[data-group="${focusGroup}"]`));
+      if (target && S.stack.at(-1) === screen && !S.overlay) setFocus(target, { scroll: false });
+    }
+    async function toggle(g) {
+      if (g === 'genre' && !GROUPS.genre.options) {
+        try { GROUPS.genre.options = [[null, 'Alle Genres'], ...(await call('seerr:genres', DISC.type)).map((x) => [x.id, x.name])]; } catch { return; }
+      }
+      open = open === g ? null : g;
+      drawBar(g);
+    }
+    function choose(g, k, l) {
+      open = null;
+      if (g === 'genre') { DISC.genre = k; DISC.genreName = k ? l : null; } else DISC[g] = k;
+      if (g === 'type') { DISC.genre = null; DISC.genreName = null; GROUPS.genre.options = null; }
+      try { localStorage.setItem('cd-entdecken', JSON.stringify(DISC)); } catch { /* egal */ }
+      drawBar(g); reload();
+    }
+    // B bei aufgeklappter Gruppe: erst zuklappen
+    screen.onAction = (a) => { if (a === 'back' && open) { const g = open; open = null; drawBar(g); return true; } return false; };
+
     async function more() {
       if (loading || page >= total) return;
       loading = true;
+      const my = seq;
       try {
-        const res = await call('seerr:trending', page + 1);
+        const res = await call('seerr:discover', { ...DISC, page: page + 1 });
+        if (my !== seq) return;
         page = res.page; total = res.totalPages;
         for (const it of res.results) {
           const c = seerrCard(it);
           c.addEventListener('cdfocus', () => { if ([...grid.children].indexOf(c) > grid.children.length - 14) more(); });
           grid.append(c);
         }
-      } finally { loading = false; }
+        if (!grid.childElementCount) grid.append(h('div', { class: 'empty' }, 'Hier gibt es gerade nichts.'));
+      } catch { /* call zeigt den Fehler */ } finally { if (my === seq) loading = false; }
+      fillUp();
     }
-    more();
-    return { node: grid };
+    // Maus/Mausrad: nachladen, sobald das Ende in Sicht kommt
+    function fillUp() {
+      const sc = node.closest('.scroll');
+      if (sc && page < total && !loading && sc.scrollTop + sc.clientHeight * 2 > sc.scrollHeight) more();
+    }
+    function reload() { seq += 1; loading = false; page = 0; total = 1; grid.textContent = ''; more(); }
+    let sc = null;
+    const onScroll = () => fillUp();
+    requestAnimationFrame(() => { sc = node.closest('.scroll'); sc?.addEventListener('scroll', onScroll, { passive: true }); });
+    drawBar();
+    reload();
+    return { node, destroy: () => sc?.removeEventListener('scroll', onScroll) };
   }
 
   function searchView() {
@@ -320,17 +392,17 @@ function seerrDetailScreen(stub) {
         cap ? `Filmstandard: höchstens ${cap} GiB` : 'Film-Größenstandard einstellen'));
     }
     if (d.mediaType === 'movie' && requestable(d.status)) {
-      actions.append(h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => send() }, '＋ Film anfragen'));
+      actions.append(h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => send() }, '+ Film anfragen'));
     }
     if (d.mediaType === 'tv' && openSeasons.length) {
       actions.append(h('button', { class: 'action primary focusable', 'data-autofocus': !d.jellyfinId || null,
         oncdselect: () => send(openSeasons.map((x) => x.number)) },
-      openSeasons.length === d.seasons.length ? '＋ Alle Staffeln anfragen' :
-        openSeasons.length === 1 ? '＋ Fehlende Staffel anfragen' : `＋ Fehlende ${openSeasons.length} Staffeln anfragen`));
+      openSeasons.length === d.seasons.length ? '+ Alle Staffeln anfragen' :
+        openSeasons.length === 1 ? '+ Fehlende Staffel anfragen' : `+ Fehlende ${openSeasons.length} Staffeln anfragen`));
       actions.append(h('button', { class: 'action focusable', oncdselect: () => {
         if (!chosen.size) { toast('Erst unten Staffeln auswählen'); return; }
         send([...chosen]);
-      } }, '＋ Auswahl anfragen'));
+      } }, '+ Auswahl anfragen'));
     }
     const ownRequests = (d.requests || []).filter((x) => x.mine && x.canCancel);
     if (d.mediaType === 'tv' && ownRequests.length) {

@@ -2,6 +2,22 @@
 
 Neueste Version oben. Bis 0.23.0 standen diese Einträge im gemeinsamen `CHANGELOG.md` des Repositorys.
 
+## Rechtsklick = Zurück, Entdecken bei den Anfragen (Couchdeck 0.29.0)
+
+- **Rechte Maustaste = Zurück** (wie Esc). Das Menü liegt jetzt auf der Daumentaste hinten; Daumen vorn bleibt Infos.
+  Die rechte Taste ist wie die Daumentasten unter Einstellungen → Maus belegbar. Wer noch die alte Vorgabe hatte,
+  wird einmal umgestellt; eigene Belegungen bleiben.
+- **Anfragen → Entdecken** (vorher „Trends“): eine ruhige Zeile mit eingeklappten Knöpfen, z. B. „Filme ▾ Beliebt ▾“.
+  Ein Druck klappt nur diese Gruppe auf (Filme & Serien · Filme · Serien bzw. Trends · Beliebt · Bestbewertet ·
+  Demnächst), B klappt wieder zu. Genre und Zeitraum erscheinen nur, wo sie greifen. Die Wahl bleibt gemerkt.
+  Schon Vorhandenes fällt heraus (die Suche zeigt es weiter), auf den Kacheln steht die Bewertung. Talkshows,
+  Nachrichten, Reality und Soaps fallen bei Serien heraus.
+- **Titelsprache** (Einstellungen → Kino): Original (englische und deutsche Filme/Serien im Originaltitel, andere deutsch),
+  Deutsch oder Englisch – für Mediathek, Anfragen und Weboberfläche. In der Mediathek wird die Originalsprache am
+  Produktionsland erkannt; englische Titel gibt es dort nur für Filme aus dem englischen Sprachraum.
+- Die Liste lädt beim Blättern weiter, jetzt auch mit Mausrad und Zeiger (bisher nur mit dem Controller: nach 20 war Schluss).
+- Das Zeichen „＋“ fehlte in der Schrift und erschien als Kästchen (Anfragen, „+ Film anfragen“, Warteschlange …).
+
 ## Für das Couchdeck-Display (Couchdeck 0.28.0)
 
 - Neu: kleines Steuer-Display neben dem Sofa („Cheap Yellow Display“, ESP32), siehe `apps/couchdeck-display`.

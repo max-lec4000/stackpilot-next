@@ -43,7 +43,7 @@ function homeScreen() {
     const VIEW_ICON = { movies: '🎞', tvshows: '📺', boxsets: '🗂', music: '♪', homevideos: '🏠' };
     const nav = h('div', { class: 'navrow' },
       h('button', { class: 'chip focusable', oncdselect: () => push(searchScreen()) }, h('span', { class: 'ci' }, '🔍'), 'Suche'),
-      h('button', { class: 'chip focusable', oncdselect: () => push(seerrScreen()) }, h('span', { class: 'ci' }, '＋'), 'Anfragen'),
+      h('button', { class: 'chip focusable', oncdselect: () => push(seerrScreen()) }, h('span', { class: 'ci' }, '➕'), 'Anfragen'),
       data.views.filter((v) => !KINO_HIDDEN_VIEWS.has(v.CollectionType)).map((v) => h('button', { class: 'chip focusable', oncdselect: () => push(libraryScreen(v)) },
         h('span', { class: 'ci' }, VIEW_ICON[v.CollectionType] || '▤'), v.Name)),
       h('button', { class: 'chip focusable', oncdselect: openMenu }, h('span', { class: 'ci' }, '☰'), 'Menü'));

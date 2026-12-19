@@ -170,6 +170,7 @@ function infoFor(card) {
 /** Rechtsklick auf eine Kachel: was man damit tun kann. false, wenn es keine Kachel ist. */
 function cardMenu(card) {
   if (card?.musicMenu) { musicCardMenu(card); return true; }
+  if (card?.queuePayload) { queueDialog(card.queuePayload()); return true; }
   const e = card?.ytItem; const it = card?.item;
   if (!e && !it && !card?.seerrItem && !card?.lazyInfo) return false;
   const open = () => card.dispatchEvent(new CustomEvent('cdselect'));
@@ -185,7 +186,7 @@ function cardMenu(card) {
     const played = it?.UserData?.Played;
     if (it && it.Type !== 'Audio' && PLAYABLE.has(it.Type)) list.push(['▶ Abspielen', () => play([it.Id])], ['Detailseite öffnen', () => openItem(it)]);
     else list.push(['Öffnen', open]);
-    if (it?.Type === 'MusicAlbum') list.push(['＋ Zur Warteschlange …', () => queueDialog({ ids: [it.Id], title: it.Name })]);
+    if (it?.Type === 'MusicAlbum') list.push(['+ Zur Warteschlange …', () => queueDialog({ ids: [it.Id], title: it.Name })]);
     if (it && ['Movie', 'Episode', 'Series', 'Season'].includes(it.Type)) {
       list.push([played ? '○ Als ungesehen markieren' : '✓ Als gesehen markieren', async () => {
         await call('jf:setPlayed', { id: it.Id, played: !played }); S.stack.at(-1)?.refresh?.();
@@ -326,7 +327,11 @@ document.addEventListener('keydown', (e) => {
   if (a) { e.preventDefault(); handleAction(a); }
 });
 // Maus (z. B. beim Entwickeln) funktioniert ebenfalls
-document.addEventListener('contextmenu', (e) => { e.preventDefault(); mouseAct('menu', { target: e.target }); });
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const { target } = e;
+  cd.call('mouse:fn', 'right').then((fn) => mouseAct(fn, { target })).catch(() => {});
+});
 document.addEventListener('mousemove', () => { document.body.classList.add('mouse'); noteActivity(); });
 document.getElementById('overlay').addEventListener('click', (e) => {
   if (e.target.id === 'overlay') closeOverlay();

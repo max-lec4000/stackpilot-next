@@ -89,7 +89,7 @@ CDs spielt Couchdeck die Titel in CD-Reihenfolge.
 (auch **LT/RT**), rechts Warteschlange und/oder Liedtext – beide offen stehen nebeneinander (**Y** bzw. die
 Knöpfe darunter). Zum Album, zum Künstler, Mischen, Wiederholen, Schlaf-Timer, Radio, Playlist, Jam und
 Beenden liegen unter **⋯ Mehr**. Die Tastenhinweise unten rechts sind standardmäßig aus (Einstellungen).
-Mit **X** (Controller) bzw. Rechtsklick reihst du Titel ein: **Zur Warteschlange** spielt sie nach dem
+Mit **X** (Controller) bzw. der Menü-Taste der Maus (Daumen hinten) reihst du Titel ein: **Zur Warteschlange** spielt sie nach dem
 laufenden Titel und vor dem Rest des Albums, **Als Nächstes spielen** ganz vorn.
 
 Mit **↓** am unteren Rand erreichst du den Mini-Player. **Jam starten** (unter **⋯ Mehr**) übernimmt
@@ -145,7 +145,9 @@ Tailnet (Port 8766). Abgespielt wird immer am Fernseher. Details: `docs/weboberf
 
 ## Anfragen über Seerr
 
-Unter **＋ Anfragen** auf der Startseite: Trends, Suche und „Meine Anfragen“. Filme oder
+Unter **➕ Anfragen** auf der Startseite: Entdecken, Suche und „Meine Anfragen“. Entdecken zeigt Alle, Filme oder
+Serien als Trends, Beliebt, Bestbewertet oder Demnächst (eingeklappt, ein Druck klappt auf); Genre und Zeitraum bei
+Filmen und Serien. Schon Vorhandenes ist dort ausgeblendet. Titelsprache (Original/Deutsch/Englisch): Einstellungen → Kino. Filme oder
 einzelne/alle fehlenden Staffeln lassen sich anfragen; Anfragen laufen im Namen des
 Seerr-Benutzers, der zum angemeldeten Jellyfin-Benutzer gehört. Einmalig verbinden:
 
@@ -183,13 +185,13 @@ Tastatur: Pfeile, Enter, Esc/Backspace, F1 = Menü, im Video `i` = Infos (`I` = 
 | Maus | Oberfläche | Während der Wiedergabe |
 |---|---|---|
 | Links | Auswählen | Pause · Knöpfe der Leiste |
-| Daumen hinten | Zurück | schließt Infos/Menü · sonst **2× beenden** |
+| Rechts | Zurück | schließt Infos/Menü · sonst **2× beenden** |
+| Daumen hinten | Kachel: Menü dazu (Titel: Warteschlange) · sonst Hauptmenü | Player-Menü auf/zu |
 | Daumen vorn | Infos zur Kachel unter dem Zeiger · nochmal: Kanal bzw. Detailseite | Infos zum Video · nochmal: Kanal bzw. Detailseite |
-| Rechts | Kachel: Menü dazu · sonst Hauptmenü | Player-Menü auf/zu |
 | Rad drücken | kleines Video zurück ins Vollbild | Bild-in-Bild |
 | Rad | Blättern | Lautstärke · über der Zeitleiste spulen · in Menü und Infos blättern |
 
-Die Daumentasten sind unter Einstellungen → Maus frei belegbar und lassen sich tauschen. Ein einzelner Klick beendet nie ein Video.
+Rechte Maustaste und Daumentasten sind unter Einstellungen → Maus frei belegbar, die Daumentasten lassen sich tauschen. Ein einzelner Klick beendet nie ein Video.
 
 **Infos zum Video:** Tafel am rechten Rand, das Video läuft weiter. Bei YouTube mit Kanal, Datum, Aufrufen und Beschreibung;
 „Kanal besuchen“ macht das Video klein und öffnet die Kanalseite daneben. Die Angaben stammen aus dem Abruf, der das Video

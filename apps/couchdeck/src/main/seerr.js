@@ -5,11 +5,19 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { modeOf, seerrTitle, needsGerman } = require('./titles');
 
 const KEY_FILE = path.join(config.DIR, 'seerr.json');
+const TITLE_FILE = path.join(config.DIR, 'seerr-titel.json'); // deutsche Titel (Zwischenspeicher)
 const TMDB_IMG = 'https://image.tmdb.org/t/p/';
 // Seerr-Berechtigungen (Bitmaske)
 const REQ_PENDING = 1;
+// Entdecken: Sortierungen und Zeiträume (Seerr reicht sie an TMDB weiter)
+const DISCOVER_SORT = { popular: 'popularity.desc', top: 'vote_average.desc' };
+const DECADES = { 2020: ['2020-01-01', '2029-12-31'], 2010: ['2010-01-01', '2019-12-31'], 2000: ['2000-01-01', '2009-12-31'],
+  1990: ['1990-01-01', '1999-12-31'], 1980: ['1980-01-01', '1989-12-31'], old: ['1900-01-01', '1979-12-31'] };
+// Serien, die unter „Beliebt“ nur stören: Nachrichten, Reality, Soaps, Talkshows (TMDB-Genre-IDs)
+const TV_NOISE = new Set([10763, 10764, 10766, 10767]);
 
 function requestMatches(request, expected) {
   return request.status === expected.status &&
@@ -153,6 +161,8 @@ class Seerr {
       id: r.id,
       mediaType: r.mediaType,
       title: r.title || r.name || r.originalTitle || r.originalName,
+      origTitle: r.originalTitle || r.originalName || '',
+      origLang: r.originalLanguage || '',
       year: date ? date.slice(0, 4) : '',
       overview: r.overview || '',
       poster: r.posterPath ? TMDB_IMG + 'w342' + r.posterPath : '',
@@ -182,18 +192,114 @@ class Seerr {
 
   async trending(page = 1) {
     const res = await this.request('GET', '/discover/trending', { query: { page, language: 'de' } });
-    return { page: res.page, totalPages: res.totalPages, results: (res.results || []).map(Seerr.simplify).filter(Boolean) };
+    return { page: res.page, totalPages: res.totalPages, results: await this.titled((res.results || []).map(Seerr.simplify).filter(Boolean)) };
+  }
+
+  /**
+   * Titel nach der Einstellung Titelsprache setzen. Seerr liefert englisch; deutsche Titel kommen aus /movie|tv/<id>
+   * mit language=de, werden gemerkt (seerr-titel.json) und höchstens ~2,5 s abgewartet – der Rest folgt beim nächsten Mal.
+   */
+  async titled(list) {
+    const mode = modeOf(config.get());
+    const cache = this.titleCache();
+    const missing = list.filter((it) => needsGerman(it, mode) && !cache.has(`${it.mediaType}:${it.id}`));
+    if (missing.length) {
+      const jobs = [];
+      let i = 0;
+      const worker = async () => {
+        while (i < missing.length) {
+          const it = missing[i++];
+          const d = await this.request('GET', `/${it.mediaType}/${it.id}`, { query: { language: 'de' } }).catch(() => null);
+          const t = d && (d.title || d.name);
+          if (t) cache.set(`${it.mediaType}:${it.id}`, t);
+        }
+      };
+      for (let k = 0; k < 6; k++) jobs.push(worker());
+      const all = Promise.all(jobs).then(() => this.saveTitles());
+      await Promise.race([all, new Promise((res) => setTimeout(res, 2500))]);
+    }
+    for (const it of list) {
+      if (it.mediaType !== 'movie' && it.mediaType !== 'tv') continue;
+      it.deTitle = cache.get(`${it.mediaType}:${it.id}`) || null;
+      it.title = seerrTitle(it, mode);
+    }
+    return list;
+  }
+
+  titleCache() {
+    if (!this.titles) {
+      this.titles = new Map();
+      try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(TITLE_FILE, 'utf8')))) if (typeof v === 'string') this.titles.set(k, v); } catch { /* noch keine */ }
+    }
+    return this.titles;
+  }
+
+  saveTitles() {
+    const m = this.titles;
+    if (!m) return;
+    while (m.size > 8000) m.delete(m.keys().next().value);
+    try {
+      const tmp = TITLE_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(m)), { mode: 0o600 });
+      fs.renameSync(tmp, TITLE_FILE);
+    } catch { /* nur ein Zwischenspeicher */ }
+  }
+
+  /**
+   * Entdecken: type 'all' | 'movie' | 'tv', sort 'trends' | 'popular' | 'top' | 'upcoming', Genre (TMDB-ID, nur mit Art)
+   * und Jahrzehnt. Wichtig: kein language=de – das filtert bei Seerr auf deutsche Originalsprache.
+   * „Alle“ (außer Trends) mischt Filme und Serien derselben Seite.
+   */
+  async discover({ type = 'all', sort = 'trends', page = 1, genre = null, decade = null } = {}) {
+    page = Math.max(1, Math.min(500, Number(page) || 1));
+    if (sort === 'trends') {
+      const r = await this.trending(page);
+      return { ...r, results: r.results.filter((x) => (type === 'all' || x.mediaType === type) && x.status !== 5) };
+    }
+    const one = async (t) => {
+      const q = { page };
+      if (sort !== 'upcoming') q.sortBy = DISCOVER_SORT[sort] || DISCOVER_SORT.popular;
+      if (sort === 'top') q.voteCountGte = t === 'tv' ? 500 : 2000;
+      if (sort === 'popular' && t === 'tv') q.voteCountGte = 100;
+      if (genre && type !== 'all') q.genre = Number(genre);
+      const span = DECADES[decade];
+      if (span && sort !== 'upcoming') Object.assign(q, t === 'tv' ? { firstAirDateGte: span[0], firstAirDateLte: span[1] } : { primaryReleaseDateGte: span[0], primaryReleaseDateLte: span[1] });
+      const base = t === 'tv' ? '/discover/tv' : '/discover/movies';
+      const res = await this.request('GET', sort === 'upcoming' ? `${base}/upcoming` : base, { query: q });
+      const list = (res.results || []).filter((x) => t !== 'tv' || !(x.genreIds || []).some((g) => TV_NOISE.has(g)));
+      const items = list.map((x) => Seerr.simplify({ mediaType: t, ...x })).filter((x) => x && x.status !== 5); // schon Vorhandenes raus
+      return { page: res.page || page, totalPages: res.totalPages || 1, results: await this.titled(items) };
+    };
+    if (type !== 'all') return one(type);
+    const [m, t] = await Promise.all([one('movie'), one('tv')]);
+    const results = [];
+    for (let i = 0; i < Math.max(m.results.length, t.results.length); i++) results.push(...[m.results[i], t.results[i]].filter(Boolean));
+    return { page, totalPages: Math.max(m.totalPages, t.totalPages), results };
+  }
+
+  /** Genres für Filme bzw. Serien (deutsch, kurz gemerkt). */
+  async genres(type) {
+    const t = type === 'tv' ? 'tv' : 'movie';
+    this.genreCache ||= {};
+    if (!this.genreCache[t]) {
+      const list = await this.request('GET', `/genres/${t}`, { query: { language: 'de' } });
+      this.genreCache[t] = (list || []).filter((g) => !TV_NOISE.has(g.id) && g.name !== 'TV-Film').map((g) => ({ id: g.id, name: g.name }));
+    }
+    return this.genreCache[t];
   }
 
   async search(query, page = 1) {
     const res = await this.request('GET', '/search', { query: { query, page, language: 'de' } });
-    return { page: res.page, totalPages: res.totalPages, results: (res.results || []).map(Seerr.simplify).filter(Boolean) };
+    return { page: res.page, totalPages: res.totalPages, results: await this.titled((res.results || []).map(Seerr.simplify).filter(Boolean)) };
   }
 
   async details(mediaType, id) {
     const me = await this.currentUser().catch(() => null);
     const d = await this.request('GET', `/${mediaType === 'tv' ? 'tv' : 'movie'}/${id}`, { query: { language: 'de' } });
     const base = Seerr.simplify({ ...d, mediaType });
+    // language=de: d.title ist schon deutsch; Original/Englisch nach der Einstellung
+    base.deTitle = base.title;
+    base.title = seerrTitle(base, modeOf(config.get()));
     const seasonStatus = new Map((d.mediaInfo?.seasons || []).map((s) => [s.seasonNumber, s.status]));
     // offene Anfragen (Staffeln) mitzählen
     for (const req of d.mediaInfo?.requests || []) {
@@ -404,4 +510,4 @@ class Seerr {
   }
 }
 
-module.exports = { Seerr, KEY_FILE };
+module.exports = { Seerr, KEY_FILE, DECADES };

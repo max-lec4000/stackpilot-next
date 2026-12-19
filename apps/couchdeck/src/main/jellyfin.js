@@ -1,4 +1,5 @@
 'use strict';
+const { localizeJf, modeOf } = require('./titles');
 // Jellyfin-Client: REST-Aufrufe, Quick-Connect-Login und die WebSocket-Sitzung,
 // über die andere Jellyfin-Geräte Couchdeck fernsteuern ("Abspielen auf ...").
 const { EventEmitter } = require('events');
@@ -8,7 +9,7 @@ const config = require('./config');
 const VERSION = require('../../package.json').version;
 const TICKS = 10_000_000; // 1 Sekunde in Jellyfin-Ticks
 
-const ITEM_FIELDS = 'Overview,Genres,MediaStreams,ProviderIds,ChildCount,RecursiveItemCount,PrimaryImageAspectRatio,Chapters,CanDelete,DateCreated';
+const ITEM_FIELDS = 'OriginalTitle,ProductionLocations,Overview,Genres,MediaStreams,ProviderIds,ChildCount,RecursiveItemCount,PrimaryImageAspectRatio,Chapters,CanDelete,DateCreated';
 
 class Jellyfin extends EventEmitter {
   constructor() {
@@ -62,7 +63,25 @@ class Jellyfin extends EventEmitter {
     return text ? JSON.parse(text) : null;
   }
 
-  get(path, query) { return this.request('GET', path, { query }); }
+  /** GET; Filme und Serien bekommen den Titel nach der Einstellung Titelsprache (titles.js). */
+  async get(path, query) {
+    const res = await this.request('GET', path, { query });
+    if (res && typeof res === 'object' && /^\/(Items|Users|Shows)\b/.test(path)) {
+      this.seriesTitles ||= new Map();
+      localizeJf(res, modeOf(this.cfg), this.seriesTitles, (id) => this.learnSeries(id));
+    }
+    return res;
+  }
+
+  /** Titel einer Serie im Hintergrund nachladen, damit ihre Folgen beim nächsten Mal mitziehen. */
+  learnSeries(id) {
+    this.learning ||= new Set();
+    if (this.learning.has(id) || this.learning.size > 50) return;
+    this.learning.add(id);
+    this.request('GET', `/Items/${id}`, { query: { userId: this.userId, fields: 'OriginalTitle,ProductionLocations' } })
+      .then((s) => { if (s?.Type === 'Series') localizeJf(s, modeOf(this.cfg), this.seriesTitles, null); })
+      .catch(() => {}).finally(() => this.learning.delete(id));
+  }
   post(path, body, query) { return this.request('POST', path, { body, query }); }
 
   // ---------- Anmeldung ----------

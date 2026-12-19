@@ -229,6 +229,7 @@ function pop() {
   cur.node.classList.remove('enter'); void cur.node.offsetWidth; cur.node.classList.add('enter');
   if (cur.lastFocus && cur.node.contains(cur.lastFocus)) setFocus(cur.lastFocus); else focusFirst(cur);
   cur.onShow?.();
+  if (cur.needsRefresh) { cur.needsRefresh = false; cur.refresh?.(); }
   setBackdrop(cur.backdrop);
   drawMini(S.player);
   updateHints();

@@ -20,8 +20,9 @@ const MOUSE_FUNCTIONS = [
 /** Belegung einer Daumentaste samt „vertauscht“ als Zeile aus MOUSE_FUNCTIONS. */
 function mouseFunction(button) {
   const m = S.settings?.mouse || {};
-  const key = m.swap ? { back: 'forward', forward: 'back' }[button] : button;
-  return MOUSE_FUNCTIONS.find(([v]) => v === m[key]) || MOUSE_FUNCTIONS[button === 'back' ? 0 : 1];
+  const key = m.swap && button !== 'right' ? { back: 'forward', forward: 'back' }[button] : button;
+  const def = { right: 'back', back: 'menu', forward: 'info' }[button];  // wie DEFAULTS in src/main/mouse.js
+  return MOUSE_FUNCTIONS.find(([v]) => v === m[key]) || MOUSE_FUNCTIONS.find(([v]) => v === def);
 }
 
 function controlsScreen() {
@@ -38,11 +39,11 @@ function controlsScreen() {
     ['LT / RT', '10 s zurück / 30 s vor'], ['LB / RB', 'Vorherige / nächste Folge'], ['X / Y', 'Untertitel / Tonspur wechseln'],
     ['☰ Start', 'Player-Menü (Nachtmodus, Ton-Versatz, Schlaf-Timer, Kapitel …)'], ['Xbox-Taste', 'Leiste zeigen · nochmal: beenden'],
   ];
-  const thumbs = [['Daumen hinten', mouseFunction('back')], ['Daumen vorn', mouseFunction('forward')]];
+  const thumbs = [['Rechtsklick', mouseFunction('right')], ['Daumen hinten', mouseFunction('back')], ['Daumen vorn', mouseFunction('forward')]];
   const MOUSE_UI = [['Linksklick', 'Auswählen'], ...thumbs.map(([k, f]) => [k, f[2]]),
-    ['Rechtsklick', 'Auf einer Kachel: Menü dazu · sonst: Hauptmenü'], ['Rad drücken', 'Kleines Video zurück ins Vollbild'], ['Rad', 'Blättern']];
+    ['Rad drücken', 'Kleines Video zurück ins Vollbild'], ['Rad', 'Blättern']];
   const MOUSE_PLAY = [['Linksklick', 'Pause / Weiter · Knöpfe der Leiste'], ...thumbs.map(([k, f]) => [k, f[3]]),
-    ['Rechtsklick', 'Player-Menü auf / zu'], ['Rad drücken', 'Bild-in-Bild: Video klein, daneben die Oberfläche'], ['Rad', 'Lautstärke · über der Zeitleiste: spulen · in Menü und Infos: blättern']];
+    ['Rad drücken', 'Bild-in-Bild: Video klein, daneben die Oberfläche'], ['Rad', 'Lautstärke · über der Zeitleiste: spulen · in Menü und Infos: blättern']];
   const table = (rows) => h('div', { class: 'ctl-table' }, rows.map(([k, v]) => h('div', { class: 'ctl-row' }, h('span', { class: 'ctl-key' }, k), h('span', {}, v))));
   node.append(h('div', { class: 'scroll' }, h('h1', { class: 'screen-title' }, 'Tastenbelegung'),
     h('div', { class: 'ctl-cols' },
@@ -52,7 +53,7 @@ function controlsScreen() {
     h('div', { class: 'ctl-cols' },
       h('div', {}, h('h3', {}, '🖱 In der Oberfläche'), table(MOUSE_UI)),
       h('div', {}, h('h3', {}, '🖱 Während der Wiedergabe'), table(MOUSE_PLAY))),
-    h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: () => push(settingsScreen()) }, '⚙ Daumentasten belegen'))));
+    h('div', { class: 'navrow' }, h('button', { class: 'chip focusable', oncdselect: () => push(settingsScreen()) }, '⚙ Maustasten belegen'))));
   return { node };
 }
 
@@ -119,7 +120,7 @@ function soundProfilesScreen() {
     }
     list.append(h('button', { class: 'setting focusable', data: { key: 'new' }, oncdselect: async () => {
       const p = await call('sound:create'); toast(`„${p.name}“ angelegt`); push(soundEditorScreen(p.id));
-    } }, h('span', {}, '＋ Neues Profil'), h('span', { class: 'val' }, 'Kopie des aktiven Profils')));
+    } }, h('span', {}, '+ Neues Profil'), h('span', { class: 'val' }, 'Kopie des aktiven Profils')));
     const again = keep && list.querySelector(`[data-key="${CSS.escape(keep)}"]`);
     if (again) setFocus(again, { scroll: false }); else focusFirst(screen);
   }
@@ -201,6 +202,8 @@ function settingRow({ label, section, key, values }) {
     S.settings[section] = await call('sys:setting', { section, key, value: next });
     if (section === 'ui' && key === 'screensaverMin') resetIdle();
     if (section === 'ui' && key === 'hints') updateHints();
+    // Titelsprache: offene Kino-Seiten beim Zurückkehren neu laden
+    if (section === 'kino' && key === 'titleLang') for (const sc of [...S.stack, ...Object.values(S.stacks || {}).flat()]) sc.needsRefresh = true;
     draw();
   }
   node.onAdjust = step;
@@ -246,6 +249,9 @@ function settingsScreen() {
     settingRow({ label: 'Zurückspulen (LT / Stick ←)', section: 'player', key: 'seekBack', values: [5, 10, 15, 30].map((v) => [v, `${v} s`]) }),
     settingRow({ label: 'Vorspulen (RT / Stick →)', section: 'player', key: 'seekForward', values: [10, 15, 30, 60].map((v) => [v, `${v} s`]) }),
     settingRow({ label: 'Pausierte Musik nach einem Video', section: 'music', key: 'afterVideo', values: [['offer', 'Fortsetzen anbieten'], ['resume', 'Läuft weiter'], ['stay', 'Bleibt pausiert']] }),
+    h('h3', {}, 'Kino'),
+    settingRow({ label: 'Titelsprache (Mediathek und Anfragen)', section: 'kino', key: 'titleLang',
+      values: [['original', 'Original (Englisch/Deutsch)'], ['de', 'Deutsch'], ['en', 'Englisch']] }),
     h('h3', {}, 'YouTube'),
     settingRow({ label: 'Höchste Qualität', section: 'youtube', key: 'maxHeight', values: [[480, '480p (sparsam)'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '2160p (4K)']] }),
     settingRow({ label: 'Sponsor-Abschnitte automatisch überspringen', section: 'youtube', key: 'sponsorAuto', values: [[false, 'Aus (Knopf)'], [true, 'An']] }),
@@ -255,6 +261,7 @@ function settingsScreen() {
     settingRow({ label: 'Nach neuer Couchdeck-Version schauen', section: 'ui', key: 'updateCheck', values: onOff }),
     settingRow({ label: 'Bildschirmschoner nach', section: 'ui', key: 'screensaverMin', values: [[0, 'Aus'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min']] }),
     h('h3', {}, 'Maus'),
+    settingRow({ label: 'Rechte Maustaste', section: 'mouse', key: 'right', values: MOUSE_FUNCTIONS }),
     settingRow({ label: 'Daumentaste hinten', section: 'mouse', key: 'back', values: MOUSE_FUNCTIONS }),
     settingRow({ label: 'Daumentaste vorn', section: 'mouse', key: 'forward', values: MOUSE_FUNCTIONS }),
     settingRow({ label: 'Daumentasten vertauscht (hinten ↔ vorn)', section: 'mouse', key: 'swap', values: [[false, 'Nein'], [true, 'Ja']] }),

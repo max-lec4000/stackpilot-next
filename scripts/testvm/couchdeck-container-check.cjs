@@ -403,7 +403,7 @@ async function screenshot(port, file) {
       push(trackListScreen({ title: 'Energie', kind: 'mood', id: 'energie' }));
       await new Promise((r) => setTimeout(r, 1500));
       const row = document.querySelector('.screen:not([hidden]) .np-row');
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      mouseAct('menu', { target: row }); // Menü-Taste der Maus (Vorgabe: Daumen hinten)
       await new Promise((r) => setTimeout(r, 300));
       const dialog = document.querySelector('#overlay:not([hidden]) .queue-dialog')?.innerText || '';
       closeOverlay(); pop();
@@ -487,7 +487,7 @@ async function screenshot(port, file) {
     assert.ok(Number(procs) >= 2, 'zwei mpv-Prozesse (Video + Musik): ' + procs);
     assert.match(dexec("pgrep -fa 'couchdeck-mpv-.*-musik' || true"), /--vid=no/, 'Musik-mpv ohne Bild');
   });
-  await step('Maus mit echten Tasten: Daumen hinten/vorn, Rechtsklick, Rad – an Oberfläche, Player und kleinem Video; ein Klick beendet nie', async () => {
+  await step('Maus mit echten Tasten: Rechtsklick = zurück, Daumen hinten = Menü, vorn = Infos, Rad – an Oberfläche, Player und kleinem Video; ein Klick beendet nie', async () => {
     const sw = 'export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/couchdeck/sway-ipc.*.sock | head -1); ';
     // Virtuelle Fünf-Tasten-Maus (uinput): echte Tasten wie von Max' Maus; den Zeiger setzt sway
     const mouse = spawn('sudo', ['-n', 'python3', path.join(__dirname, 'vmaus.py')], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -533,23 +533,23 @@ async function screenshot(port, file) {
     assert.equal(await until(() => ui("document.querySelector('#overlay .infopop h2')?.textContent"), 5000, 'Daumen vorn: Infos'), cards.title);
     await press('extra');
     await until(() => ui(`!S.overlay && S.stack.length === 2 && S.stack.at(-1).itemId === '${cards.id}'`), 5000, 'Daumen vorn nochmal: Detailseite');
-    await press('side');
-    await until(() => ui('S.stack.length === 1'), 5000, 'Daumen hinten: zurück');
+    await press('right');
+    await until(() => ui('S.stack.length === 1'), 5000, 'Rechtsklick: zurück');
     await sleep(700);
     await pointAt(at.x, at.y);
-    await press('right');
-    assert.match(await until(() => ui("document.querySelector('#overlay .queue-dialog')?.innerText"), 5000, 'Rechtsklick: Menü zur Kachel'), /Abspielen[\s\S]*Detailseite[\s\S]*Infos/);
-    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'maus-kachelmenue.png'));
     await press('side');
-    await until(() => ui('!S.overlay && S.stack.length === 1'), 5000, 'Daumen hinten schließt das Menü');
+    assert.match(await until(() => ui("document.querySelector('#overlay .queue-dialog')?.innerText"), 5000, 'Daumen hinten: Menü zur Kachel'), /Abspielen[\s\S]*Detailseite[\s\S]*Infos/);
+    if (SHOTS) await screenshot(9333, path.join(SHOTS, 'maus-kachelmenue.png'));
+    await press('right');
+    await until(() => ui('!S.overlay && S.stack.length === 1'), 5000, 'Rechtsklick schließt das Menü');
     await pointAt(12, 500);
-    await press('right');
-    await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Rechtsklick auf freie Fläche: Hauptmenü');
-    await press('right');
-    await until(() => ui('!S.overlay'), 5000, 'Rechtsklick schließt das Hauptmenü');
+    await press('side');
+    await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Daumen hinten auf freier Fläche: Hauptmenü');
+    await press('side');
+    await until(() => ui('!S.overlay'), 5000, 'Daumen hinten schließt das Hauptmenü');
     // Seite „Tastenbelegung“ mit Maus-Spalte
     const ctl = await ui("(async () => { push(controlsScreen()); await new Promise((r) => setTimeout(r, 300)); const t = S.stack.at(-1).node.innerText; return t; })()");
-    assert.match(ctl, /Daumen hinten[\s\S]*Daumen vorn[\s\S]*Rechtsklick/);
+    assert.match(ctl, /Rechtsklick[\s\S]*Zurück[\s\S]*Daumen hinten[\s\S]*Menü[\s\S]*Daumen vorn/);
     if (SHOTS) await screenshot(9333, path.join(SHOTS, 'maus-tastenbelegung.png'));
     await ui('pop()');
 
@@ -561,20 +561,20 @@ async function screenshot(port, file) {
     const out = JSON.parse(dexec(sw + 'swaymsg -t get_outputs -r')).find((o) => o.active).rect;
     const k = out.height / 1080;
     await pointAt(out.width * 0.3, out.height * 0.4);
-    await press('side'); await sleep(600);
-    assert.equal(await running(), true, 'ein Klick hinten beendet nicht');
+    await press('right'); await sleep(600);
+    assert.equal(await running(), true, 'ein Rechtsklick (zurück) beendet nicht');
     await sleep(3200);
-    await press('right');
-    await until(() => open() === 'menu', 4000, 'Rechtsklick: Player-Menü');
-    await wheel(-2); await sleep(300); shot('maus-player-menue');
     await press('side');
-    await until(() => open() === '', 4000, 'Daumen hinten schließt das Player-Menü');
-    await press('right'); await until(() => open() === 'menu', 4000, 'Menü auf'); await press('right'); await until(() => open() === '', 4000, 'Rechtsklick schließt das Menü');
+    await until(() => open() === 'menu', 4000, 'Daumen hinten: Player-Menü');
+    await wheel(-2); await sleep(300); shot('maus-player-menue');
+    await press('right');
+    await until(() => open() === '', 4000, 'Rechtsklick schließt das Player-Menü');
+    await press('side'); await until(() => open() === 'menu', 4000, 'Menü auf'); await press('side'); await until(() => open() === '', 4000, 'Daumen hinten schließt das Menü');
     await press('extra');
     await until(() => open() === 'info', 4000, 'Daumen vorn: Infos im Video');
     await sleep(400); shot('maus-infos-film');
-    await press('side');
-    await until(() => open() === '', 4000, 'Daumen hinten schließt die Infos');
+    await press('right');
+    await until(() => open() === '', 4000, 'Rechtsklick schließt die Infos');
     assert.equal(await running(), true, 'Film läuft noch');
     // Rad über der Zeitleiste spult (2 Rasten = 20 s)
     mpv('set_property', 'pause', true);
@@ -594,13 +594,13 @@ async function screenshot(port, file) {
     const r = await ui('S.pip.rect');
     const small = () => pointAt(r.x + r.w / 2, r.y + r.h / 2);
     const focusUi = () => { const f = (n) => (n.focused ? n : (n.nodes || []).concat(n.floating_nodes || []).map(f).find(Boolean)); return f(JSON.parse(dexec(sw + 'swaymsg -t get_tree -r')))?.app_id !== 'couchdeck-player'; };
-    await small(); await press('side');
-    await until(() => ui('S.stack.length === 1'), 5000, 'Daumen hinten über dem kleinen Video: Oberfläche geht zurück');
+    await small(); await press('right');
+    await until(() => ui('S.stack.length === 1'), 5000, 'Rechtsklick über dem kleinen Video: Oberfläche geht zurück');
     await until(focusUi, 3000, 'Tastatur bleibt bei der Oberfläche');
-    await press('right'); await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Rechtsklick über dem kleinen Video: Hauptmenü');
-    await press('side'); await until(() => ui('!S.overlay'), 5000, 'Menü zu');
+    await press('side'); await until(() => ui("!!document.querySelector('#overlay .panel')"), 5000, 'Daumen hinten über dem kleinen Video: Hauptmenü');
+    await press('right'); await until(() => ui('!S.overlay'), 5000, 'Menü zu');
     await press('extra'); await until(() => ui("!!document.querySelector('#overlay .infopop')"), 5000, 'Daumen vorn über dem kleinen Video: Infos');
-    await press('side'); await until(() => ui('!S.overlay'), 5000, 'Infos zu');
+    await press('right'); await until(() => ui('!S.overlay'), 5000, 'Infos zu');
     assert.equal(await running(), true, 'Film läuft nach allen Klicks auf das kleine Video');
     await press('middle'); await until(() => ui('!S.pip?.active'), 8000, 'Rad drücken: zurück ins Vollbild');
     await pointAt(out.width * 0.3, out.height * 0.4); await sleep(500);
@@ -611,12 +611,14 @@ async function screenshot(port, file) {
     // 4) Daumentasten tauschen und zweimal „zurück“ beendet
     await ui("cd.call('sys:setting', { section: 'mouse', key: 'swap', value: true })");
     await press('side'); await until(() => open() === 'info', 4000, 'vertauscht: hinten = Infos');
-    await press('extra'); await until(() => open() === '', 4000, 'vertauscht: vorn = zurück');
+    await press('extra'); await until(() => open() === 'menu', 4000, 'vertauscht: vorn = Menü');
+    await press('right'); await until(() => open() === '', 4000, 'Rechtsklick schließt (Tauschen betrifft ihn nicht)');
     await ui("cd.call('sys:setting', { section: 'mouse', key: 'swap', value: false })");
-    await press('side'); await sleep(700);
+    await sleep(3200);
+    await press('right'); await sleep(700);
     assert.equal(await running(), true, 'erst Rückfrage');
-    await press('side');
-    await until(async () => !(await running()), 8000, 'zweimal hinten beendet');
+    await press('right');
+    await until(async () => !(await running()), 8000, 'zweimal Rechtsklick beendet');
     await ui("cd.call('sys:setting', { section: 'player', key: 'autoplayNext', value: true })");
     // Der kurze Film gilt nach dem Schritt oft als gesehen; dann fiele er später zu Recht von „Später ansehen“
     await sleep(2000);
@@ -1065,6 +1067,103 @@ async function screenshot(port, file) {
     assert.equal((await evaluate(9333, "cd.call('web:enable', false)")).running, false);
   });
   await evaluate(9333, "cd.call('web:open', 'all').then(() => cd.call('web:enable', false)).then(() => true)").catch(() => {});
+  await step('Anfragen → Entdecken: eingeklappte Auswahl (Art, Sortierung, Genre, Zeitraum), Vorhandenes ausgeblendet, Titel im Original, Nachladen beim Scrollen', async () => {
+    // Nachgebautes Seerr (nur 127.0.0.1, nur in dieser Prüfung). Seerr liefert Titel englisch (wie auf Hexmax).
+    const auth = JSON.parse(sudo('cat', path.join(data, '.config', 'couchdeck', 'config.json'))).auth || {};
+    const calls = [];
+    const item = (kind, sort, page, i) => {
+      const base = { id: page * 100 + i, originalLanguage: 'en' };
+      if (i === 0) Object.assign(base, { originalLanguage: 'fr', originalTitle: 'Le Film', originalName: 'Le Film' }); // nicht en/de → deutscher Titel
+      if (i === 1) Object.assign(base, { originalTitle: `Original ${page}.${i}`, originalName: `Original ${page}.${i}` }); // englisches Original
+      if (i === 2) base.mediaInfo = { status: 5 }; // schon in der Mediathek
+      return kind === 'tv' ? { ...base, name: `${sort} Serie ${page}.${i}`, originalName: base.originalName || `${sort} Serie ${page}.${i}`, firstAirDate: '2015-01-01', voteAverage: 7.84 }
+        : { ...base, title: `${sort} Film ${page}.${i}`, originalTitle: base.originalTitle || `${sort} Film ${page}.${i}`, releaseDate: '2012-01-01', voteAverage: 7.84 };
+    };
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://x');
+      const j = (d) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+      const p = u.pathname.replace('/api/v1', ''); const q = Object.fromEntries(u.searchParams); const page = Number(q.page || 1);
+      calls.push({ p, q });
+      if (p === '/user') return j({ results: [{ id: 7, username: auth.userName || 'test', jellyfinUserId: auth.userId }] });
+      if (p === '/user/7/quota') return j({});
+      if (p.startsWith('/genres/')) return j([{ id: 35, name: 'Komödie' }, { id: 18, name: 'Drama' }, { id: 10767, name: 'Talk' }]);
+      const det = /^\/(movie|tv)\/(\d+)$/.exec(p);
+      if (det) return j({ id: Number(det[2]), title: `Deutsch ${det[2]}`, name: `Deutsch ${det[2]}` });
+      const kind = p.includes('/tv') ? 'tv' : 'movie';
+      const sort = p.includes('upcoming') ? 'Demnächst' : p.includes('trending') ? 'Trend' : q.sortBy === 'vote_average.desc' ? 'Top' : 'Beliebt';
+      const results = Array.from({ length: 20 }, (_, i) => (p.includes('trending') ? { mediaType: i % 2 ? 'tv' : 'movie', ...item(i % 2 ? 'tv' : 'movie', sort, page, i) } : item(kind, sort, page, i)));
+      return j({ page, totalPages: 4, results });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const keyFile = path.join(data, '.config', 'couchdeck', 'seerr.json');
+    fs.writeFileSync(path.join(T, 'seerr.json'), JSON.stringify({ url: `http://127.0.0.1:${srv.address().port}`, apiKey: 'test-schluessel' }));
+    sudo('install', '-o', '568', '-g', '568', '-m', '600', path.join(T, 'seerr.json'), keyFile);
+    try {
+      const pic = async (name) => { if (SHOTS) { await sleep(700); await screenshot(9333, path.join(SHOTS, `anfragen-${name}.png`)); } };
+      const js = `const wait = async (fn, ms = 10000) => { for (let i = 0; i < ms / 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 200)); return !!fn(); };
+        const top = () => S.stack.at(-1).node;
+        const fire = (b) => b.dispatchEvent(new Event('cdselect'));
+        const pill = (g) => top().querySelector('.disc-bar [data-group="' + g + '"]');
+        const opt = (g, re) => [...top().querySelectorAll('.disc-bar .disc-opt[data-group="' + g + '"]')].find((b) => re.test(b.textContent));
+        const bar = () => [...top().querySelectorAll('.disc-bar .tab')].map((t) => t.textContent.replace(' ▾', '')).join('|');
+        const cards = () => [...top().querySelectorAll('.grid .card')].map((c) => c.querySelector('.title').textContent + ' / ' + c.querySelector('.sub').textContent);`;
+      const run = (body) => evaluate(9333, `(async () => { ${js} ${body} })()`, 60000);
+      const r = await run(`localStorage.removeItem('cd-entdecken');
+        if (S.overlay) closeOverlay(); switchSection('kino', { reset: true });
+        await wait(() => document.querySelector('.navrow .chip'));
+        const kinoChip = [...document.querySelectorAll('.navrow .chip')].find((c) => /Anfragen/.test(c.textContent)).textContent;
+        push(seerrScreen());
+        await wait(() => cards().length >= 15);
+        const tabs = [...top().querySelectorAll('.tabs:not(.disc-bar) .tab')].map((t) => t.textContent);
+        const start = { bar: bar(), cards: cards() };
+        fire(pill('type')); await wait(() => opt('type', /^Filme$/));
+        const typeOpen = bar();
+        fire(opt('type', /^Filme$/)); await wait(() => /^Filme\\|/.test(bar()) && cards().length && cards().every((t) => / Film$|Film ·/.test(t)));
+        fire(pill('sort')); await wait(() => opt('sort', /Beliebt/)); fire(opt('sort', /Beliebt/));
+        await wait(() => cards()[2]?.startsWith('Beliebt'));
+        const beliebt = bar();
+        fire(pill('genre')); await wait(() => opt('genre', /Komödie/));
+        const genres = [...top().querySelectorAll('.disc-opt[data-group="genre"]')].map((b) => b.textContent);
+        fire(opt('genre', /Komödie/)); await wait(() => /Komödie/.test(bar()));
+        fire(pill('decade')); await wait(() => opt('decade', /2010er/));
+        S.stack.at(-1).onAction('back'); await wait(() => !top().querySelector('.disc-opt'));
+        const closed = bar();
+        fire(pill('decade')); await wait(() => opt('decade', /2010er/)); fire(opt('decade', /2010er/));
+        await wait(() => /2010er/.test(bar()) && cards().length >= 15);
+        const filtered = { bar: bar(), cards: cards().slice(0, 3) };
+        const saved = JSON.parse(localStorage.getItem('cd-entdecken'));
+        const sc = top().querySelector('.scroll'); sc.scrollTop = sc.scrollHeight;
+        await wait(() => cards().length >= 35);
+        const more = cards().length; sc.scrollTop = 0;
+        return { kinoChip, tabs, start, typeOpen, beliebt, genres, closed, filtered, saved, more };`);
+      assert.match(r.kinoChip, /➕/, 'Anfragen-Chip mit sichtbarem Symbol (vorher U+FF0B, fehlt in der Schrift)');
+      assert.deepEqual(r.tabs, ['Entdecken', 'Suche', 'Meine Anfragen']);
+      assert.equal(r.start.bar, 'Filme & Serien|Trends', 'eingeklappt: nur zwei Knöpfe');
+      assert.equal(r.typeOpen, 'Filme & Serien|Filme|Serien|Trends', 'nur die Gruppe klappt auf');
+      assert.ok(!r.start.cards.some((c) => /\.2 /.test(c)), 'schon Vorhandenes (Status 5) ausgeblendet: ' + r.start.cards.slice(0, 4).join(' | '));
+      assert.match(r.start.cards[0], /^Deutsch 100 /, 'französisches Original → deutscher Titel');
+      assert.match(r.start.cards[1], /^Original 1\.1 /, 'englisches Original → Originaltitel');
+      assert.match(r.start.cards[0], /★ 7,8/);
+      assert.equal(r.beliebt, 'Filme|Beliebt|Alle Genres|Alle Jahre');
+      assert.deepEqual(r.genres, ['Alle Genres', 'Komödie', 'Drama'], 'ohne Talk');
+      assert.equal(r.closed, 'Filme|Beliebt|Komödie|Alle Jahre', 'B klappt zu, ohne zu ändern');
+      assert.equal(r.filtered.bar, 'Filme|Beliebt|Komödie|2010er');
+      assert.deepEqual([r.saved.type, r.saved.sort, r.saved.genre, r.saved.decade], ['movie', 'popular', 35, '2010'], 'Wahl gemerkt');
+      assert.ok(r.more >= 35, 'lädt beim Scrollen nach: ' + r.more);
+      const disc = calls.filter((c) => c.p.startsWith('/discover/movies'));
+      assert.ok(disc.length && disc.every((c) => !c.q.language), 'ohne language=de (wäre Filter auf deutsche Originalsprache)');
+      assert.ok(disc.some((c) => c.q.genre === '35' && c.q.primaryReleaseDateGte === '2010-01-01' && c.q.sortBy === 'popularity.desc'), JSON.stringify(disc.at(-1)));
+      assert.ok(calls.some((c) => /^\/movie\/\d+$/.test(c.p) && c.q.language === 'de'), 'deutsche Titel nachgeholt');
+      await pic('entdecken');
+      await run("fire(pill('sort')); await wait(() => opt('sort', /Demnächst/)); return true;");
+      await pic('aufgeklappt');
+      await run("S.stack.at(-1).onAction('back'); pop(); localStorage.removeItem('cd-entdecken'); return true;");
+      if (SHOTS) { await sleep(600); await screenshot(9333, path.join(SHOTS, 'kino-chips.png')); }
+    } finally {
+      sudo('rm', '-f', keyFile, path.join(data, '.config', 'couchdeck', 'seerr-titel.json'));
+      srv.close();
+    }
+  });
   await step('Stöbern: Suche (Mediathek, Musik), Details, Merkliste am TV, Am TV öffnen, Musik spielen, Album wünschen (Lidarr), Merken per Kurzbefehl, Wecker, Film-Spuren, Jam-Gastgeber, Rechte', async () => {
     // Nachgebautes Lidarr (nur 127.0.0.1, nur in dieser Prüfung): Suche, Anlegen, Stand
     const MB = '9e1b2b7c-1111-4222-8333-444455556666';

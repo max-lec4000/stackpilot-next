@@ -75,7 +75,7 @@ async function musicCardMenu(card) {
     b('▶ Abspielen', run(m.play), true),
     b('Öffnen', run(() => card.dispatchEvent(new CustomEvent('cdselect')))),
     m.playlist ? b(pins.includes(m.playlist) ? '★ Aus den Lieblings-Playlists entfernen' : '☆ Zu den Lieblings-Playlists', run(() => ndTogglePin(m.playlist, m.title))) : null,
-    b('＋ In die Warteschlange …', async () => { closeOverlay(); try { queueDialog({ ids: await m.ids(), title: m.title }); } catch { /* call zeigt den Fehler */ } }),
+    b('+ In die Warteschlange …', async () => { closeOverlay(); try { queueDialog({ ids: await m.ids(), title: m.title }); } catch { /* call zeigt den Fehler */ } }),
     b('Schließen', closeOverlay))), { centered: true });
 }
 
@@ -258,7 +258,7 @@ function ndWhoListens() {
     h('div', { class: 'actions vertical' },
       st.profiles.map((p) => h('button', { class: `action focusable${p.active ? ' primary' : ''}`, 'data-autofocus': p.active || null, oncdselect: () => pick(p) },
         `${p.active ? '✓ ' : ''}${p.name}`)),
-      h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); push(ndProfileAddScreen()); } }, '＋ Profil hinzufügen'),
+      h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); push(ndProfileAddScreen()); } }, '+ Profil hinzufügen'),
       h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
 }
 
@@ -332,7 +332,7 @@ async function addToPlaylistDialog(ids, title) {
   };
   showOverlay(h('div', { class: 'dialog queue-dialog' }, h('h2', {}, `„${title}“ zu einer Playlist`),
     h('div', { class: 'actions vertical dialog-list' },
-      h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => { closeOverlay(); push(ndNewPlaylistScreen(ids, title)); } }, '＋ Neue Playlist …'),
+      h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => { closeOverlay(); push(ndNewPlaylistScreen(ids, title)); } }, '+ Neue Playlist …'),
       lists.map((p) => h('button', { class: 'action focusable', oncdselect: () => add(p) }, `${p.title} (${p.songCount})`)),
       h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
 }
@@ -344,7 +344,7 @@ function ndTrackDialog(t) {
     h('div', { class: 'actions vertical' },
       h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: run(() => call('music:play-ids', { ids: [t.id] })) }, '▶ Jetzt spielen'),
       h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id], next: true }); toast('Wird als Nächstes gespielt'); }) }, '⏭ Als Nächstes'),
-      h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id] }); toast('In der Warteschlange'); }) }, '＋ Zur Warteschlange'),
+      h('button', { class: 'action focusable', oncdselect: run(async () => { await call('music:enqueue', { ids: [t.id] }); toast('In der Warteschlange'); }) }, '+ Zur Warteschlange'),
       h('button', { class: 'action focusable', oncdselect: run(() => ndRadio({ kind: 'track', id: t.id })) }, '📻 Radio ab diesem Titel'),
       h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); addToPlaylistDialog([t.id], t.title); } }, '☰ Zu einer Playlist'),
       t.albumId ? h('button', { class: 'action focusable', oncdselect: () => { closeOverlay(); push(albumScreen(ndAlbumStub({ id: t.albumId, title: t.album, artist: t.artist, artistId: t.artistId, cover: t.cover }))); } }, '💿 Zum Album') : null,
@@ -533,7 +533,7 @@ function ndSettingsScreen() {
       const last = st.mixes?.at ? new Date(st.mixes.at).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'noch nie';
       append(body, h('h2', {}, 'Wer hört? (je Person ein Navidrome-Konto)'),
         st.profiles.map((p) => row(`${p.active ? '✓ ' : ''}${p.name}`, `${p.user}${p.isAdmin ? ' · Admin' : ''}`, () => profileDialog(p))),
-        row('＋ Profil hinzufügen', '', () => push(ndProfileAddScreen())),
+        row('+ Profil hinzufügen', '', () => push(ndProfileAddScreen())),
         h('h2', {}, 'Mixe'),
         row('Tagesmixe (jeden Morgen neu)', st.dailyMixes ? 'An' : 'Aus', async () => { try { draw(await call('nd:settings', { dailyMixes: !st.dailyMixes })); } catch { /* call zeigt den Fehler */ } }),
         row('Mixe und Smart-Playlists jetzt erneuern', st.mixesRunning ? 'läuft …' : `zuletzt ${last}`, async () => {

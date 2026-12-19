@@ -61,6 +61,7 @@ const WEB_CHANNELS = new Set(['player-state', 'player-queue', 'volume', 'refresh
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 config.get();
+{ const m = mouse.migrate(config.get().mouse); if (m) config.update({ mouse: m }); } // Rechtsklick = Zurück (seit 0.29)
 const jf = new Jellyfin();
 const yt = new YouTube();
 // Entdecken-Feed: menschliche Quellen + Themensuche, nie YouTubes eigene Empfehlungen (docs/entdecken.md)
@@ -997,6 +998,8 @@ const handlers = {
   'yt:stop-vpn': () => yt.stopVpn(),
   'seerr:status': () => seerr.status(),
   'seerr:trending': (page) => seerr.trending(page || 1),
+  'seerr:discover': (a) => seerr.discover(a || {}),
+  'seerr:genres': (type) => seerr.genres(type),
   'seerr:search': ({ query, page }) => seerr.search(query, page || 1),
   'seerr:details': ({ mediaType, id }) => seerr.details(mediaType, id),
   'seerr:person': (id) => seerr.person(id),

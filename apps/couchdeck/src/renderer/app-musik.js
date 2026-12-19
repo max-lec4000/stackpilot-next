@@ -212,7 +212,7 @@ function nowPlayingScreen({ showQueue } = {}) {
     row('🌙  Schlaf-Timer', sleep ? sleep.label : 'Aus', async () => { await ndx.cycleSleep(); return sleep ? sleep.label : 'Aus'; });
     if (ndx.isNd()) {
       row('📻  Radio ab diesem Titel', '', () => ndx.radio(), { close: true });
-      row('＋  Zu einer Playlist', '', () => ndx.toPlaylist(), { close: true });
+      row('+  Zu einer Playlist', '', () => ndx.toPlaylist(), { close: true });
     }
     row(S.jam?.active ? '👥  Jam öffnen' : '👥  Jam starten', '', async () => {
       try {
@@ -279,14 +279,13 @@ function queueDialog({ ids, title }) {
   showOverlay(h('div', { class: 'dialog queue-dialog' }, h('h2', {}, title || 'Titel'),
     h('div', { class: 'actions vertical' },
       h('button', { class: 'action primary focusable', 'data-autofocus': true, oncdselect: () => run(true) }, '⏭ Als Nächstes spielen'),
-      h('button', { class: 'action focusable', oncdselect: () => run(false) }, '＋ Zur Warteschlange'),
+      h('button', { class: 'action focusable', oncdselect: () => run(false) }, '+ Zur Warteschlange'),
       h('button', { class: 'action focusable', oncdselect: closeOverlay }, 'Abbrechen'))), { centered: true });
 }
 
-/** Element kann per Rechtsklick (Maus) oder X (Controller, über queueAction) in die Warteschlange. */
+/** Element kann per Menü-Taste der Maus (Vorgabe: Daumen hinten) oder X (Controller, über queueAction) in die Warteschlange. */
 function queueable(node, payload) {
   node.queuePayload = payload;
-  node.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); setFocus(node, { scroll: false }); queueDialog(payload()); });
   return node;
 }
 function queueAction(a) {
@@ -306,7 +305,7 @@ function trackListScreen({ title, sub, kind, id, nd = false }) {
   const actions = h('div', { class: 'actions' },
     h('button', { class: 'action primary focusable', oncdselect: () => playAt(0) }, '▶ Abspielen'),
     h('button', { class: 'action focusable', oncdselect: () => playAt(0, true) }, '⤮ Gemischt abspielen'),
-    h('button', { class: 'action focusable', oncdselect: () => tracks.length && queueDialog({ ids: tracks.map((t) => t.Id), title: `${title} (${tracks.length} Titel)` }) }, '＋ Alle in die Warteschlange'));
+    h('button', { class: 'action focusable', oncdselect: () => tracks.length && queueDialog({ ids: tracks.map((t) => t.Id), title: `${title} (${tracks.length} Titel)` }) }, '+ Alle in die Warteschlange'));
   if (nd && kind === 'playlist') {
     const star = h('button', { class: 'action focusable', data: { key: 'pin' }, oncdselect: async () => { try { mark(await ndTogglePin(id, title)); } catch { /* call zeigt den Fehler */ } } }, '☆ Lieblings-Playlist');
     const mark = (on) => { star.textContent = `${on ? '★' : '☆'} Lieblings-Playlist`; };
